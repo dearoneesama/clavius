@@ -4,6 +4,7 @@ local argparse = require 'argparse'
 local driver = require 'clavius.driver'
 local messages = require 'clavius.report.messages'
 local read = require 'clavius.sexpr.read'
+local trigger_report = require 'clavius.report.triggers'
 local trust = require 'clavius.report.trust'
 
 --- argparse ships no type annotations, so its parser objects are untyped here.
@@ -16,6 +17,7 @@ local trust = require 'clavius.report.trust'
 --- @field after string|nil
 --- @field trust_report boolean|nil `verify --trust-report`
 --- @field nonlinear_arith boolean|nil `verify --nonlinear-arith`
+--- @field triggers boolean|nil `verify --triggers`
 
 local M = {}
 
@@ -46,6 +48,7 @@ local function build_parser(help)
     verify:argument('file', 'The .lua file or .core.sexp file to verify.')
     verify:flag('--trust-report', 'Also print what the run assumed rather than proved.')
     verify:flag('--nonlinear-arith', 'Let the solver use nonlinear arithmetic everywhere.')
+    verify:flag('--triggers', "Also print each quantifier's trigger.")
 
     local dump = with_help(parser:command('dump', 'Print the program as an s-expression after a stage.'))
     dump:argument('file', 'The .lua file to read.')
@@ -121,16 +124,26 @@ local function run_lua(args, text, out, err)
         return M.EXIT_ERROR
     end
     local failures = messages.failures(failed, prog, c.src, text, args.nonlinear_arith)
-    write_lines(out, args.file, failures)
-    local report = {}
+    for i, line in ipairs(failures) do
+        failures[i] = ('%s:%s'):format(args.file, line)
+    end
+    local sections = { failures }
+    if args.triggers then
+        sections[#sections + 1] = trigger_report.report(c.src, assert(c.res), assert(c.triggers), text, args.file)
+    end
     if args.trust_report then
-        report = trust.report(prog, c.src, assert(c.index), text, args.file)
+        sections[#sections + 1] = trust.report(prog, c.src, assert(c.index), text, args.file)
     end
-    if #report > 0 and #failures > 0 then
-        out:write '\n'
-    end
-    for _, line in ipairs(report) do
-        out:write(line, '\n')
+    -- a blank line between sections
+    local written = false
+    for _, lines in ipairs(sections) do
+        if written and #lines > 0 then
+            out:write '\n'
+        end
+        for _, line in ipairs(lines) do
+            out:write(line, '\n')
+        end
+        written = written or #lines > 0
     end
     return #failed > 0 and M.EXIT_FAILED or M.EXIT_OK
 end

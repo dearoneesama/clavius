@@ -89,6 +89,11 @@ M.CALLS = { assert = true, assume = true, error = true }
 --- @type table<string, boolean>
 M.PRELUDE = { forall = true, exists = true, implies = true, trigger = true, choose = true, generalize = true }
 
+--- The prelude functions that bind their function's parameters as bound variables, so each call has a
+--- trigger.
+--- @type table<string, boolean>
+M.BINDING = { forall = true, exists = true, choose = true, generalize = true }
+
 --- Directive kinds that marked code may use above a function.
 --- @type table<string, boolean>
 M.FUNCTION_DIRECTIVES = {

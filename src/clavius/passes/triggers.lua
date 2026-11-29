@@ -26,6 +26,7 @@ local resolve = require 'clavius.passes.resolve'
 --- @class Triggers
 --- @field groups table<NodeId, NodeId[]> the Call nodes of each `forall` and `exists` call's trigger
 --- @field locals table<NodeId, NodeId> the value of each quantifier body's `local` that keeps it, by its Binder
+--- @field marked table<NodeId, boolean> whether a quantifier's trigger is the terms that `trigger(e)` marks
 
 --- A term that a trigger may use, with the variables it mentions. Its key and size count each
 --- `local` as its value, and the key tells equal terms apart.
@@ -75,8 +76,7 @@ end
 --- @param id NodeId
 --- @return SrcFunction|nil
 local function literal_of(src, res, id)
-    local name = res.prelude[id]
-    if name ~= 'forall' and name ~= 'exists' and name ~= 'choose' and name ~= 'generalize' then
+    if not support.BINDING[res.prelude[id]] then
         return nil
     end
     local call = src.nodes[id] --[[@as SrcCall]]
@@ -473,7 +473,7 @@ function M.run(src, idx, res, info)
     end
 
     --- @type Triggers
-    local out = { groups = {}, locals = st.locals }
+    local out = { groups = {}, locals = st.locals, marked = {} }
     local diags = {}
     --- @type table<NodeId, NodeId[]>
     local found_marks = {}
@@ -500,6 +500,7 @@ function M.run(src, idx, res, info)
         if found_marks[id] ~= nil then
             group = marked_trigger(st, id, fn, found_marks[id])
             missing = 'trigger-cover'
+            out.marked[id] = true
         else
             group = choose(st, fn, roots)
         end

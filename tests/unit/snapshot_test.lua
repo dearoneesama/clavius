@@ -2,6 +2,7 @@ local dir = require 'pl.dir'
 local driver = require 'clavius.driver'
 local messages = require 'clavius.report.messages'
 local snapshot = require 'support.snapshot'
+local trigger_report = require 'clavius.report.triggers'
 local trust = require 'clavius.report.trust'
 local utils = require 'pl.utils'
 
@@ -33,6 +34,21 @@ describe('trust report', function()
             assert.are.same({}, messages.diags(c.diags, c.spans, text))
             local lines = trust.report(assert(c.prog), c.src, assert(c.index), text, (input:match '[^/]+$'))
             snapshot.check((input:gsub('%.lua$', '.trust.txt')), table.concat(lines, '\n') .. '\n')
+        end)
+    end
+end)
+
+-- tests/snapshots/triggers/<NAME>.lua gets its trigger report in <NAME>.triggers.txt
+describe('trigger report', function()
+    local inputs = dir.getfiles('tests/snapshots/triggers', '*.lua')
+    table.sort(inputs)
+    for _, input in ipairs(inputs) do
+        it(input, function()
+            local text = assert(utils.readfile(input, true))
+            local c = driver.run_until('triggers', text, 1)
+            assert.are.same({}, messages.diags(c.diags, c.spans, text))
+            local lines = trigger_report.report(c.src, assert(c.res), assert(c.triggers), text, (input:match '[^/]+$'))
+            snapshot.check((input:gsub('%.lua$', '.triggers.txt')), table.concat(lines, '\n') .. '\n')
         end)
     end
 end)
