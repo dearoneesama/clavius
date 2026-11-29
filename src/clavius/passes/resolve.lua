@@ -542,7 +542,9 @@ local function visit_prelude(st, id, name, scope, unit, is_statement)
         local first = n.args[1] and st.src.nodes[n.args[1]]
         local params = argument_params(st, n, scope)
         local wrong = nil
-        if st.mode == 'exec' and not st.in_clause then
+        if st.meta_kind ~= nil then
+            wrong = { 'E-prelude-form', 'prelude-meta' }
+        elseif st.mode == 'exec' and not st.in_clause then
             wrong = { 'E-mode', 'spec-call' }
         elseif proof and (not is_statement or st.mode ~= 'proof' or st.in_clause) then
             wrong = { 'E-mode', 'generalize-place' }

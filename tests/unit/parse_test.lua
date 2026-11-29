@@ -758,6 +758,31 @@ describe('syntax.luacheck ghost code', function()
         )
     end)
 
+    it('reports all ghost code in a `---@meta` file, spec blocks apart from the rest', function()
+        local c = markers.expect_diags(
+            'parse',
+            [=[
+            ---@meta
+            --[[@spec --! E-misplaced-directive
+            ---@return Int
+            local function s() return 1 end
+            ]]
+            --[[@lemma --! E-misplaced-directive
+            local function l() end
+            ]]
+            ---@ghost local g = 0 --! E-misplaced-directive
+            --[[@proof assert(true) ]] --! E-misplaced-directive
+            function host.f() end
+            ]=],
+            true
+        )
+        local keys = {}
+        for i, d in ipairs(c.diags) do
+            keys[i] = d.args[1]
+        end
+        assert.are.same({ 'spec-meta', 'ghost-meta', 'ghost-meta', 'ghost-meta' }, keys)
+    end)
+
     it('takes the innermost marking of nested marked and unsafe functions', function()
         markers.expect_diags(
             'parse',

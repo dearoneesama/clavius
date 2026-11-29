@@ -805,6 +805,21 @@ describe('resolve', function()
         )
     end)
 
+    it("rejects prelude calls in a `---@meta` file's contracts", function()
+        markers.expect_diags(
+            'resolve',
+            [=[
+            ---@meta
+            ---@extern
+            ---@param n integer
+            ---@pre implies(n > 0, n > -1) --! E-prelude-form
+            ---@post exists(function(i) return i == n end) --! E-prelude-form
+            function host.f(n) end
+            ]=],
+            true
+        )
+    end)
+
     it('lets a local hide a prelude function', function()
         local c = markers.expect_diags(
             'resolve',

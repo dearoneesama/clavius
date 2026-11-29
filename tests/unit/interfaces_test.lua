@@ -1,7 +1,6 @@
 local arena = require 'clavius.ir.arena'
 local driver = require 'clavius.driver'
 local markers = require 'support.markers'
-local stringx = require 'pl.stringx'
 
 --- Runs the stages up to `stage` on a Lua file and one project `---@meta` file, and returns the
 --- diagnostics as `file line code`.
@@ -10,8 +9,6 @@ local stringx = require 'pl.stringx'
 --- @param meta string
 --- @return string[]
 local function diags(stage, text, meta)
-    text = stringx.dedent(text)
-    meta = stringx.dedent(meta)
     local c = driver.run_until(stage, text, 1, { { name = 'host.lua', text = meta } })
     local out = {}
     for i, d in ipairs(c.diags) do
@@ -40,7 +37,7 @@ describe('interfaces', function()
             ---@extern
             host.limit = 10
         ]=]
-        local c = driver.run_until('interfaces', 'local x = 1', 1, { { name = 'host.lua', text = stringx.dedent(meta) } })
+        local c = driver.run_until('interfaces', 'local x = 1', 1, { { name = 'host.lua', text = meta } })
         assert.are.same({}, c.diags)
         local iface = assert(c.iface)
         local fn = assert(iface.functions['host.f'])
@@ -142,7 +139,7 @@ describe('interfaces', function()
     end)
 
     it('lowers a spec whose contract divides', function()
-        local meta = stringx.dedent [=[
+        local meta = [=[
             ---@meta
             ---@extern
             ---@param n integer
@@ -151,7 +148,7 @@ describe('interfaces', function()
             ---@return integer
             function host.half(n) end
         ]=]
-        local text = stringx.dedent [=[
+        local text = [=[
             ---@clavius begin
             local h = host.half(6)
             assert(h == 3)
@@ -179,7 +176,7 @@ describe('interfaces', function()
     end)
 
     it('sees through a library alias, but not a host function alias', function()
-        local text = stringx.dedent [=[
+        local text = [=[
             local floor = math.floor
             local m = math.min
             local h = host.f
@@ -204,7 +201,7 @@ describe('interfaces', function()
     end)
 
     it('records the resolved operation of each call, integer division and `%`', function()
-        local text = stringx.dedent [=[
+        local text = [=[
             ---@clavius
             ---@param a integer
             ---@param b integer

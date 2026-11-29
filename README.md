@@ -130,6 +130,9 @@ program.lua
  parse ─────── parses annotated source code into a Clavius AST using luacheck
     │
     ▼
+ interfaces ── resolves and types the `---@meta` specs of library and host functions
+    │
+    ▼
  resolve ───── resolves symbols and declarations, and checks for unsupported code
     │
     ▼

@@ -58,14 +58,16 @@ function M.read(text)
     return sorted(out)
 end
 
---- Returns the diagnostics in a compiler context as markers.
+--- Returns the diagnostics in a compiler context as markers on the lines of `file`. One in another
+--- file is on line 0, which no marker names.
 --- @param c CompilerContext
+--- @param file FileId
 --- @return Marker[]
-function M.diags(c)
+function M.diags(c, file)
     local out = {}
     for i, d in ipairs(c.diags) do
         local span = d.span or c.spans[d.node]
-        out[i] = { line = line_of(c.files[c.file].text, span.start), name = d.code }
+        out[i] = { line = span.file == file and line_of(c.files[file].text, span.start) or 0, name = d.code }
     end
     return sorted(out)
 end
@@ -85,14 +87,21 @@ function M.failures(c, failed)
 end
 
 --- Dedents an indented Lua source, runs the stages up to `stage` on it, and checks that the diagnostics
---- are exactly those its markers name. Returns the compiler context.
+--- are exactly those its markers name. With `is_meta`, the source is the run's one `---@meta` file, beside
+--- an empty Lua file. Returns the compiler context.
 --- @param stage string
 --- @param source string
+--- @param is_meta boolean|nil
 --- @return CompilerContext
-function M.expect_diags(stage, source)
+function M.expect_diags(stage, source, is_meta)
     local text = stringx.dedent(source)
-    local c = driver.run_until(stage, text, 1)
-    luassert.are.same(M.read(text), M.diags(c))
+    local lua, metas = text, nil
+    if is_meta then
+        lua, metas = '', { { name = 'meta.lua', text = text } }
+    end
+    local c = driver.run_until(stage, lua, 1, metas)
+    -- the project's `---@meta` files come after the shipped specs
+    luassert.are.same(M.read(text), M.diags(c, is_meta and #c.files or c.file))
     return c
 end
 

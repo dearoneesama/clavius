@@ -870,7 +870,8 @@ end
 --- the result is nil and the one error luacheck raised.
 ---
 --- Spec and lemma blocks are unmasked wherever they sit. Other ghost code is unmasked only in marked
---- code, which is found by converting the text as written first, and is reported anywhere else.
+--- code, which is found by converting the text as written first, and is reported anywhere else. A
+--- `---@meta` file can hold no ghost code at all.
 --- @param src SrcArena
 --- @param text string
 --- @param file FileId
@@ -891,7 +892,11 @@ function M.convert(src, text, file, meta)
     --- @type Chunk|nil
     local written = nil
     for _, gr in ipairs(comments.ghost_ranges(parsed.short, parsed.long, text)) do
-        if gr.kind == 'spec' or gr.kind == 'lemma' then
+        if meta then
+            local key = gr.kind == 'spec' and 'spec-meta' or 'ghost-meta'
+            diags[#diags + 1] = diag.at_span('E-misplaced-directive', gr.span, { key })
+            dropped[#dropped + 1] = gr
+        elseif gr.kind == 'spec' or gr.kind == 'lemma' then
             -- declarations, which need no marked code
             ghosts[#ghosts + 1] = gr
         else

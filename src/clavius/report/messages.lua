@@ -102,6 +102,9 @@ local PHRASES = {
     -- `---@meta` files
     ['missing-extern'] = 'a function in a `---@meta` file given with `--meta` needs `---@extern` above it',
     ['marked-meta'] = 'a `---@meta` file holds only specs, so nothing in it can be marked',
+    ['spec-meta'] = "`--[[@spec` blocks in a `---@meta` file aren't supported",
+    ['ghost-meta'] = "ghost code can't be in a `---@meta` file, which is never verified",
+    ['prelude-meta'] = "`forall`, `exists`, `implies` and `trigger` in a `---@meta` file aren't supported",
     ['repeated-declaration'] = 'this function is already declared in a `---@meta` file of the run',
     ['library-name'] = "a host function can't have the name of a Lua global or of a library function",
     -- node kinds
