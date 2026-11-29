@@ -1,6 +1,5 @@
 local driver = require 'clavius.driver'
 local markers = require 'support.markers'
-local stringx = require 'pl.stringx'
 
 -- the spec functions that the programs below call
 local SPECS = [=[
@@ -54,7 +53,7 @@ local function chosen(body)
     local groups = assert(c.triggers).groups
     local quantifiers = {}
     for id in ipairs(c.src.nodes) do
-        if res.prelude[id] == 'forall' or res.prelude[id] == 'exists' then
+        if res.prelude[id] == 'forall' or res.prelude[id] == 'exists' or res.prelude[id] == 'generalize' then
             quantifiers[#quantifiers + 1] = id
         end
     end
@@ -137,7 +136,7 @@ describe('triggers', function()
     end)
 
     it('reports a quantifier that no call can trigger', function()
-        markers.expect_diags('triggers', SPECS .. stringx.dedent [=[
+        markers.expect_diags('triggers', SPECS .. [=[
             ---@clavius begin
             ---@assert forall(function(i) return implies(i > 0, i + i > i) end) --! E-trigger
             ---@assert forall(function(i) return f(i + 1) > 0 end) --! E-trigger
@@ -151,6 +150,50 @@ describe('triggers', function()
             ---@assert forall(function(i) return forall(function(j) return g(i, j) >= 0 end) end) --! E-trigger
             ---@clavius end
             ]=])
+    end)
+
+    it('takes the trigger of `generalize` over a lemma by name from its `---@pre`s and `---@post`s', function()
+        local text = SPECS
+            .. [=[
+            --[[@lemma
+            ---@param i Int
+            ---@param j Int
+            ---@pre p(i)
+            ---@post f(i) > 0
+            ---@post g(i, j) > f(j)
+            local function l(i, j) end
+            ]]
+            ---@clavius begin
+            --[[@proof generalize(l) ]]
+            ---@clavius end
+            ]=]
+        local c = driver.run_until('triggers', text, 1)
+        assert.are.same({}, c.diags)
+        local res = assert(c.res)
+        local found = {}
+        for id in ipairs(c.src.nodes) do
+            for _, t in ipairs(res.generalize_lemmas[id] and assert(c.triggers).groups[id] or {}) do
+                local span = c.src.spans[t]
+                found[#found + 1] = text:sub(span.start, span.finish)
+            end
+        end
+        assert.are.same({ 'g(i, j)' }, found)
+    end)
+
+    it('takes the trigger of `generalize` over a function literal from its claim alone', function()
+        local found = chosen [[
+            --[=[@lemma
+            ---@param i Int
+            local function l(i) end
+            ]=]
+            --[=[@proof
+                generalize(function(i)
+                    l(f(i))
+                    assert(p(i))
+                end)
+            ]=]
+        ]]
+        assert.are.same({ 'p(i)' }, found)
     end)
 
     it('chooses no trigger for a quantifier over a spec function by name', function()
@@ -190,7 +233,7 @@ describe('triggers', function()
     end)
 
     it("reports a mark outside a quantifier's body, one no trigger can use, and marks that miss a variable", function()
-        markers.expect_diags('triggers', SPECS .. stringx.dedent [=[
+        markers.expect_diags('triggers', SPECS .. [=[
             ---@clavius begin
             ---@assert trigger(p(1)) --! E-trigger
             ---@assert forall(function(i) return trigger(f(0)) <= f(i) end) --! E-trigger

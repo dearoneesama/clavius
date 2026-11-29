@@ -84,5 +84,44 @@ end
     -- an assignment chooses again into the same variable
     w = choose(function(i) return p(i) end)
 ]]
+---@clavius end
+
+---@clavius begin
+--[[@lemma
+---@param n Nat
+---@post tri(n) >= n
+local function lemma_tri_ge(n)
+    assume(false)
+end
+
+---@param n Int
+---@pre 2 < n
+---@pre n < 10
+---@post tri(n) >= n
+---@post tri(n) > 2
+local function lemma_tri_between(n)
+    assume(false)
+end
+
+-- `generalize` runs its body for an arbitrary `n`, and its claim's local is replaced by its value in
+-- the quantifier
+---@post forall(function(n) return implies(n >= 0, tri(n) >= n) end)
+local function lemma_all_ge()
+    generalize(function(n)
+        if n >= 0 then
+            lemma_tri_ge(n)
+        end
+        local low = n
+        assert(implies(n >= 0, tri(n) >= low))
+    end)
+end
+]]
+
+-- a lemma by name: its `---@post` for every `Nat`, which its own unit proves
+---@proof generalize(lemma_tri_ge)
+-- with several: its `---@pre`s, in order, imply all its `---@post`s
+---@proof generalize(lemma_tri_between)
+-- a function literal on one line
+---@proof generalize(function(n) assert(p(n) == (n > 0)) end)
 
 ---@clavius end

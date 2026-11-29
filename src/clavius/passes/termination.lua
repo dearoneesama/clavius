@@ -20,14 +20,15 @@ local diag = require 'clavius.ir.diag'
 
 local M = {}
 
---- Returns the spec function that a `forall` or `exists` call takes by name, which it calls for each value
---- of the bound variables, or nil.
+--- Returns the spec function or lemma that a `forall`, `exists` or `generalize` call takes by name,
+--- which it calls for each value of the bound variables, or nil.
 --- @param src SrcArena
 --- @param res Resolution
 --- @param id NodeId
 --- @return NodeId|nil
 local function quantified_spec(src, res, id)
-    if res.prelude[id] ~= 'forall' and res.prelude[id] ~= 'exists' then
+    local name = res.prelude[id]
+    if name ~= 'forall' and name ~= 'exists' and name ~= 'generalize' then
         return nil
     end
     local arg = (src.nodes[id] --[[@as SrcCall]]).args[1]
@@ -82,15 +83,17 @@ local function reached(calls, from)
     return seen
 end
 
---- Returns whether the call `id` is in the body of a quantifier: a Function inside its unit's.
+--- Returns whether the call `id` is in the body of a quantifier: a Function inside its unit's, other
+--- than a `generalize`'s, whose body is statements where a measure can be checked.
 --- @param src SrcArena
 --- @param idx NodeIndex
+--- @param res Resolution
 --- @param id NodeId
 --- @return boolean
-local function in_quantifier(src, idx, id)
+local function in_quantifier(src, idx, res, id)
     local p = idx.parent[id]
     while p ~= 0 and p ~= idx.unit[id] do
-        if src.nodes[p].tag == 'Function' then
+        if src.nodes[p].tag == 'Function' and res.generalize_claims[idx.parent[p]] == nil then
             return true
         end
         p = idx.parent[p]
@@ -168,7 +171,7 @@ function M.run(src, idx, res, info)
         local cycle = out.cycle[idx.unit[id]]
         local named = quantified_spec(src, res, id)
         local callee = named or info.callees[id]
-        if cycle ~= nil and cycle == out.cycle[callee] and (named ~= nil or in_quantifier(src, idx, id)) then
+        if cycle ~= nil and cycle == out.cycle[callee] and (named ~= nil or in_quantifier(src, idx, res, id)) then
             diags[#diags + 1] = diag.at_node('E-unsupported-feature', id, { 'quantifier-recursion' })
         end
     end

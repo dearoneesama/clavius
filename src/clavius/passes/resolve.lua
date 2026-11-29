@@ -17,9 +17,11 @@ local support = require 'clavius.ir.support'
 --- @field kinds table<NodeId, FunctionKind> the kind of each Function node
 --- @field fuel table<NodeId, NodeId> the spec function's Function that each `---@reveal_with_fuel` names
 --- @field prelude table<NodeId, PreludeName> the prelude function that each call of one in marked code calls
+--- @field generalize_claims table<NodeId, NodeId> the claim of each `generalize`: the condition of the `assert` that ends its body
+--- @field generalize_lemmas table<NodeId, NodeId> the lemma that each `generalize` by name generalizes, by the call
 
 --- A spec function that Clavius provides.
---- @alias PreludeName 'forall' | 'exists' | 'implies' | 'trigger' | 'choose'
+--- @alias PreludeName 'forall' | 'exists' | 'implies' | 'trigger' | 'choose' | 'generalize'
 
 --- What a function is: a spec function, a lemma, or an exec function.
 --- @alias FunctionKind 'spec' | 'lemma' | 'exec'
@@ -53,6 +55,9 @@ local support = require 'clavius.ir.support'
 --- @field ghost table<NodeId, boolean> the declarations in ghost code, which exec code can't see
 --- @field proof_loops integer|nil the loops opened in the proof code being visited in exec code, or nil outside it
 --- @field choose_place NodeId|nil the value of the `local` of one name, or the assignment to one, being visited: the one place `choose` may be
+--- @field generalize_depth integer the `generalize` bodies around the code being visited
+--- @field generalize_depth_of table<NodeId, integer> the `generalize_depth` where each declaration was made
+--- @field generalize_initializer_of table<NodeId, NodeId> the initializer of each `local` in the body of a `generalize`
 --- @field outer_reads PendingUse[]
 --- @field calls PendingUse[]
 
@@ -90,6 +95,7 @@ local function declare(st, id, name, scope, unit)
     st.out.names[id] = ('%s$%d'):format(name, st.binders)
     st.scope_names[scope][name] = id
     st.ghost[id] = st.mode ~= 'exec'
+    st.generalize_depth_of[id] = st.generalize_depth
     if unit ~= 0 then
         st.unit_of[id] = unit
     end
@@ -347,6 +353,122 @@ local function visit_quantifier(st, id, scope, unit)
     st.mode, st.fn, st.proof_loops = mode, outer_fn, proof_loops
 end
 
+--- Returns whether the expression `id` is spec code: it calls no lemma and is no `choose`. `res` needs
+--- only the names under `id` resolved.
+--- @param src SrcArena
+--- @param res Resolution
+--- @param id NodeId
+--- @decrease id
+--- @return boolean
+function M.is_term(src, res, id)
+    local n = src.nodes[id]
+    if n.tag == 'Call' then
+        local b = res.decl[n.func]
+        local fn_id = b and res.functions[b]
+        if res.prelude[id] == 'choose' or (fn_id and res.kinds[fn_id] == 'lemma') then
+            return false
+        end
+    end
+    for _, kid in ipairs(source_nodes.children(n)) do
+        if not M.is_term(src, res, kid) then
+            return false
+        end
+    end
+    return true
+end
+
+--- Reports each name in the expression `id` that refers to a `local` of the innermost `generalize`
+--- body and that the claim can't replace with its initializer: one that is assigned again, or whose
+--- initializer isn't spec code.
+--- @param st ResolveState
+--- @param id NodeId the claim, or an expression in it or in an initializer it brings in
+--- @mut st
+--- @decrease id
+local function claim_locals(st, id)
+    local n = st.src.nodes[id]
+    local decl = n.tag == 'Id' and st.out.decl[id] or nil
+    local initializer = decl and st.generalize_initializer_of[decl]
+    -- a local from outside this body stays a variable of the claim; they are the same in every instance
+    if initializer ~= nil and st.generalize_depth_of[decl] == st.generalize_depth then
+        -- the claim is assumed as a `forall` after the body, where a body local means nothing. so its
+        -- initializer takes its place, which is wrong for a local assigned again with unrelated stuff.
+        -- a lemma's result or a `choose` is only a havoc'd value of this one instance, with no term
+        -- to put in its place
+        if st.out.assigned[decl] or not M.is_term(st.src, st.out, initializer) then
+            report(st, 'E-mode', id, { 'claim-local' })
+        else
+            claim_locals(st, initializer)
+        end
+    end
+    for _, kid in ipairs(source_nodes.children(n)) do
+        claim_locals(st, kid)
+    end
+end
+
+--- Visits the function of a `generalize`, a call statement in proof code. Its body is proof code that
+--- runs for arbitrary values of the parameters and ends in `assert(claim)`, and the code after it knows
+--- the claim for every value. A `local` of the body that the claim names is replaced by its value there.
+--- @param st ResolveState
+--- @param call NodeId
+--- @param id NodeId the Function
+--- @param scope integer
+--- @param unit NodeId
+--- @mut st
+--- @decrease id
+local function visit_generalize(st, call, id, scope, unit)
+    local fn = st.src.nodes[id] --[[@as SrcFunction]]
+    st.out.kinds[id] = 'lemma'
+    local block = st.src.nodes[fn.body] --[[@as SrcBlock]]
+    local last = st.src.nodes[block.statements[#block.statements] or fn.body]
+    local claim = nil
+    if last.tag == 'Call' and #last.args >= 1 then
+        local base, path = global_name(st, last.func, scope)
+        claim = base == 'assert' and path == 'assert' and last.args[1] or nil
+    end
+    if fn.vararg then
+        report(st, 'E-prelude-form', id, { 'quantifier-binders' })
+        unit = 0
+    elseif claim == nil and last.tag ~= 'Return' then
+        -- a final `return` gets its own error, which names the claim
+        report(st, 'E-mode', id, { 'generalize-claim' })
+    end
+    local mode, outer_fn, proof_loops = st.mode, st.fn, st.proof_loops
+    -- a `return` or `break` would leave the body, which has to reach its claim
+    st.mode, st.fn, st.proof_loops = 'proof', id, 0
+    local s = open(st, scope)
+    for _, p in ipairs(fn.params) do
+        declare(st, p, (st.src.nodes[p] --[[@as SrcBinder]]).name, s, unit)
+    end
+    -- the parameters count as outside the body, so that it can't assign them
+    st.generalize_depth = st.generalize_depth + 1
+    visit(st, fn.body, s, unit)
+    if claim ~= nil and unit ~= 0 then
+        st.out.generalize_claims[call] = claim
+        claim_locals(st, claim)
+    end
+    st.generalize_depth = st.generalize_depth - 1
+    st.mode, st.fn, st.proof_loops = mode, outer_fn, proof_loops
+end
+
+--- Returns the lemma with a `---@post` and no `---@return` that the name `id` refers to in `scope`, or
+--- nil.
+--- @param st ResolveState
+--- @param id NodeId
+--- @param scope integer
+--- @return NodeId|nil binder
+local function lemma_named(st, id, scope)
+    local n = st.src.nodes[id]
+    local b = n.tag == 'Id' and lookup(st, scope, n.name, true) or nil
+    local fn_id = b and st.out.functions[b]
+    local fn = fn_id and st.src.nodes[fn_id] --[[@as SrcFunction]]
+    local has_post = fn and arena.has_directive(st.src, fn, 'ClvPost')
+    local has_return = fn and arena.has_directive(st.src, fn, 'ClvReturn')
+    if has_post and not has_return and st.out.kinds[fn_id] == 'lemma' then
+        return b
+    end
+    return nil
+end
+
 --- Returns the spec function that the name `id` refers to in `scope`, or nil.
 --- @param st ResolveState
 --- @param id NodeId
@@ -377,10 +499,11 @@ local function argument_params(st, n, scope)
     return b and (st.src.nodes[st.out.functions[b]] --[[@as SrcFunction]]).params or nil
 end
 
---- Visits a call of a prelude function. Exec code can't call one, and a call is never a statement.
---- `forall` and `exists` take one function, a literal or a spec function's name, `implies` two values
---- and `trigger` one. `choose` takes such a function of one parameter, and is the value of a `local` of
---- one name in proof code, which gets its value.
+--- Visits a call of a prelude function. Exec code can't call one. `forall` and `exists` take one
+--- function, a literal or a spec function's name, `implies` two values and `trigger` one. `choose`
+--- takes such a function of one parameter, and is the value of a `local` of one name in proof code,
+--- which gets its value. `generalize` is a call statement in proof code, and takes a function literal
+--- or a lemma's name.
 --- @param st ResolveState
 --- @param id NodeId
 --- @param name PreludeName
@@ -393,21 +516,31 @@ local function visit_prelude(st, id, name, scope, unit, is_statement)
     local n = st.src.nodes[id] --[[@as SrcCall]]
     local quantifier = name == 'forall' or name == 'exists' or name == 'choose'
     local placed = st.choose_place == id
+    local proof = name == 'generalize'
+    local lemma = proof and #n.args == 1 and lemma_named(st, n.args[1], scope) or nil
     if unit ~= 0 then
         local first = n.args[1] and st.src.nodes[n.args[1]]
         local params = argument_params(st, n, scope)
         local wrong = nil
         if st.mode == 'exec' and not st.in_clause then
             wrong = { 'E-mode', 'spec-call' }
-        elseif is_statement then
-            wrong = { 'E-unsupported-feature', 'prelude-statement' }
+        elseif proof and (not is_statement or st.mode ~= 'proof' or st.in_clause) then
+            wrong = { 'E-mode', 'generalize-place' }
+        elseif is_statement and not proof then
+            wrong = { 'E-prelude-form', name == 'forall' and 'forall-statement' or 'prelude-statement' }
+        elseif proof and not (#n.args == 1 and (first.tag == 'Function' or lemma ~= nil)) then
+            wrong = { 'E-prelude-form', 'generalize-args' }
+        elseif
+            lemma ~= nil and #(st.src.nodes[st.out.functions[lemma]] --[[@as SrcFunction]]).params == 0
+        then
+            wrong = { 'E-prelude-form', 'quantifier-binders' }
         elseif name == 'choose' and (st.mode ~= 'proof' or st.in_clause or not placed) then
             wrong = { 'E-mode', 'choose-place' }
         elseif name == 'choose' and (params == nil or #params ~= 1 or first.vararg) then
             wrong = { 'E-prelude-form', 'choose-args' }
-        elseif quantifier and params == nil then
+        elseif quantifier and lemma == nil and params == nil then
             wrong = { 'E-prelude-form', 'quantifier-args' }
-        elseif quantifier and #params == 0 then
+        elseif (quantifier or proof) and params ~= nil and #params == 0 then
             -- a func of no parameters would give a quantifier over no variables
             wrong = { 'E-prelude-form', 'quantifier-binders' }
         elseif name == 'implies' and #n.args ~= 2 then
@@ -420,12 +553,17 @@ local function visit_prelude(st, id, name, scope, unit, is_statement)
             unit = 0
         else
             st.out.prelude[id] = name
+            if lemma ~= nil then
+                st.out.generalize_lemmas[id] = st.out.functions[lemma]
+            end
         end
     end
     for _, a in ipairs(n.args) do
-        if unit ~= 0 and quantifier and st.src.nodes[a].tag == 'Id' then
-            -- a spec function's name, which is read only as the quantifier's body
-            st.out.decl[a] = spec_named(st, a, scope)
+        if unit ~= 0 and (quantifier or proof) and st.src.nodes[a].tag == 'Id' then
+            -- a spec function's or lemma's name, which is read only as the quantifier's body
+            st.out.decl[a] = spec_named(st, a, scope) or lemma
+        elseif unit ~= 0 and proof then
+            visit_generalize(st, id, a, scope, unit)
         elseif unit ~= 0 and quantifier then
             visit_quantifier(st, a, scope, unit)
         else
@@ -529,6 +667,10 @@ local function visit_set(st, id, scope, unit)
         elseif unit ~= 0 and decl ~= nil and st.mode ~= 'exec' and not st.ghost[decl] then
             -- erased code that changed an exec local would change what the verified code means
             report(st, 'E-mode', t, { 'exec-write' })
+        elseif unit ~= 0 and decl ~= nil and st.generalize_depth_of[decl] < st.generalize_depth then
+            -- the claim is assumed for every value the parameters could start with, so the body
+            -- can't change them, and instances have no order, so it can't change an outer local
+            report(st, 'E-mode', t, { 'generalize-write' })
         end
         -- LuaJIT assigns right to left, and Lua leaves the order undefined
         local j = 1
@@ -737,8 +879,8 @@ end
 local function visit_function(st, id, scope, unit, binder)
     local fn = st.src.nodes[id] --[[@as SrcFunction]]
     if st.out.kinds[id] == nil then
-        -- only a top-level definition has a kind yet, and accepted quantifier literals never come
-        -- here. any other function is exec code, and marked code rejects it anyway
+        -- only a top-level definition has a kind yet, and accepted quantifier and `generalize`
+        -- literals never come here. any other function is exec code, and marked code rejects it anyway
         st.out.kinds[id] = 'exec'
     end
     local kind = st.out.kinds[id]
@@ -816,10 +958,12 @@ local function visit_ghost(st, n, scope, unit)
     st.mode = 'proof'
     if n.tag == 'ClvProof' then
         local s = open(st, scope)
-        -- a `---@proof` line holds only lemma calls
+        -- a `---@proof` line holds only lemma calls and `generalize`s
         for _, statement in ipairs(n.statements) do
             local sn = st.src.nodes[statement] --[[@as SrcCall]]
-            if not n.block and not (sn.tag == 'Call' and callee_kind(st, sn, s) == 'lemma') then
+            local lemma = sn.tag == 'Call' and callee_kind(st, sn, s) == 'lemma'
+            local generalize = sn.tag == 'Call' and select(2, global_name(st, sn.func, s)) == 'generalize'
+            if not n.block and not (lemma or generalize) then
                 report(st, 'E-mode', statement, { 'proof-line' })
             end
         end
@@ -886,6 +1030,9 @@ function visit(st, id, scope, unit)
         elseif n.tag == 'Function' and not st.top_functions[id] then
             report(st, 'E-unsupported-feature', id, { 'function-value' })
             unit = 0
+        elseif n.tag == 'Return' and st.proof_loops ~= nil and st.generalize_depth > 0 then
+            report(st, 'E-mode', id, { 'generalize-return' })
+            unit = 0
         elseif n.tag == 'Return' and st.proof_loops ~= nil then
             report(st, 'E-mode', id, { 'ghost-return' })
             unit = 0
@@ -939,8 +1086,11 @@ function visit(st, id, scope, unit)
             visit(st, v, scope, unit)
         end
         st.choose_place = outer
-        for _, b in ipairs(n.names) do
+        for i, b in ipairs(n.names) do
             visit(st, b, scope, unit)
+            if st.generalize_depth > 0 then
+                st.generalize_initializer_of[b] = n.values[i]
+            end
         end
         return
     elseif n.tag == 'LocalFunction' then
@@ -1103,7 +1253,19 @@ function M.run(src, root)
     --- @type ResolveState
     local st = {
         src = src,
-        out = { decl = {}, names = {}, functions = {}, defined = {}, constants = {}, assigned = {}, kinds = {}, fuel = {}, prelude = {} },
+        out = {
+            decl = {},
+            names = {},
+            functions = {},
+            defined = {},
+            constants = {},
+            assigned = {},
+            kinds = {},
+            fuel = {},
+            prelude = {},
+            generalize_claims = {},
+            generalize_lemmas = {},
+        },
         diags = {},
         scope_parent = {},
         scope_names = {},
@@ -1121,6 +1283,9 @@ function M.run(src, root)
         ghost = {},
         proof_loops = nil,
         choose_place = nil,
+        generalize_depth = 0,
+        generalize_depth_of = {},
+        generalize_initializer_of = {},
         outer_reads = {},
         calls = {},
     }

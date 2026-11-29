@@ -58,8 +58,8 @@ local function short_circuit(b, id, op, lhs, rhs, out)
     return builder.add(b, { tag = 'Var', name = t }, id)
 end
 
---- Lowers spec code, such as a contract clause, to a term, with `subst` giving the term for each
---- declaration that doesn't stand for itself.
+--- Lowers spec code, such as a contract clause, to a term, with `subst` giving the term that replaces
+--- each declaration it names.
 --- @param b Builder
 --- @param cond NodeId
 --- @param subst table<NodeId, NodeId>
@@ -187,8 +187,10 @@ local function named_quantifier(b, id, fn_id)
 end
 
 --- Lowers a call of `forall` or `exists` to a Forall or Exists over its function's parameters, whose
---- body is that function's, and whose trigger is the one `triggers` chose. A `local` of the body stands
---- for its value in the trigger, which is outside the body.
+--- body is that function's, and whose trigger is the one `triggers` chose. A `local` of the body is
+--- replaced by its value in the trigger, which is outside the body. For a `generalize`, it gives the
+--- Forall that the code after it assumes, whose body is the claim, with each `local` of the
+--- `generalize` body replaced by its value.
 --- @param b Builder
 --- @param id NodeId
 --- @mut b
@@ -203,10 +205,17 @@ function M.quantifier(b, id)
     for i, p in ipairs(fn.params) do
         vars[i] = builder.add(b, { tag = 'VarDecl', name = builder.name_of(b, p), sort = builder.sort(b.info.types[p]) }, p)
     end
-    local block = b.src.nodes[fn.body] --[[@as SrcBlock]]
-    local body = M.spec_term(b, { statements = block.statements, index = 1, next = nil })
-    local terms = {}
     local inline = b.inline
+    local body
+    if b.res.generalize_claims[id] ~= nil then
+        b.inline = b.triggers.locals
+        body = M.clause(b, b.res.generalize_claims[id], b.subst)
+        b.inline = inline
+    else
+        local block = b.src.nodes[fn.body] --[[@as SrcBlock]]
+        body = M.spec_term(b, { statements = block.statements, index = 1, next = nil })
+    end
+    local terms = {}
     b.inline = b.triggers.locals
     for i, t in ipairs(b.triggers.groups[id]) do
         terms[i] = M.clause(b, t, b.subst)
@@ -214,7 +223,8 @@ function M.quantifier(b, id)
     b.inline = inline
     local triggers = { builder.add(b, { tag = 'Trigger', terms = terms }, id) }
     -- a `choose` assumes the `exists` of its condition
-    local tag = b.res.prelude[id] == 'forall' and 'Forall' or 'Exists'
+    local exists = b.res.prelude[id] == 'exists' or b.res.prelude[id] == 'choose'
+    local tag = exists and 'Exists' or 'Forall'
     return builder.add(b, { tag = tag, vars = vars, triggers = triggers, body = body }, id)
 end
 

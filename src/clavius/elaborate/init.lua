@@ -417,6 +417,74 @@ local function lower_fornum(b, id, n, out)
     builder.emit(b, out, { tag = 'Branch', cond = guard, then_body = runs, else_body = {} }, id)
 end
 
+--- Lowers `generalize` over a function literal: its parameters are havoc'd, so that its body runs for arbitrary values of
+--- them, and its claim checked at its end. The code after it then knows the claim for every value.
+--- @param b Builder
+--- @param id NodeId the Call
+--- @param out NodeId[]
+--- @mut b
+--- @mut out
+local function generalize_body(b, id, out)
+    local n = b.src.nodes[id] --[[@as SrcCall]]
+    local fn = b.src.nodes[n.args[1]] --[[@as SrcFunction]]
+    for _, p in ipairs(fn.params) do
+        local name = builder.name_of(b, p)
+        builder.var(b, name, builder.sort(b.info.types[p]), p)
+        builder.emit(b, out, { tag = 'Havoc', target = name }, p)
+    end
+    local block = b.src.nodes[fn.body] --[[@as SrcBlock]]
+    for i = 1, #block.statements - 1 do
+        statement(b, block.statements[i], out)
+    end
+    local claim = expr.lower(b, b.res.generalize_claims[id], out)
+    builder.check(b, out, 'assert', claim, block.statements[#block.statements])
+    -- sound because nothing constrained the parameters in the check above
+    builder.assume(b, out, 'generalized', expr.quantifier(b, id), id)
+end
+
+--- Lowers `generalize` over a lemma by name, `generalize(lemma)`: the code after it knows the lemma's `---@post`s
+--- for every value of its parameters that has their types and meets its `---@pre`s. The lemma's unit
+--- proves exactly that, so nothing is checked here.
+--- @param b Builder
+--- @param id NodeId the Call
+--- @param out NodeId[]
+--- @mut b
+--- @mut out
+local function generalize_lemma(b, id, out)
+    local fn = b.src.nodes[b.res.generalize_lemmas[id]] --[[@as SrcFunction]]
+    local vars = {}
+    for i, p in ipairs(fn.params) do
+        vars[i] = builder.add(b, { tag = 'VarDecl', name = builder.name_of(b, p), sort = builder.sort(b.info.types[p]) }, p)
+    end
+    local body = nil
+    for _, d in ipairs(arena.directives(b.src, fn, 'ClvPost')) do
+        local post = expr.clause(b, (b.src.nodes[d] --[[@as SrcClvPost]]).cond, {})
+        body = body and builder.add(b, { tag = 'BinOp', op = 'and', lhs = body, rhs = post }, d) or post
+    end
+    -- resolve accepts only a lemma with a `---@post`
+    body = assert(body)
+    local pres = arena.directives(b.src, fn, 'ClvPre')
+    for i = #pres, 1, -1 do
+        local pre = expr.clause(b, (b.src.nodes[pres[i]] --[[@as SrcClvPre]]).cond, {})
+        body = builder.add(b, { tag = 'BinOp', op = '=>', lhs = pre, rhs = body }, pres[i])
+    end
+    for i = #fn.params, 1, -1 do
+        local p = fn.params[i]
+        local value = builder.add(b, { tag = 'Var', name = builder.name_of(b, p) }, p)
+        local fact = builder.type_fact(b, b.info.types[p], value, p)
+        if fact ~= nil then
+            body = builder.add(b, { tag = 'BinOp', op = '=>', lhs = fact, rhs = body }, p)
+        end
+    end
+    local terms = {}
+    for i, t in ipairs(b.triggers.groups[id]) do
+        terms[i] = expr.clause(b, t, {})
+    end
+    local triggers = { builder.add(b, { tag = 'Trigger', terms = terms }, id) }
+    local forall = builder.add(b, { tag = 'Forall', vars = vars, triggers = triggers, body = body }, id)
+    builder.assume(b, out, 'generalized', forall, id)
+end
+
 --- Lowers a statement and adds its core statements to `out`.
 --- @param b Builder
 --- @param id NodeId
@@ -490,6 +558,10 @@ function statement(b, id, out)
         lower_fornum(b, id, n, out)
     elseif n.tag == 'Break' then
         builder.emit(b, out, { tag = 'Exit', label = assert(b.breaks[#b.breaks]) }, id)
+    elseif n.tag == 'Call' and b.res.generalize_claims[id] ~= nil then
+        generalize_body(b, id, out)
+    elseif n.tag == 'Call' and b.res.generalize_lemmas[id] ~= nil then
+        generalize_lemma(b, id, out)
     elseif n.tag == 'Call' and b.info.callees[id] ~= nil then
         expr.call(b, id, out)
     elseif n.tag == 'Call' then

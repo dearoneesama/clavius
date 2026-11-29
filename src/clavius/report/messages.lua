@@ -135,7 +135,7 @@ local PHRASES = {
     ['ghost-overlap'] = 'ghost code must hold whole statements, apart from the exec code around it',
     ['ghost-line'] = 'a `---@ghost` line holds one `local` or assignment of ghost locals, and an `---@assert` or `---@assume` line one expression',
     ['ghost-statement'] = 'ghost state holds only `local`s and assignments of ghost locals; other ghost code goes in a `--[[@proof` block',
-    ['proof-line'] = 'a `---@proof` line holds only lemma calls; other proof code goes in a `--[[@proof` block',
+    ['proof-line'] = 'a `---@proof` line holds only lemma calls and `generalize`s; other proof code goes in a `--[[@proof` block',
     ['block-statement'] = 'a `--[[@spec` or `--[[@lemma` block holds only `local function`s and forward declarations of functions it defines',
     ['spec-statement'] = "a spec function's body holds only `if`, `local` and `return`",
     ['spec-missing-return'] = 'every path through a spec function should end in `return`',
@@ -154,16 +154,28 @@ local PHRASES = {
     ['lemma-call'] = 'only proof code can call a lemma in a `---@proof` line or block',
     ['ghost-exec-call'] = "ghost code can't call an exec function, which runs only at runtime",
     ['quantifier-return'] = "every path through a quantifier's body should end in `return`",
+    ['generalize-claim'] = 'a `generalize` body should end in `assert(claim)`, the fact it proves for every value of its parameters',
+    ['generalize-write'] = "a `generalize` body can't assign its parameters, whose arbitrary values its claim is about, "
+        .. 'or a local declared outside it, since each value of its parameters proves on its own',
+    ['generalize-return'] = "a `generalize` body can't `return`: every path should reach its claim, the final `assert(claim)`",
+    ['generalize-place'] = '`generalize` should be a call statement in proof code: `generalize(function(n) … assert(claim) end)`',
+    ['claim-local'] = "a `generalize` claim uses this local's value in place of the local, so the local must keep its value, "
+        .. 'and the value must call no lemma and be no `choose`',
     ['choose-place'] = '`choose` should be the value of a `local` of one name, or of an assignment to one, in proof code: '
         .. '`local w = choose(function(i) return p(i) end)`',
-    ['prelude-statement'] = 'a `forall`, `exists` or `implies` call as a statement',
     ['quantifier-recursion'] = "a call in a quantifier's body that stays in its caller's cycle of recursive calls",
-    ['prelude-value'] = '`forall`, `exists`, `implies`, `trigger` and `choose` should only be called, as in `forall(function(i) return p(i) end)`',
+    ['prelude-value'] = '`forall`, `exists`, `implies`, `trigger`, `choose` and `generalize` should only be called, '
+        .. 'as in `forall(function(i) return p(i) end)`',
+    ['prelude-statement'] = 'an `exists`, `implies`, `trigger` or `choose` call should be used as a value: as a statement it does nothing',
+    ['forall-statement'] = 'a `forall` call should be used as a value: as a statement it does nothing, '
+        .. 'and `generalize(function(n) … assert(claim) end)` proves a `forall`',
     ['quantifier-args'] = '`forall` and `exists` should take one function literal or a spec function by name, '
         .. 'whose parameters are the bound variables',
     ['quantifier-binders'] = "a quantifier's function should name its bound variables as parameters: at least one, and no `...`",
     ['implies-args'] = '`implies` should take two conditions: `implies(p, q)` says `q` holds wherever `p` does',
     ['trigger-args'] = '`trigger` should take one term: `trigger(f(i))`',
+    ['generalize-args'] = '`generalize` should take one function literal, whose body proves its claim for arbitrary values '
+        .. 'of its parameters, or by name a lemma with `---@post` and no `---@return`',
     ['choose-args'] = '`choose` should take a function literal or a spec function by name, of one parameter: `choose(function(i) return p(i) end)`',
     ['trigger-outside'] = "`trigger(e)` should be in a quantifier's body, since it marks a term of that quantifier's trigger",
     ['trigger-term'] = 'a trigger term should be a spec function call that mentions a bound variable of a quantifier around it',

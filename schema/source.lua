@@ -144,7 +144,7 @@ local NODES = {
     },
     {
         tag = 'ClvProof',
-        doc = 'Proof code: a `--[[@proof … ]]` block, which is a scope, or a `---@proof` line of lemma calls.',
+        doc = 'Proof code: a `--[[@proof … ]]` block, which is a scope, or a `---@proof` line of lemma calls and `generalize`s.',
         fields = { { 'block', 'boolean' }, { 'statements', 'node[]', 'statement nodes' } },
     },
     {

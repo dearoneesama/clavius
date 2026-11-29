@@ -310,6 +310,97 @@
      (BinOp =>
        (Exists [(VarDecl i$32 int)] [(Trigger [(App p$4 [(Var i$32)])])] (App p$4 [(Var i$32)]))
        (App p$4 [(Var w$30)])))])
+(Unit lemma_tri_ge$33 linear
+  [(VarDecl n$34 int)]
+  [(Assume 46 (App $ok$tri$1 []))
+   (Assume 47 (App $ok$p$4 []))
+   (Assume 48 (App $ok$tri_ge$7 []))
+   (Assume 49 (App $ok$even$10 []))
+   (Assume 50 (App $ok$p_upto$13 []))
+   (Assume 51 (BinOp <= (Int 0) (Var n$34)))
+   (Block body
+     [(Assume 52 (Bool false))
+      (Check 24 (BinOp >= (App tri$1 [(App $succ [(App $zero [])]) (Var n$34)]) (Var n$34)))])])
+(Unit lemma_tri_between$35 linear
+  [(VarDecl n$36 int)]
+  [(Assume 53 (App $ok$tri$1 []))
+   (Assume 54 (App $ok$p$4 []))
+   (Assume 55 (App $ok$tri_ge$7 []))
+   (Assume 56 (App $ok$even$10 []))
+   (Assume 57 (App $ok$p_upto$13 []))
+   (Assume 58 (BinOp < (Int 2) (Var n$36)))
+   (Assume 59 (BinOp < (Var n$36) (Int 10)))
+   (Block body
+     [(Assume 60 (Bool false))
+      (Check 25 (BinOp >= (App tri$1 [(App $succ [(App $zero [])]) (Var n$36)]) (Var n$36)))
+      (Check 26 (BinOp > (App tri$1 [(App $succ [(App $zero [])]) (Var n$36)]) (Int 2)))])])
+(Unit lemma_all_ge$37 linear
+  [(VarDecl n$39 int) (VarDecl low$40 int) (VarDecl $t1 bool)]
+  [(Assume 61 (App $ok$tri$1 []))
+   (Assume 62 (App $ok$p$4 []))
+   (Assume 63 (App $ok$tri_ge$7 []))
+   (Assume 64 (App $ok$even$10 []))
+   (Assume 65 (App $ok$p_upto$13 []))
+   (Block body
+     [(Havoc n$39)
+      (Branch
+        (BinOp >= (Var n$39) (Int 0))
+        [(Check 27 (BinOp <= (Int 0) (Var n$39)))
+         (Assume 66 (BinOp >= (App tri$1 [(App $succ [(App $zero [])]) (Var n$39)]) (Var n$39)))]
+        [])
+      (Assign low$40 (Var n$39))
+      (Branch
+        (BinOp >= (Var n$39) (Int 0))
+        [(Check 28 (BinOp <= (Int 0) (Var n$39)))
+         (Assign $t1 (BinOp >= (App tri$1 [(App $succ [(App $zero [])]) (Var n$39)]) (Var low$40)))]
+        [(Assign $t1 (Bool true))])
+      (Check 29 (Var $t1))
+      (Assume 67
+        (Forall
+          [(VarDecl n$39 int)]
+          [(Trigger [(App tri$1 [(App $succ [(App $zero [])]) (Var n$39)])])]
+          (BinOp =>
+            (BinOp >= (Var n$39) (Int 0))
+            (BinOp >= (App tri$1 [(App $succ [(App $zero [])]) (Var n$39)]) (Var n$39)))))
+      (Check 30
+        (Forall
+          [(VarDecl n$38 int)]
+          [(Trigger [(App tri$1 [(App $succ [(App $zero [])]) (Var n$38)])])]
+          (BinOp =>
+            (BinOp >= (Var n$38) (Int 0))
+            (BinOp >= (App tri$1 [(App $succ [(App $zero [])]) (Var n$38)]) (Var n$38)))))])])
+(Unit main$2 linear
+  [(VarDecl n$41 int)]
+  [(Assume 68 (App $ok$tri$1 []))
+   (Assume 69 (App $ok$p$4 []))
+   (Assume 70 (App $ok$tri_ge$7 []))
+   (Assume 71 (App $ok$even$10 []))
+   (Assume 72 (App $ok$p_upto$13 []))
+   (Assume 73
+     (Forall
+       [(VarDecl n$34 int)]
+       [(Trigger [(App tri$1 [(App $succ [(App $zero [])]) (Var n$34)])])]
+       (BinOp =>
+         (BinOp <= (Int 0) (Var n$34))
+         (BinOp >= (App tri$1 [(App $succ [(App $zero [])]) (Var n$34)]) (Var n$34)))))
+   (Assume 74
+     (Forall
+       [(VarDecl n$36 int)]
+       [(Trigger [(App tri$1 [(App $succ [(App $zero [])]) (Var n$36)])])]
+       (BinOp =>
+         (BinOp < (Int 2) (Var n$36))
+         (BinOp =>
+           (BinOp < (Var n$36) (Int 10))
+           (BinOp and
+             (BinOp >= (App tri$1 [(App $succ [(App $zero [])]) (Var n$36)]) (Var n$36))
+             (BinOp > (App tri$1 [(App $succ [(App $zero [])]) (Var n$36)]) (Int 2)))))))
+   (Havoc n$41)
+   (Check 31 (BinOp == (App p$4 [(Var n$41)]) (BinOp > (Var n$41) (Int 0))))
+   (Assume 75
+     (Forall
+       [(VarDecl n$41 int)]
+       [(Trigger [(App p$4 [(Var n$41)])])]
+       (BinOp == (App p$4 [(Var n$41)]) (BinOp > (Var n$41) (Int 0)))))])
 
 (obligation 1 :kind nat :node 12)
 (obligation 2 :kind nat :node 20)
@@ -334,6 +425,14 @@
 (obligation 21 :kind assert :node 288)
 (obligation 22 :kind nat :node 291)
 (obligation 23 :kind assert :node 297)
+(obligation 24 :kind post :node 346 :clause 339)
+(obligation 25 :kind post :node 376 :clause 363)
+(obligation 26 :kind post :node 376 :clause 369)
+(obligation 27 :kind nat :node 402)
+(obligation 28 :kind nat :node 416)
+(obligation 29 :kind assert :node 421)
+(obligation 30 :kind post :node 426 :clause 394)
+(obligation 31 :kind assert :node 448)
 
 (assumption 1 :kind definition :node 26)
 (assumption 2 :kind definition :node 26)
@@ -372,11 +471,41 @@
 (assumption 35 :kind invariant :node 189)
 (assumption 36 :kind assumed :node 200)
 (assumption 37 :kind back_edge :node 207)
-(assumption 38 :kind definition :node 332)
-(assumption 39 :kind definition :node 332)
-(assumption 40 :kind definition :node 332)
-(assumption 41 :kind definition :node 332)
-(assumption 42 :kind definition :node 332)
+(assumption 38 :kind definition :node 453)
+(assumption 39 :kind definition :node 453)
+(assumption 40 :kind definition :node 453)
+(assumption 41 :kind definition :node 453)
+(assumption 42 :kind definition :node 453)
 (assumption 43 :kind witness :node 312)
 (assumption 44 :kind witness :node 317)
 (assumption 45 :kind witness :node 329)
+(assumption 46 :kind definition :node 346)
+(assumption 47 :kind definition :node 346)
+(assumption 48 :kind definition :node 346)
+(assumption 49 :kind definition :node 346)
+(assumption 50 :kind definition :node 346)
+(assumption 51 :kind precondition :node 341)
+(assumption 52 :kind assumed :node 344)
+(assumption 53 :kind definition :node 376)
+(assumption 54 :kind definition :node 376)
+(assumption 55 :kind definition :node 376)
+(assumption 56 :kind definition :node 376)
+(assumption 57 :kind definition :node 376)
+(assumption 58 :kind precondition :node 353)
+(assumption 59 :kind precondition :node 357)
+(assumption 60 :kind assumed :node 374)
+(assumption 61 :kind definition :node 426)
+(assumption 62 :kind definition :node 426)
+(assumption 63 :kind definition :node 426)
+(assumption 64 :kind definition :node 426)
+(assumption 65 :kind definition :node 426)
+(assumption 66 :kind callee_post :node 403)
+(assumption 67 :kind generalized :node 424)
+(assumption 68 :kind definition :node 454)
+(assumption 69 :kind definition :node 454)
+(assumption 70 :kind definition :node 454)
+(assumption 71 :kind definition :node 454)
+(assumption 72 :kind definition :node 454)
+(assumption 73 :kind generalized :node 431)
+(assumption 74 :kind generalized :node 435)
+(assumption 75 :kind generalized :node 451)

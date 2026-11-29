@@ -773,7 +773,7 @@ describe('resolve', function()
                 ---@assert exists(function(i) return f(i) == n end)
                 ---@assert forall(function(i, j) local d = f(i) return d <= f(j) or d > f(j) end)
                 --[[@proof
-                    forall(function(i) return f(i) == i end) --! E-unsupported-feature
+                    exists(function(i) return f(i) == i end) --! E-prelude-form
                     assert(forall(f))
                     assert(forall(g)) --! E-prelude-form
                     assert(forall(c)) --! E-prelude-form
@@ -855,6 +855,118 @@ describe('resolve', function()
                 local e = choose(f)
                 local k = choose(h) --! E-prelude-form
             ]]
+            ---@clavius end
+            ]=]
+        )
+    end)
+
+    it('proves a `forall` with `generalize`, a call statement in proof code whose body ends in its claim', function()
+        markers.expect_diags(
+            'resolve',
+            [=[
+            ---@clavius begin
+            --[[@spec
+            ---@param i Int
+            ---@return Int
+            local function f(i) return i end
+            ]]
+            --[[@lemma
+            ---@param i Int
+            ---@post f(i) == i
+            local function l(i) end
+
+            ---@post 1 < 2
+            local function none() end
+
+            ---@param i Int
+            ---@pre f(i) > 0
+            local function pre_only(i) end
+
+            ---@param i Int
+            ---@return Int
+            local function r(i) return i end
+            ]]
+            --[[@proof
+                local seen = 0
+                generalize(function(i)
+                    l(i)
+                    local d = f(i)
+                    local e = d + 1
+                    assert(e > d)
+                end)
+                generalize(function(i) l(i) end) --! E-mode
+                generalize(function(i)
+                    seen = seen + 1 --! E-mode
+                    assert(true)
+                end)
+                -- the claim is about the value `i` starts with, for every one
+                generalize(function(i)
+                    i = 1 --! E-mode
+                    assert(f(i) > 0)
+                end)
+                generalize(function(i)
+                    generalize(function(j)
+                        i = j --! E-mode
+                        assert(true)
+                    end)
+                    assert(true)
+                end)
+                generalize(function(i)
+                    if i > 0 then return end --! E-mode
+                    assert(true)
+                end)
+                -- the claim is an `assert`, never a `return`
+                generalize(function(i) return f(i) == i end) --! E-mode
+                generalize(function(i)
+                    assert(f(i) == i)
+                    return --! E-mode
+                end)
+                generalize(function(i)
+                    local d = f(i)
+                    d = d + 1
+                    local w = choose(function(j) return f(j) == i end)
+                    assert(d > i and w == i) --! E-mode E-mode
+                end)
+                -- the claim never names `w`, so it doesn't need a value for it
+                generalize(function(i)
+                    local w = choose(function(j) return f(j) == i end)
+                    assert(f(w) == i)
+                    assert(f(i) == i)
+                end)
+                generalize(function(i)
+                    local v = r(i)
+                    assert(v == i) --! E-mode
+                end)
+                -- replacing `e` brings in `c`, which is reported where `e`'s value names it
+                generalize(function(i)
+                    local c = choose(function(j) return f(j) == i end)
+                    local e = f(c) + 1 --! E-mode
+                    assert(e > 0)
+                end)
+                -- an outer body's local is a variable of the inner claim, so it may be assigned
+                generalize(function(i)
+                    local d = f(i)
+                    d = d + 1
+                    generalize(function(j)
+                        assert(f(j) <= d or f(j) > d)
+                    end)
+                    assert(true)
+                end)
+                generalize(f) --! E-prelude-form
+                generalize(function() assert(true) end) --! E-prelude-form
+                -- a lemma by name generalizes its `---@post`s, so it needs one, a parameter and no value
+                generalize(l)
+                generalize(none) --! E-prelude-form
+                generalize(r) --! E-prelude-form
+                generalize(pre_only) --! E-prelude-form
+                -- `forall` is only a term, and `generalize` only a statement
+                forall(function(i) assert(true) end) --! E-prelude-form
+                local g = generalize(function(i) assert(true) end) --! E-mode
+                assert(generalize(l)) --! E-mode
+                exists(function(i) l(i) assert(true) end) --! E-prelude-form
+            ]]
+            generalize(function(i) assert(f(i) == i) end) --! E-mode
+            ---@proof generalize(function(i) assert(f(i) == i) end) generalize(l)
             ---@clavius end
             ]=]
         )

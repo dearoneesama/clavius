@@ -430,6 +430,36 @@ describe('types', function()
         )
     end)
 
+    it("types a `generalize` parameter from the conditions of its body's `assert` and `assume`", function()
+        local c = driver.run_until(
+            'types',
+            [=[
+            ---@clavius begin
+            --[[@proof
+                generalize(function(x)
+                    assume(x)
+                    assert(true)
+                end)
+                generalize(function(y)
+                    assert(y)
+                end)
+            ]]
+            ---@clavius end
+            ]=],
+            1
+        )
+        assert.are.same({}, c.diags)
+        local info = assert(c.info)
+        local res = assert(c.res)
+        local found = {}
+        for id, n in ipairs(c.src.nodes) do
+            if n.tag == 'Binder' then
+                found[#found + 1] = ('%s %s'):format(res.names[id], info.types[id])
+            end
+        end
+        assert.are.same({ 'x$1 boolean', 'y$2 boolean' }, found)
+    end)
+
     it('types a bound variable compared with a boolean that its spelling alone does not show', function()
         local c = driver.run_until(
             'types',

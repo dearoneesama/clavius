@@ -11,18 +11,21 @@
 --
 -- `trigger(e)` marks a term by hand. A quantifier's marks are its trigger, in place of the one this
 -- pass would choose, and each belongs to the innermost quantifier around it whose variables it
--- mentions.
+-- mentions. `generalize` assumes a quantifier over its claim. Over a lemma by name, it takes it from
+-- the lemma's `---@pre`s and `---@post`s.
 --
 -- A quantifier over a spec function by name, as in `forall(p)`, gets no trigger here. Its body is
 -- the one call `p(x)`, which is already the best trigger, and `elaborate` makes it the trigger.
 
+local arena = require 'clavius.ir.arena'
 local diag = require 'clavius.ir.diag'
 local source_nodes = require 'clavius.ir.source_nodes'
 local support = require 'clavius.ir.support'
+local resolve = require 'clavius.passes.resolve'
 
 --- @class Triggers
 --- @field groups table<NodeId, NodeId[]> the Call nodes of each `forall` and `exists` call's trigger
---- @field locals table<NodeId, NodeId> the value of each quantifier body's `local`, by its Binder
+--- @field locals table<NodeId, NodeId> the value of each quantifier body's `local` that keeps it, by its Binder
 
 --- A term that a trigger may use, with the variables it mentions. Its key and size count each
 --- `local` as its value, and the key tells equal terms apart.
@@ -43,8 +46,9 @@ local support = require 'clavius.ir.support'
 --- @field src SrcArena
 --- @field res Resolution
 --- @field info TypeInfo
---- @field binder table<NodeId, boolean> the bound variables of every quantifier
---- @field locals table<NodeId, NodeId>
+--- @field binders table<NodeId, boolean> whether a Binder is a bound variable: a parameter of a literal or lemma that a quantifier takes
+--- @field locals table<NodeId, NodeId> the value of each quantifier body's `local` that keeps it, by its Binder
+--- @field claims table<NodeId, boolean> whether a node is a `generalize`'s claim
 
 local M = {}
 
@@ -64,15 +68,15 @@ local function union(into, from)
     end
 end
 
---- Returns the function literal that a `forall`, `exists` or `choose` call takes, or nil for any other
---- node, including such a call over a spec function by name, whose trigger is its one call.
+--- Returns the function literal that a `forall`, `exists`, `choose` or `generalize` call takes, or nil
+--- for any other node, including such a call over a function by name.
 --- @param src SrcArena
 --- @param res Resolution
 --- @param id NodeId
 --- @return SrcFunction|nil
 local function literal_of(src, res, id)
     local name = res.prelude[id]
-    if name ~= 'forall' and name ~= 'exists' and name ~= 'choose' then
+    if name ~= 'forall' and name ~= 'exists' and name ~= 'choose' and name ~= 'generalize' then
         return nil
     end
     local call = src.nodes[id] --[[@as SrcCall]]
@@ -80,8 +84,8 @@ local function literal_of(src, res, id)
     return fn.tag == 'Function' and fn --[[@as SrcFunction]] or nil
 end
 
---- Returns what a trigger can make of the expression `id`. A `local` of a quantifier's body stands
---- for its value.
+--- Returns what a trigger can make of the expression `id`. A `local` of a quantifier's body is read
+--- as its value.
 ---
 --- e.g. `f(i + 1)` => { ok = true, key = '(f$1 (add i$2 1))', size = 4, mentions = { i }, arith = { i } }
 --- @param st TriggersState
@@ -96,7 +100,7 @@ local function term(st, id)
         local decl = st.res.decl[id]
         if decl ~= nil and st.locals[decl] ~= nil then
             return term(st, st.locals[decl])
-        elseif decl ~= nil and st.binder[decl] then -- param
+        elseif decl ~= nil and st.binders[decl] then -- param
             t.mentions[1] = decl
         end
         t.key = decl and st.res.names[decl] or n.name
@@ -178,13 +182,15 @@ local function covers_all(list, keys)
     return #all == #list
 end
 
---- Returns the candidates for the trigger of the quantifier whose function is `fn`, in source order
---- and each term once. A call that mentions a bound variable of a quantifier inside the body is
+--- Returns the candidates for the trigger of the quantifier whose function is `fn` and whose quantified
+--- terms are `roots`: its body, a `generalize` claim, or a lemma's contract clauses. They are in
+--- source order and each term once. A call that mentions a bound variable of a quantifier inside them is
 --- left to that one.
 --- @param st TriggersState
 --- @param fn SrcFunction
+--- @param roots NodeId[]
 --- @return TriggerCandidate[]
-local function candidates(st, fn)
+local function candidates(st, fn, roots)
     -- e.g. forall(fn = function(i) return forall(function(j) return f(i) <= g(i+1, j) end) end)
     -- own = { i = true }
     -- inner = { j = true }
@@ -196,9 +202,11 @@ local function candidates(st, fn)
         own[p] = true
     end
     local inner = {}
-    inner_binders(st, fn.body, inner)
     local found = {}
-    calls(st.src, st.res, st.info, fn.body, found)
+    for _, root in ipairs(roots) do
+        inner_binders(st, root, inner)
+        calls(st.src, st.res, st.info, root, found)
+    end
     local out = {}
 
     local seen = {}
@@ -277,12 +285,14 @@ local function best_set(cans, binders, k)
     return best
 end
 
---- Returns the trigger of the quantifier whose function is `fn`, or nil when it has none.
+--- Returns the trigger of the quantifier whose function is `fn` and whose quantified terms are `roots`,
+--- or nil when it has none.
 --- @param st TriggersState
 --- @param fn SrcFunction
+--- @param roots NodeId[]
 --- @return NodeId[]|nil
-local function choose(st, fn)
-    local cans = candidates(st, fn)
+local function choose(st, fn, roots)
+    local cans = candidates(st, fn, roots)
     -- every can covers at least one of var. in a smallest cover, each term must add a var no other
     -- term covers, or it could be dropped. so with n bound variables, we never need more than n terms.
     for k = 1, #fn.params do
@@ -381,9 +391,16 @@ local function marks(st, idx, groups, bad, diags)
             local t = term(st, e)
             local q = owner(st.src, idx, st.res, id, t)
             local inside = false
+            -- only claims in `generalize` can have triggers. intermediate proof steps do not show up in
+            -- the assumed fact.
+            local in_claim = false
+            -- p is each ancestor of the mark in turn, innermost first
             local p = idx.parent[id]
             while p ~= 0 and not inside do
-                inside = st.src.nodes[p].tag == 'Function' and st.res.prelude[idx.parent[p]] ~= nil
+                local call = idx.parent[p]
+                in_claim = in_claim or st.claims[p] == true
+                local proof = st.res.prelude[call] == 'generalize'
+                inside = st.src.nodes[p].tag == 'Function' and st.res.prelude[call] ~= nil and (in_claim or not proof)
                 p = idx.parent[p]
             end
             -- through parentheses and a body's locals, as `term` reads them
@@ -420,19 +437,25 @@ end
 --- @return Diag[] diags
 function M.run(src, idx, res, info)
     --- @type TriggersState
-    local st = { src = src, res = res, info = info, binder = {}, locals = {} }
+    local st = { src = src, res = res, info = info, binders = {}, locals = {}, claims = {} }
     local quantifiers = {}
     for _, id in ipairs(idx.by_tag.Call or {}) do
-        local fn = literal_of(src, res, id)
+        if res.generalize_claims[id] ~= nil then
+            st.claims[res.generalize_claims[id]] = true
+        end
+        -- a function literal, or the lemma that `generalize` takes by name
+        local lemma = res.generalize_lemmas[id]
+        local fn = lemma and src.nodes[lemma] --[[@as SrcFunction]] or literal_of(src, res, id)
         if fn ~= nil then
             quantifiers[#quantifiers + 1] = id
             for _, p in ipairs(fn.params) do
-                st.binder[p] = true
+                st.binders[p] = true
             end
         end
     end
 
-    -- the locals of quantifiers' bodies, which a trigger can only name by their values
+    -- the locals of quantifiers' bodies, which a trigger can only name by their values.
+    -- a `generalize` body is proof code, so a trigger can name only one that keeps a value that is a term
     for _, id in ipairs(idx.by_tag.Local or {}) do
         local p = idx.parent[id]
         while p ~= 0 and src.nodes[p].tag ~= 'Function' do
@@ -441,7 +464,10 @@ function M.run(src, idx, res, info)
         if p ~= 0 and res.prelude[idx.parent[p]] ~= nil then
             local n = src.nodes[id] --[[@as SrcLocal]]
             for i, name in ipairs(n.names) do
-                st.locals[name] = n.values[i]
+                -- in quantifier, this always hits (spec). in `generalize`, need to check it is a term
+                if not res.assigned[name] and n.values[i] ~= nil and resolve.is_term(src, res, n.values[i]) then
+                    st.locals[name] = n.values[i]
+                end
             end
         end
     end
@@ -455,7 +481,19 @@ function M.run(src, idx, res, info)
     marks(st, idx, found_marks, bad_marks, diags)
 
     for _, id in ipairs(quantifiers) do
-        local fn = assert(literal_of(src, res, id))
+        local lemma = res.generalize_lemmas[id]
+        local fn = lemma and src.nodes[lemma] --[[@as SrcFunction]] or assert(literal_of(src, res, id))
+        -- the terms it is over: its body or claim, or a named lemma's `---@pre`s and `---@post`s
+        local roots = {}
+        if lemma == nil then
+            roots[1] = res.generalize_claims[id] or fn.body
+        else
+            for _, tag in ipairs { 'ClvPre', 'ClvPost' } do
+                for _, d in ipairs(arena.directives(src, fn, tag)) do
+                    roots[#roots + 1] = (src.nodes[d] --[[@as SrcClvPre|SrcClvPost]]).cond
+                end
+            end
+        end
         --- @type NodeId[]|nil
         local group
         local missing = 'no-trigger'
@@ -463,7 +501,7 @@ function M.run(src, idx, res, info)
             group = marked_trigger(st, id, fn, found_marks[id])
             missing = 'trigger-cover'
         else
-            group = choose(st, fn)
+            group = choose(st, fn, roots)
         end
         if group ~= nil then
             out.groups[id] = group
@@ -472,6 +510,8 @@ function M.run(src, idx, res, info)
             diags[#diags + 1] = diag.at_node('E-trigger', id, { missing })
         end
     end
+
+    -- quantifier(named_spec) don't get triggers
     return out, diags
 end
 

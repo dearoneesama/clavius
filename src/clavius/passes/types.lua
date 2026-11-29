@@ -368,6 +368,14 @@ local function infer(st, id, inf)
             infer(st, a, inf)
         end
         return 'boolean'
+    elseif n.tag == 'Call' and st.res.decl[n.func] == nil then
+        -- a global callee: `assert(c)` or `assume(c)` in a `generalize` body, or an `error`, whose
+        -- arguments are literals
+        local callee = st.src.nodes[n.func] --[[@as SrcId]]
+        if callee.name == 'assert' or callee.name == 'assume' then
+            need(inf, infer(st, n.args[1], inf), 'boolean')
+        end
+        return nil
     elseif n.tag == 'Call' and st.res.functions[st.res.decl[n.func] or 0] ~= nil then
         local fn = st.src.nodes[st.res.functions[st.res.decl[n.func]]] --[[@as SrcFunction]]
         for i, a in ipairs(n.args) do
@@ -404,10 +412,34 @@ end
 --- Forward declaration.
 local statement
 
---- Types a call of `forall`, `exists` or `choose`. A bound variable is a `boolean` when its uses show one
---- and an `Int` otherwise, and one with no such use is reported. The body is spec code whose value is a
---- `boolean`. A spec function passed by name must return a `boolean`, and its parameters' types are the
---- bound variables'. A `choose` has the type of its bound variable, and a quantifier is a `boolean`.
+--- Infers the types of the parameters of a quantifier's or `generalize`'s function literal: a bound
+--- variable is a `boolean` when its uses show one and an `Int` otherwise, and one with no such use is
+--- reported.
+--- @param st TypesState
+--- @param fn SrcFunction
+--- @mut st
+local function infer_binders(st, fn)
+    --- @type BinderInference
+    local inf = { unknown = {}, parent = {}, hint = {}, locals = {} }
+    for k, p in ipairs(fn.params) do
+        inf.unknown[p] = k
+        inf.parent[k] = k
+    end
+    infer(st, fn.body, inf)
+    for k, p in ipairs(fn.params) do
+        local hint = inf.hint[find(inf, k)]
+        if hint == nil then
+            report(st, 'E-unsupported-type', p, { 'any' })
+        else
+            st.out.types[p] = hint == 'boolean' and 'boolean' or 'Int'
+        end
+    end
+end
+
+--- Types a call of `forall`, `exists` or `choose`, typing its parameters as `infer_binders` does. The
+--- body is spec code whose value is a `boolean`. A spec function passed by name must return a
+--- `boolean`, and its parameters' types are the bound variables'. A `choose` has the type of its bound
+--- variable, and a quantifier is a `boolean`.
 --- @param st TypesState
 --- @param id NodeId
 --- @mut st
@@ -429,21 +461,7 @@ local function quantifier(st, id)
     end
 
     local fn = st.src.nodes[fn_id] --[[@as SrcFunction]]
-    --- @type BinderInference
-    local inf = { unknown = {}, parent = {}, hint = {}, locals = {} }
-    for k, p in ipairs(fn.params) do
-        inf.unknown[p] = k
-        inf.parent[k] = k
-    end
-    infer(st, fn.body, inf)
-    for k, p in ipairs(fn.params) do
-        local hint = inf.hint[find(inf, k)]
-        if hint == nil then
-            report(st, 'E-unsupported-type', p, { 'any' })
-        else
-            st.out.types[p] = hint == 'boolean' and 'boolean' or 'Int'
-        end
-    end
+    infer_binders(st, fn)
     local result, ghost = st.result, st.ghost
     st.out.types[fn_id] = 'boolean'
     st.result, st.ghost = fn_id, true
@@ -649,6 +667,12 @@ function statement(st, id)
         statement(st, n.body)
     elseif n.tag == 'Break' then -- luacheck: ignore 542
         -- nothing to type
+    elseif n.tag == 'Call' and st.res.generalize_claims[id] ~= nil then
+        -- a `generalize` body: proof code, for arbitrary values of the parameters
+        local callee = st.src.nodes[id] --[[@as SrcCall]]
+        local fn = st.src.nodes[callee.args[1]] --[[@as SrcFunction]]
+        infer_binders(st, fn)
+        statement(st, fn.body)
     elseif n.tag == 'Call' and st.res.decl[n.func] ~= nil then
         call(st, id)
     elseif n.tag == 'Call' then
