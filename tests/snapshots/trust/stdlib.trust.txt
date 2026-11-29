@@ -1,8 +1,8 @@
 Trust report: stdlib.lua
 
   stdlib specs (clavius dev)
-    math.min  clavius/meta/math.lua:12
-    math.max  clavius/meta/math.lua:20
+    math.min  clavius/meta/math.lua:16
+    math.max  clavius/meta/math.lua:29
 
   stdlib unchanged
     nothing outside verification replaces a library function
