@@ -51,6 +51,19 @@ describe('validate', function()
         }, diags(text))
     end)
 
+    it('reports a Check of an obligation that another Check refers to, in any unit', function()
+        local text = [=[
+            (Unit u linear [] [(Check 1 (Bool true)) (Check 2 (Bool true))])
+            (Unit v linear [] [(Branch (Bool true) [(Check 1 (Bool true))] [(Check 3 (Bool true))])])
+            (obligation 1 :kind assert :node 0)
+            (obligation 2 :kind assert :node 0)
+            (obligation 3 :kind assert :node 0)
+        ]=]
+        assert.are.same({
+            { code = 'E-internal-obligation', tag = 'Check', args = { '1' } },
+        }, diags(text))
+    end)
+
     it('reports an Assume with no allowed justification', function()
         local text = [=[
             (Unit u linear [] [(Choice [(Assume 2 (Bool true))] [(Block b [(Assume 1 (Bool true))])])])
@@ -59,6 +72,19 @@ describe('validate', function()
         assert.are.same({
             { code = 'E-internal-assume', tag = 'Assume', args = { '2' } },
             { code = 'E-internal-assume', tag = 'Assume', args = { '1' } },
+        }, diags(text))
+    end)
+
+    it('reports an Assume of an assumption that another Assume refers to, in any unit', function()
+        local text = [=[
+            (Unit u linear [] [(Assume 1 (Bool true)) (Assume 2 (Bool true))])
+            (Unit v linear [] [(Choice [(Assume 1 (Bool true))] [(Assume 3 (Bool true))])])
+            (assumption 1 :kind branch :node 0)
+            (assumption 2 :kind branch :node 0)
+            (assumption 3 :kind branch :node 0)
+        ]=]
+        assert.are.same({
+            { code = 'E-internal-assumption', tag = 'Assume', args = { '1' } },
         }, diags(text))
     end)
 

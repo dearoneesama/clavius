@@ -3,8 +3,9 @@
 --   variable declarations are in a unit's `vars`;
 --   statements are in statement lists;
 --   terms, which are pure, are everywhere else;
---   every `Check` must refer to an obligation of a known kind;
---   every `Assume` must refer to an assumption with an allowed justification;
+--   every `Check` must refer to an obligation of a known kind, which no other `Check` refers to;
+--   every `Assume` must refer to an assumption with an allowed justification, which no other `Assume`
+--   refers to;
 --   a `back_edge` `Assume`, which assumes `false`, must end its statement list;
 --   every `Exit` must be inside a `Block` with its label;
 --   the `Block` labels in a unit must differ.
@@ -101,12 +102,14 @@ end
 --- @param ids NodeId[]
 --- @param tables ValidateTables
 --- @param checked table<integer, boolean> the obligations that a `Check` in a unit names
+--- @param assumed table<integer, boolean> the assumptions that an `Assume` in a unit names
 --- @param labels ValidateLabels
 --- @param diags Diag[]
 --- @mut checked
+--- @mut assumed
 --- @mut labels
 --- @mut diags
-local function check_statements(core, ids, tables, checked, labels, diags)
+local function check_statements(core, ids, tables, checked, assumed, labels, diags)
     for i, id in ipairs(ids) do
         local n = core.nodes[id]
         if n.tag == 'Assign' then
@@ -115,25 +118,32 @@ local function check_statements(core, ids, tables, checked, labels, diags)
             local a = tables.assumptions[n.assumption]
             if a == nil or not obligation.JUSTIFICATIONS[a.kind] then
                 diags[#diags + 1] = diag.at_node('E-internal-assume', id, { tostring(n.assumption) })
+            elseif assumed[n.assumption] then
+                -- an assumption names one Assume, as an obligation names one Check
+                diags[#diags + 1] = diag.at_node('E-internal-assumption', id, { tostring(n.assumption) })
             elseif a.kind == 'back_edge' and i < #ids then
                 -- the path ends here, so a Check after it would hold vacuously
                 diags[#diags + 1] = diag.at_node('E-internal-back-edge', id, { tostring(n.assumption) })
             end
+            assumed[n.assumption] = true
             check_term(core, n.cond, diags)
         elseif n.tag == 'Check' then
             local o = tables.obligations[n.obligation]
             if o == nil or not obligation.OBLIGATION_KINDS[o.kind] then
                 diags[#diags + 1] = diag.at_node('E-internal-check', id, { tostring(n.obligation) })
+            elseif checked[n.obligation] then
+                -- a failure names its obligation, which must say which Check failed
+                diags[#diags + 1] = diag.at_node('E-internal-obligation', id, { tostring(n.obligation) })
             end
             checked[n.obligation] = true
             check_term(core, n.cond, diags)
         elseif n.tag == 'Branch' then
             check_term(core, n.cond, diags)
-            check_statements(core, n.then_body, tables, checked, labels, diags)
-            check_statements(core, n.else_body, tables, checked, labels, diags)
+            check_statements(core, n.then_body, tables, checked, assumed, labels, diags)
+            check_statements(core, n.else_body, tables, checked, assumed, labels, diags)
         elseif n.tag == 'Choice' then
-            check_statements(core, n.first, tables, checked, labels, diags)
-            check_statements(core, n.second, tables, checked, labels, diags)
+            check_statements(core, n.first, tables, checked, assumed, labels, diags)
+            check_statements(core, n.second, tables, checked, assumed, labels, diags)
         elseif n.tag == 'Block' then
             -- Boogie labels are per procedure, so a reused label would make an Exit ambiguous
             if labels.used[n.label] then
@@ -141,7 +151,7 @@ local function check_statements(core, ids, tables, checked, labels, diags)
             end
             labels.used[n.label] = true
             labels.open[n.label] = true
-            check_statements(core, n.body, tables, checked, labels, diags)
+            check_statements(core, n.body, tables, checked, assumed, labels, diags)
             labels.open[n.label] = nil
         elseif n.tag == 'Exit' then
             -- a goto to any other label could jump backwards or into a block
@@ -310,11 +320,13 @@ function M.run(core, decls, units, obligations, assumptions, source)
     local tables = { obligations = obligations, assumptions = assumptions }
     --- @type table<integer, boolean>
     local checked = {}
+    --- @type table<integer, boolean>
+    local assumed = {}
     for _, unit in ipairs(units) do
         local n = core.nodes[unit]
         if n.tag == 'Unit' then
             check_vars(core, n.vars, diags)
-            check_statements(core, n.body, tables, checked, { open = {}, used = {} }, diags)
+            check_statements(core, n.body, tables, checked, assumed, { open = {}, used = {} }, diags)
         else
             diags[#diags + 1] = diag.at_node('E-internal-node', unit, { n.tag, 'unit' })
         end

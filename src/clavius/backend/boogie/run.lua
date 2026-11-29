@@ -127,15 +127,8 @@ function M.check(core, decls, units, opts)
             failed[#failed + 1] = id
         end
     end
-    -- one obligation id can label several asserts, and Boogie prints it once per failing assert
     table.sort(failed)
-    local unique = {}
-    for _, id in ipairs(failed) do
-        if unique[#unique] ~= id then
-            unique[#unique + 1] = id
-        end
-    end
-    return unique, nil, first.profile
+    return failed, nil, first.profile
 end
 
 return M

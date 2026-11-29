@@ -21,7 +21,9 @@
 --- | 'E-prelude-form' # a prelude function, such as `forall` or `implies` in a form it doesn't take, such as `implies(p)` or not called
 --- | 'E-internal-node' # a core node where its kind doesn't belong, such as a statement among terms
 --- | 'E-internal-check' # a `Check` with no obligation of a known kind
+--- | 'E-internal-obligation' # a `Check` of an obligation that another `Check` already refers to
 --- | 'E-internal-assume' # an `Assume` with no allowed justification
+--- | 'E-internal-assumption' # an `Assume` of an assumption that another `Assume` already refers to
 --- | 'E-internal-exit' # an `Exit` that no `Block` with its label encloses
 --- | 'E-internal-label' # a `Block` label that is already used in the unit
 --- | 'E-internal-back-edge' # a `back_edge` `Assume` with statements after it in its list
