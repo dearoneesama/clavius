@@ -17,7 +17,7 @@ local trust = require 'clavius.report.trust'
 --- @field file string
 --- @field after string|nil
 --- @field trust_report boolean|nil `verify --trust-report`
---- @field meta string[] the `---@meta` files given with `--meta`
+--- @field meta string[]|nil the `---@meta` files given with `--meta`
 --- @field nonlinear_arith boolean|nil `verify --nonlinear-arith`
 --- @field triggers boolean|nil `verify --triggers`
 --- @field profile_quantifiers boolean|nil `verify --profile-quantifiers`
@@ -222,9 +222,11 @@ function M.main(argv, out, err)
     --- @type CliArgs
     local args = result
     local core = args.command == 'lower' or (args.command == 'verify' and args.file:match '%.core%.sexp$' ~= nil)
-    -- the reports place what they print in the Lua source, which a core file doesn't have
-    for _, flag in ipairs { 'triggers', 'trust_report' } do
-        if core and args[flag] then
+    -- a core file has no Lua source: the reports place what they print in it, and `---@meta` files
+    -- declare the host functions it calls
+    local lua_only = { triggers = args.triggers, trust_report = args.trust_report, meta = #(args.meta or {}) > 0 }
+    for _, flag in ipairs { 'triggers', 'trust_report', 'meta' } do
+        if core and lua_only[flag] then
             err:write(parser:get_usage(), '\n\n', ('Error: --%s needs a .lua file\n'):format((flag:gsub('_', '-'))))
             return M.EXIT_USAGE
         end
