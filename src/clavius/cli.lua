@@ -3,7 +3,9 @@
 local argparse = require 'argparse'
 local driver = require 'clavius.driver'
 local messages = require 'clavius.report.messages'
+local profile_report = require 'clavius.report.profile'
 local read = require 'clavius.sexpr.read'
+local trigger_report = require 'clavius.report.triggers'
 local trust = require 'clavius.report.trust'
 
 --- argparse ships no type annotations, so its parser objects are untyped here.
@@ -17,6 +19,8 @@ local trust = require 'clavius.report.trust'
 --- @field trust_report boolean|nil `verify --trust-report`
 --- @field meta string[] the `---@meta` files given with `--meta`
 --- @field nonlinear_arith boolean|nil `verify --nonlinear-arith`
+--- @field triggers boolean|nil `verify --triggers`
+--- @field profile_quantifiers boolean|nil `verify --profile-quantifiers`
 
 local M = {}
 
@@ -48,6 +52,8 @@ local function build_parser(help)
     verify:flag('--trust-report', 'Also print what the run assumed rather than proved.')
     verify:option('--meta', 'A ---@meta file with ---@extern host functions that the Lua file may call.'):argname('<file>'):count '*'
     verify:flag('--nonlinear-arith', 'Let the solver use nonlinear arithmetic everywhere.')
+    verify:flag('--triggers', "Also print each quantifier's trigger.")
+    verify:flag('--profile-quantifiers', 'Also print how often the solver instantiated each quantifier.')
 
     local dump = with_help(parser:command('dump', 'Print the program as an s-expression after a stage.'))
     dump:argument('file', 'The .lua file to read.')
@@ -67,6 +73,22 @@ end
 local function write_lines(stream, file, lines)
     for _, line in ipairs(lines) do
         stream:write(('%s:%s\n'):format(file, line))
+    end
+end
+
+--- Writes each section's lines, with a blank line between sections that have any.
+--- @param out file*
+--- @param sections string[][]
+local function write_sections(out, sections)
+    local written = false
+    for _, lines in ipairs(sections) do
+        if written and #lines > 0 then
+            out:write '\n'
+        end
+        for _, line in ipairs(lines) do
+            out:write(line, '\n')
+        end
+        written = written or #lines > 0
     end
 end
 
@@ -90,14 +112,20 @@ local function run_core(args, text, out, err)
         out:write(driver.lower_core(prog))
         return M.EXIT_OK
     end
-    local failed, run_err = driver.verify_core(prog, { nonlinear = args.nonlinear_arith })
+    local opts = { nonlinear = args.nonlinear_arith, profile = args.profile_quantifiers }
+    local failed, run_err, profile = driver.verify_core(prog, opts)
     if not failed then
         err:write(('clavius: %s\n'):format(run_err))
         return M.EXIT_ERROR
     end
-    for _, id in ipairs(failed) do
-        out:write(('O%d\n'):format(id))
+    local failures = messages.core_failures(failed, prog, text)
+    for i, line in ipairs(failures) do
+        failures[i] = ('%s:%s'):format(args.file, line)
     end
+    local sections = { failures }
+    -- empty unless asked for
+    sections[#sections + 1] = profile_report.report(nil, nil, prog, profile, text, args.file)
+    write_sections(out, sections)
     return #failed > 0 and M.EXIT_FAILED or M.EXIT_OK
 end
 
@@ -149,23 +177,26 @@ local function run_lua(args, text, out, err)
         return M.EXIT_OK
     end
     local prog = assert(c.prog)
-    local failed, run_err = driver.verify_core(prog, { nonlinear = args.nonlinear_arith })
+    local opts = { nonlinear = args.nonlinear_arith, profile = args.profile_quantifiers }
+    local failed, run_err, profile = driver.verify_core(prog, opts)
     if not failed then
         err:write(('clavius: %s\n'):format(run_err))
         return M.EXIT_ERROR
     end
     local failures = messages.failures(failed, prog, c.src, c.files, args.nonlinear_arith)
-    write_lines(out, args.file, failures)
-    local report = {}
+    for i, line in ipairs(failures) do
+        failures[i] = ('%s:%s'):format(args.file, line)
+    end
+    local sections = { failures }
+    if args.triggers then
+        sections[#sections + 1] = trigger_report.report(c.src, assert(c.res), assert(c.triggers), text, args.file)
+    end
+    -- empty unless asked for
+    sections[#sections + 1] = profile_report.report(c.src, assert(c.res), prog, profile, text, args.file)
     if args.trust_report then
-        report = trust.report(prog, c.src, assert(c.index), c.files, c.file)
+        sections[#sections + 1] = trust.report(prog, c.src, assert(c.index), c.files, c.file)
     end
-    if #report > 0 and #failures > 0 then
-        out:write '\n'
-    end
-    for _, line in ipairs(report) do
-        out:write(line, '\n')
-    end
+    write_sections(out, sections)
     return #failed > 0 and M.EXIT_FAILED or M.EXIT_OK
 end
 
@@ -190,6 +221,14 @@ function M.main(argv, out, err)
     end
     --- @type CliArgs
     local args = result
+    local core = args.command == 'lower' or (args.command == 'verify' and args.file:match '%.core%.sexp$' ~= nil)
+    -- the reports place what they print in the Lua source, which a core file doesn't have
+    for _, flag in ipairs { 'triggers', 'trust_report' } do
+        if core and args[flag] then
+            err:write(parser:get_usage(), '\n\n', ('Error: --%s needs a .lua file\n'):format((flag:gsub('_', '-'))))
+            return M.EXIT_USAGE
+        end
+    end
 
     local f, open_err = io.open(args.file, 'rb')
     if not f then
@@ -198,7 +237,7 @@ function M.main(argv, out, err)
     end
     local text = f:read '*a'
     f:close()
-    if args.command == 'lower' or (args.command == 'verify' and args.file:match '%.core%.sexp$') then
+    if core then
         return run_core(args, text, out, err)
     end
     return run_lua(args, text, out, err)

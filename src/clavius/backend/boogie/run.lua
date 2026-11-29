@@ -11,6 +11,7 @@ local boogie_print = require 'clavius.backend.boogie.print'
 --- @class BoogieRunOptions
 --- @field rlimit integer|nil Z3 resource limit of each unit
 --- @field nonlinear boolean|nil whether every unit may use Z3's nonlinear arithmetic, not only nonlinear ones
+--- @field profile boolean|nil whether Z3 counts each quantifier's instances
 
 local M = {}
 
@@ -20,13 +21,13 @@ local function shell_quote(s)
     return ("'%s'"):format((s:gsub("'", "'\\''")))
 end
 
---- Runs Boogie on one program and returns everything it prints. Unless `nonlinear` is set, Z3's
+--- Runs Boogie on one program and returns everything it prints. Unless `opts.nonlinear` is set, Z3's
 --- nonlinear arithmetic is off, so a product of two variables is an opaque term outside nonlinear units.
 --- With it set, Z3 runs with its default options.
 --- @param bpl string
---- @param nonlinear boolean
+--- @param opts BoogieRunOptions
 --- @return string
-local function run_boogie(bpl, nonlinear)
+local function run_boogie(bpl, opts)
     -- Boogie only reads files whose name ends in .bpl
     local base = os.tmpname()
     local path = base .. '.bpl'
@@ -34,7 +35,10 @@ local function run_boogie(bpl, nonlinear)
     f:write(bpl)
     f:close()
     local args = { shell_quote(os.getenv 'BOOGIE' or 'boogie'), '/errorLimit:0' }
-    if not nonlinear then
+    if opts.profile then
+        args[#args + 1] = '/proverOpt:O:smt.qi.profile=true'
+    end
+    if not opts.nonlinear then
         -- the older arithmetic solver, since the default one ignores `smt.arith.nl`
         args[#args + 1] = '/proverOpt:O:smt.arith.solver=2'
         -- no second solver for a query with no quantifiers that comes back unknown, since it would solve it
@@ -59,12 +63,12 @@ end
 --- @param decls NodeId[]
 --- @param units NodeId[]
 --- @param print_opts BoogiePrintOptions
---- @param nonlinear boolean
+--- @param opts BoogieRunOptions
 --- @return BoogieOutput|nil result
 --- @return string|nil err
-local function check_once(core, decls, units, print_opts, nonlinear)
-    local text = run_boogie(boogie_print.program(core, decls, units, print_opts), nonlinear)
-    local result, err = boogie_output.parse(text)
+local function check_once(core, decls, units, print_opts, opts)
+    local text = run_boogie(boogie_print.program(core, decls, units, print_opts), opts)
+    local result, err = boogie_output.parse(text, opts.profile == true)
     if not result then
         return nil, ('%s:\n%s'):format(err, text)
     end
@@ -72,60 +76,59 @@ local function check_once(core, decls, units, print_opts, nonlinear)
 end
 
 --- Verifies the units of a valid core program. Returns the ids of the failing obligations in
---- ascending order, or nil and an error with Boogie's output when there is no verdict.
+--- ascending order, or nil and an error with Boogie's output when there is no verdict, and the
+--- quantifier profile when `opts.profile` asks for it.
 --- @param core CoreArena
 --- @param decls NodeId[]
 --- @param units NodeId[]
 --- @param opts BoogieRunOptions|nil
 --- @return integer[]|nil failed
 --- @return string|nil err
+--- @return BoogieProfile[] profile
 function M.check(core, decls, units, opts)
     -- nothing to check
     if #units == 0 then
-        return {}, nil
+        return {}, nil, {}
     end
-    local rlimit = opts and opts.rlimit
-    local nonlinear = (opts and opts.nonlinear) == true
-    local first, err = check_once(core, decls, units, { rlimit = rlimit }, nonlinear)
+    opts = opts or {}
+    local rlimit = opts.rlimit
+    local first, err = check_once(core, decls, units, { rlimit = rlimit }, opts)
     if not first then
-        return nil, err
+        return nil, err, {}
     end
     local failed = first.failed
     -- Boogie checks each unit as one query. When that query runs out of resources, Boogie reports
     -- none of the unit's failing asserts. The rerun gives each assert of those units its own query and
     -- resource limit, so it names every failing assert. An assert that runs out of resources on its
     -- own counts as failing.
-    if #first.out_of_resource > 0 then
-        local split, rerun = {}, {}
-        for _, name in ipairs(first.out_of_resource) do
+    -- when Z3's profile is on, its stderr makes Boogie give up on a unit, marking it inconclusive. The
+    -- rerun handles those units too.
+    local split, rerun = {}, {}
+    for _, list in ipairs { first.out_of_resource, first.inconclusive } do
+        for _, name in ipairs(list) do
             split[name] = true
         end
-        for _, id in ipairs(units) do
-            local u = core.nodes[id]
-            if u.tag == 'Unit' and split[u.name] then
-                rerun[#rerun + 1] = id
-            end
+    end
+    for _, id in ipairs(units) do
+        local u = core.nodes[id]
+        if u.tag == 'Unit' and split[u.name] then
+            rerun[#rerun + 1] = id
         end
-        local second, err2 = check_once(core, decls, rerun, { rlimit = rlimit, split = split }, nonlinear)
+    end
+    if #rerun > 0 then
+        local second, err2 = check_once(core, decls, rerun, { rlimit = rlimit, split = split }, { nonlinear = opts.nonlinear })
         if not second then
-            return nil, err2
+            return nil, err2, {}
         end
         if #second.out_of_resource > 0 then
-            return nil, ('Boogie ran out of resources checking each assert of %s on its own'):format(second.out_of_resource[1])
+            return nil, ('Boogie ran out of resources checking each assert of %s on its own'):format(second.out_of_resource[1]), {}
         end
         for _, id in ipairs(second.failed) do
             failed[#failed + 1] = id
         end
     end
-    -- one obligation id can label several asserts, and Boogie prints it once per failing assert
     table.sort(failed)
-    local unique = {}
-    for _, id in ipairs(failed) do
-        if unique[#unique] ~= id then
-            unique[#unique + 1] = id
-        end
-    end
-    return unique, nil
+    return failed, nil, first.profile
 end
 
 return M

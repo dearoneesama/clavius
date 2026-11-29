@@ -3,8 +3,9 @@
 --   variable declarations are in a unit's `vars`;
 --   statements are in statement lists;
 --   terms, which are pure, are everywhere else;
---   every `Check` must refer to an obligation of a known kind;
---   every `Assume` must refer to an assumption with an allowed justification;
+--   every `Check` must refer to an obligation of a known kind, which no other `Check` refers to;
+--   every `Assume` must refer to an assumption with an allowed justification, which no other `Assume`
+--   refers to;
 --   a `back_edge` `Assume`, which assumes `false`, must end its statement list;
 --   every `Exit` must be inside a `Block` with its label;
 --   the `Block` labels in a unit must differ.
@@ -15,6 +16,7 @@
 local arena = require 'clavius.ir.arena'
 local diag = require 'clavius.ir.diag'
 local obligation = require 'clavius.ir.obligation'
+local support = require 'clavius.ir.support'
 
 local M = {}
 
@@ -56,7 +58,7 @@ local function check_term(core, id, diags)
         for _, a in ipairs(n.args) do
             check_term(core, a, diags)
         end
-    elseif n.tag == 'Forall' then
+    elseif n.tag == 'Forall' or n.tag == 'Exists' then
         check_vars(core, n.vars, diags)
         for _, t in ipairs(n.triggers) do
             local trigger = core.nodes[t]
@@ -100,12 +102,14 @@ end
 --- @param ids NodeId[]
 --- @param tables ValidateTables
 --- @param checked table<integer, boolean> the obligations that a `Check` in a unit names
+--- @param assumed table<integer, boolean> the assumptions that an `Assume` in a unit names
 --- @param labels ValidateLabels
 --- @param diags Diag[]
 --- @mut checked
+--- @mut assumed
 --- @mut labels
 --- @mut diags
-local function check_statements(core, ids, tables, checked, labels, diags)
+local function check_statements(core, ids, tables, checked, assumed, labels, diags)
     for i, id in ipairs(ids) do
         local n = core.nodes[id]
         if n.tag == 'Assign' then
@@ -114,25 +118,32 @@ local function check_statements(core, ids, tables, checked, labels, diags)
             local a = tables.assumptions[n.assumption]
             if a == nil or not obligation.JUSTIFICATIONS[a.kind] then
                 diags[#diags + 1] = diag.at_node('E-internal-assume', id, { tostring(n.assumption) })
+            elseif assumed[n.assumption] then
+                -- an assumption names one Assume, as an obligation names one Check
+                diags[#diags + 1] = diag.at_node('E-internal-assumption', id, { tostring(n.assumption) })
             elseif a.kind == 'back_edge' and i < #ids then
                 -- the path ends here, so a Check after it would hold vacuously
                 diags[#diags + 1] = diag.at_node('E-internal-back-edge', id, { tostring(n.assumption) })
             end
+            assumed[n.assumption] = true
             check_term(core, n.cond, diags)
         elseif n.tag == 'Check' then
             local o = tables.obligations[n.obligation]
             if o == nil or not obligation.OBLIGATION_KINDS[o.kind] then
                 diags[#diags + 1] = diag.at_node('E-internal-check', id, { tostring(n.obligation) })
+            elseif checked[n.obligation] then
+                -- a failure names its obligation, which must say which Check failed
+                diags[#diags + 1] = diag.at_node('E-internal-obligation', id, { tostring(n.obligation) })
             end
             checked[n.obligation] = true
             check_term(core, n.cond, diags)
         elseif n.tag == 'Branch' then
             check_term(core, n.cond, diags)
-            check_statements(core, n.then_body, tables, checked, labels, diags)
-            check_statements(core, n.else_body, tables, checked, labels, diags)
+            check_statements(core, n.then_body, tables, checked, assumed, labels, diags)
+            check_statements(core, n.else_body, tables, checked, assumed, labels, diags)
         elseif n.tag == 'Choice' then
-            check_statements(core, n.first, tables, checked, labels, diags)
-            check_statements(core, n.second, tables, checked, labels, diags)
+            check_statements(core, n.first, tables, checked, assumed, labels, diags)
+            check_statements(core, n.second, tables, checked, assumed, labels, diags)
         elseif n.tag == 'Block' then
             -- Boogie labels are per procedure, so a reused label would make an Exit ambiguous
             if labels.used[n.label] then
@@ -140,7 +151,7 @@ local function check_statements(core, ids, tables, checked, labels, diags)
             end
             labels.used[n.label] = true
             labels.open[n.label] = true
-            check_statements(core, n.body, tables, checked, labels, diags)
+            check_statements(core, n.body, tables, checked, assumed, labels, diags)
             labels.open[n.label] = nil
         elseif n.tag == 'Exit' then
             -- a goto to any other label could jump backwards or into a block
@@ -155,8 +166,6 @@ local function check_statements(core, ids, tables, checked, labels, diags)
     end
 end
 
-local RANGE_CHECKED = { add = true, sub = true, mul = true }
-
 --- Adds a key for each contract clause in `clauses`.
 --- @param keys NeededKey[]
 --- @param kind ObligationKind
@@ -168,10 +177,23 @@ local function add_clauses(keys, kind, clauses)
     end
 end
 
+--- Returns the Function whose body holds the node `id`: its unit's, or a quantifier's in it.
+--- @param source ValidateSource
+--- @param id NodeId
+--- @return NodeId
+local function enclosing_function(source, id)
+    local p = source.index.parent[id]
+    while p ~= 0 and source.src.nodes[p].tag ~= 'Function' do
+        p = source.index.parent[p]
+    end
+    return p
+end
+
 --- Returns the obligations that the source node `id` in marked code needs. This follows from what
 --- `clavius.ir.support` lets marked code use: every `+`, `-`, `*` and `%` is on `int53`, every call is
---- to `assert`, `error`, a local function, a function a `---@meta` file declares or, in proof code,
---- `assume`, or is `math.floor(a / b)`, and every `return` is in a verified function.
+--- to `assert`, `error`, a local function, a function a `---@meta` file declares, a prelude function
+--- or, in proof code, `assume`, or is `math.floor(a / b)`, and every `return` is in a verified function
+--- or a quantifier's body.
 --- @param source ValidateSource
 --- @param id NodeId
 --- @return NeededKey[]
@@ -182,11 +204,11 @@ local function needed(source, id)
     local ghost = source.index.ghost[id] ~= 0
     local keys = {}
     local op = source.ops[id]
-    if n.tag == 'BinOp' and RANGE_CHECKED[n.op] and not ghost then
-        keys[1] = { kind = 'range', clause = 0 }
-    elseif n.tag == 'BinOp' and op ~= nil and op.op == 'int.mod' and not ghost then
+    if n.tag == 'BinOp' and op ~= nil and op.op == 'int.mod' and not ghost then
         keys[1] = { kind = 'div_zero', clause = 0 }
         keys[2] = { kind = 'mod_range', clause = 0 }
+    elseif n.tag == 'BinOp' and support.ARITH[n.op] and not ghost then
+        keys[1] = { kind = 'range', clause = 0 }
     elseif n.tag == 'Call' and op ~= nil and op.op == 'int.floordiv' then
         if not ghost then
             keys[1] = { kind = 'div_zero', clause = 0 }
@@ -202,11 +224,12 @@ local function needed(source, id)
     elseif n.tag == 'Call' then
         local callee = src.nodes[n.func]
         local name = callee.tag == 'Id' and callee.name
-        -- an `assume` proves nothing
-        if name ~= 'assume' then
+        -- an `assume` proves nothing, and a prelude function is part of a term
+        if name ~= 'assume' and not support.PRELUDE[name] then
             keys[1] = { kind = name == 'assert' and 'assert' or 'unreachable', clause = 0 }
         end
-    elseif n.tag == 'Return' then
+    elseif n.tag == 'Return' and enclosing_function(source, id) == source.index.unit[id] then
+        -- skip returns in func literals in quantifier calls, in fn
         local fn = src.nodes[source.index.unit[id]] --[[@as SrcFunction]]
         add_clauses(keys, 'post', arena.directives(src, fn, 'ClvPost'))
     elseif n.tag == 'ClvAssert' then
@@ -306,11 +329,13 @@ function M.run(core, decls, units, obligations, assumptions, source)
     local tables = { obligations = obligations, assumptions = assumptions }
     --- @type table<integer, boolean>
     local checked = {}
+    --- @type table<integer, boolean>
+    local assumed = {}
     for _, unit in ipairs(units) do
         local n = core.nodes[unit]
         if n.tag == 'Unit' then
             check_vars(core, n.vars, diags)
-            check_statements(core, n.body, tables, checked, { open = {}, used = {} }, diags)
+            check_statements(core, n.body, tables, checked, assumed, { open = {}, used = {} }, diags)
         else
             diags[#diags + 1] = diag.at_node('E-internal-node', unit, { n.tag, 'unit' })
         end

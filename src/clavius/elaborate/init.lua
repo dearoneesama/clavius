@@ -417,6 +417,74 @@ local function lower_fornum(b, id, n, out)
     builder.emit(b, out, { tag = 'Branch', cond = guard, then_body = runs, else_body = {} }, id)
 end
 
+--- Lowers `generalize` over a function literal: its parameters are havoc'd, so that its body runs for arbitrary values of
+--- them, and its claim checked at its end. The code after it then knows the claim for every value.
+--- @param b Builder
+--- @param id NodeId the Call
+--- @param out NodeId[]
+--- @mut b
+--- @mut out
+local function generalize_body(b, id, out)
+    local n = b.src.nodes[id] --[[@as SrcCall]]
+    local fn = b.src.nodes[n.args[1]] --[[@as SrcFunction]]
+    for _, p in ipairs(fn.params) do
+        local name = builder.name_of(b, p)
+        builder.var(b, name, builder.sort(b.info.types[p]), p)
+        builder.emit(b, out, { tag = 'Havoc', target = name }, p)
+    end
+    local block = b.src.nodes[fn.body] --[[@as SrcBlock]]
+    for i = 1, #block.statements - 1 do
+        statement(b, block.statements[i], out)
+    end
+    local claim = expr.lower(b, b.res.generalize_claims[id], out)
+    builder.check(b, out, 'assert', claim, block.statements[#block.statements])
+    -- sound because nothing constrained the parameters in the check above
+    builder.assume(b, out, 'generalized', expr.quantifier(b, id), id)
+end
+
+--- Lowers `generalize` over a lemma by name, `generalize(lemma)`: the code after it knows the lemma's `---@post`s
+--- for every value of its parameters that has their types and meets its `---@pre`s. The lemma's unit
+--- proves exactly that, so nothing is checked here.
+--- @param b Builder
+--- @param id NodeId the Call
+--- @param out NodeId[]
+--- @mut b
+--- @mut out
+local function generalize_lemma(b, id, out)
+    local fn = b.src.nodes[b.res.generalize_lemmas[id]] --[[@as SrcFunction]]
+    local vars = {}
+    for i, p in ipairs(fn.params) do
+        vars[i] = builder.add(b, { tag = 'VarDecl', name = builder.name_of(b, p), sort = builder.sort(b.info.types[p]) }, p)
+    end
+    local body = nil
+    for _, d in ipairs(arena.directives(b.src, fn, 'ClvPost')) do
+        local post = expr.clause(b, (b.src.nodes[d] --[[@as SrcClvPost]]).cond, {})
+        body = body and builder.add(b, { tag = 'BinOp', op = 'and', lhs = body, rhs = post }, d) or post
+    end
+    -- resolve accepts only a lemma with a `---@post`
+    body = assert(body)
+    local pres = arena.directives(b.src, fn, 'ClvPre')
+    for i = #pres, 1, -1 do
+        local pre = expr.clause(b, (b.src.nodes[pres[i]] --[[@as SrcClvPre]]).cond, {})
+        body = builder.add(b, { tag = 'BinOp', op = '=>', lhs = pre, rhs = body }, pres[i])
+    end
+    for i = #fn.params, 1, -1 do
+        local p = fn.params[i]
+        local value = builder.add(b, { tag = 'Var', name = builder.name_of(b, p) }, p)
+        local fact = builder.type_fact(b, b.info.types[p], value, p)
+        if fact ~= nil then
+            body = builder.add(b, { tag = 'BinOp', op = '=>', lhs = fact, rhs = body }, p)
+        end
+    end
+    local terms = {}
+    for i, t in ipairs(b.triggers.groups[id]) do
+        terms[i] = expr.clause(b, t, {})
+    end
+    local triggers = { builder.add(b, { tag = 'Trigger', terms = terms }, id) }
+    local forall = builder.add(b, { tag = 'Forall', vars = vars, triggers = triggers, body = body }, id)
+    builder.assume(b, out, 'generalized', forall, id)
+end
+
 --- Lowers a statement and adds its core statements to `out`.
 --- @param b Builder
 --- @param id NodeId
@@ -442,6 +510,8 @@ function statement(b, id, out)
             builder.assume(b, out, 'assumed', expr.lower(b, n.cond, out), id)
         end
         b.ghost = ghost
+    elseif (n.tag == 'Local' or n.tag == 'Set') and b.res.prelude[n.values[1]] == 'choose' then
+        expr.choose(b, id, out)
     elseif n.tag == 'Local' then
         local terms = {}
         for i, v in ipairs(n.values) do
@@ -488,6 +558,10 @@ function statement(b, id, out)
         lower_fornum(b, id, n, out)
     elseif n.tag == 'Break' then
         builder.emit(b, out, { tag = 'Exit', label = assert(b.breaks[#b.breaks]) }, id)
+    elseif n.tag == 'Call' and b.res.generalize_claims[id] ~= nil then
+        generalize_body(b, id, out)
+    elseif n.tag == 'Call' and b.res.generalize_lemmas[id] ~= nil then
+        generalize_lemma(b, id, out)
     elseif n.tag == 'Call' and b.info.ops[id] ~= nil and b.info.ops[id].op == 'call' then
         expr.call(b, id, out)
     elseif n.tag == 'Call' then
@@ -628,63 +702,6 @@ local function is_verified(b, binder, in_region)
     return in_region and not arena.has_directive(b.src, fn, 'ClvUnsafe')
 end
 
---- What is left of a spec function's body to lower: a statement list from `index` on, and then what
---- follows the block that the list is in.
---- @class SpecRest
---- @field statements NodeId[]
---- @field index integer
---- @field next SpecRest|nil
-
---- Lowers what is left of a spec function's body to the term for its value. An `if` is an Ite whose arms
---- each go on with the statements after it, and a `local` binds its names in a Let around the rest.
---- @param b Builder
---- @param rest SpecRest
---- @mut b
---- @return NodeId term
-local function spec_term(b, rest)
-    while rest.index > #rest.statements do
-        -- every path returns, which resolve checks
-        rest = assert(rest.next, 'elaborate: a spec function may end without a value')
-    end
-    local id = rest.statements[rest.index]
-    local n = b.src.nodes[id]
-    --- @type SpecRest
-    local after = { statements = rest.statements, index = rest.index + 1, next = rest.next }
-    if n.tag == 'Return' then
-        return expr.clause(b, n.values[1], {})
-    elseif n.tag == 'Local' then
-        -- the names are fresh, so a value can't refer to the names bound before it
-        local values = {}
-        for i, v in ipairs(n.values) do
-            values[i] = expr.clause(b, v, {})
-        end
-        local value = spec_term(b, after)
-        for i = #n.names, 1, -1 do
-            value = builder.add(b, { tag = 'Let', name = builder.name_of(b, n.names[i]), value = values[i], body = value }, id)
-        end
-        return value
-    elseif n.tag == 'Block' then
-        return spec_term(b, { statements = n.statements, index = 1, next = after })
-    elseif n.tag == 'If' then
-        local value
-        if n.else_block ~= nil then
-            local else_block = b.src.nodes[n.else_block] --[[@as SrcBlock]]
-            value = spec_term(b, { statements = else_block.statements, index = 1, next = after })
-        else
-            value = spec_term(b, after)
-        end
-        for i = #n.arms, 1, -1 do
-            local arm = b.src.nodes[n.arms[i]] --[[@as SrcIfArm]]
-            local cond = expr.clause(b, arm.cond, {})
-            local body = b.src.nodes[arm.body] --[[@as SrcBlock]]
-            local if_true = spec_term(b, { statements = body.statements, index = 1, next = after })
-            value = builder.add(b, { tag = 'Ite', cond = cond, if_true = if_true, if_false = value }, n.arms[i])
-        end
-        return value
-    end
-    error(('elaborate: unhandled spec function statement %s'):format(n.tag))
-end
-
 --- Declares the sort of fuel and its two functions: `$zero`, and `$succ`, which adds one unfolding.
 --- @param b Builder
 --- @param origin NodeId
@@ -795,7 +812,7 @@ local function define_spec(b, spec)
     local more = apply(b, spec, succ, params)
     b.axiom = { fn = spec.id, fuel = '$fuel' }
     local body = b.src.nodes[fn.body] --[[@as SrcBlock]]
-    local value = spec_term(b, { statements = body.statements, index = 1, next = nil })
+    local value = expr.spec_term(b, { statements = body.statements, index = 1, next = nil })
     b.axiom = nil
     local defined = builder.add(b, { tag = 'BinOp', op = '==', lhs = more, rhs = value }, spec.id)
     -- only for arguments of the parameters' types
@@ -874,9 +891,10 @@ end
 --- @param info TypeInfo
 --- @param effects Effects
 --- @param termination Termination
+--- @param triggers Triggers
 --- @return CoreProgram
-function M.run(src, root, index, res, info, effects, termination)
-    local b = builder.new(src, index, res, info, effects, termination)
+function M.run(src, root, index, res, info, effects, termination, triggers)
+    local b = builder.new(src, index, res, info, effects, termination, triggers)
     local fueled = false
     for _, block in ipairs(blocks(src, root)) do
         for _, s in ipairs(block.tag == 'ClvSpec' and block.statements or {}) do

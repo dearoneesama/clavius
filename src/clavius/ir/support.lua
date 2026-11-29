@@ -61,6 +61,22 @@ M.BINOPS = {
 --- @type table<string, boolean>
 M.UNOPS = { unm = true, ['not'] = true }
 
+--- The arithmetic binary operators, which take and give integers.
+--- @type table<string, boolean>
+M.ARITH = { add = true, sub = true, mul = true, mod = true }
+
+--- The binary operators that give booleans: the comparisons, `and` and `or`.
+--- @type table<string, boolean>
+M.BOOLEAN_BINOPS = { eq = true, ne = true, lt = true, le = true, gt = true, ge = true, ['and'] = true, ['or'] = true }
+
+--- Source kinds that hold ghost code.
+--- @type table<string, boolean>
+M.GHOST_CODE = { ClvSpec = true, ClvLemma = true, ClvProof = true, ClvGhost = true, ClvAssert = true, ClvAssume = true }
+
+--- Statement kinds that a spec function's body may hold, since the body is one term.
+--- @type table<string, boolean>
+M.SPEC_STATEMENTS = { If = true, Local = true, Return = true, Block = true }
+
 --- Types that marked code may use.
 --- @type table<string, boolean>
 M.TYPES = { int53 = true, boolean = true }
@@ -84,6 +100,16 @@ M.META_DIRECTIVES = {
     ClvNoCallback = true,
     ClvMayRaise = true,
 }
+
+--- The spec functions that Clavius provides, which spec and proof code may call where no local of the
+--- same name is in scope.
+--- @type table<string, boolean>
+M.PRELUDE = { forall = true, exists = true, implies = true, trigger = true, choose = true, generalize = true }
+
+--- The prelude functions that bind their function's parameters as bound variables, so each call has a
+--- trigger.
+--- @type table<string, boolean>
+M.BINDING = { forall = true, exists = true, choose = true, generalize = true }
 
 --- Directive kinds that marked code may use above a function.
 --- @type table<string, boolean>

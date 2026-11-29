@@ -20,14 +20,30 @@ local diag = require 'clavius.ir.diag'
 
 local M = {}
 
+--- Returns the spec function or lemma that a `forall`, `exists` or `generalize` call takes by name,
+--- which it calls for each value of the bound variables, or nil.
+--- @param src SrcArena
+--- @param res Resolution
+--- @param id NodeId
+--- @return NodeId|nil
+local function quantified_spec(src, res, id)
+    local name = res.prelude[id]
+    if name ~= 'forall' and name ~= 'exists' and name ~= 'generalize' then
+        return nil
+    end
+    local arg = (src.nodes[id] --[[@as SrcCall]]).args[1]
+    return src.nodes[arg].tag == 'Id' and res.functions[res.decl[arg]] or nil
+end
+
 --- Returns the verified functions by id, and the verified functions that each one calls, from the
---- operations that `types` resolved.
+--- operations that `types` resolved. A quantifier over a spec function by name calls it too.
 --- @param src SrcArena
 --- @param idx NodeIndex
+--- @param res Resolution
 --- @param info TypeInfo
 --- @return NodeId[] fns
 --- @return table<NodeId, NodeId[]> calls
-local function call_graph(src, idx, info)
+local function call_graph(src, idx, res, info)
     local fns = {}
     local calls = {}
     for _, id in ipairs(idx.by_tag.Function or {}) do
@@ -40,7 +56,7 @@ local function call_graph(src, idx, info)
     for _, id in ipairs(idx.by_tag.Call or {}) do
         local caller = idx.unit[id]
         local op = info.ops[id]
-        local callee = op ~= nil and op.callee or nil
+        local callee = op ~= nil and op.callee or quantified_spec(src, res, id)
         -- a library, host or `---@unsafe` callee has no entry, since its body isn't its own unit
         if calls[caller] ~= nil and callee ~= nil and calls[callee] ~= nil then
             calls[caller][#calls[caller] + 1] = callee
@@ -69,14 +85,35 @@ local function reached(calls, from)
     return seen
 end
 
---- Reports the loops in marked code that have no measure, and the recursive functions whose measure is
---- missing or has another number of expressions than the first one in its cycle.
+--- Returns whether the call `id` is in the body of a quantifier: a Function inside its unit's, other
+--- than a `generalize`'s, whose body is statements where a measure can be checked.
 --- @param src SrcArena
 --- @param idx NodeIndex
+--- @param res Resolution
+--- @param id NodeId
+--- @return boolean
+local function in_quantifier(src, idx, res, id)
+    local p = idx.parent[id]
+    while p ~= 0 and p ~= idx.unit[id] do
+        if src.nodes[p].tag == 'Function' and res.generalize_claims[idx.parent[p]] == nil then
+            return true
+        end
+        p = idx.parent[p]
+    end
+    return false
+end
+
+--- Reports the loops in marked code that have no measure, and the recursive functions whose measure is
+--- missing or has another number of expressions than the first one in its cycle. A call in a
+--- quantifier's body that stays in its caller's cycle is reported too: its measure would have to be
+--- checked under the bound variables, where no check can go.
+--- @param src SrcArena
+--- @param idx NodeIndex
+--- @param res Resolution
 --- @param info TypeInfo
 --- @return Termination result
 --- @return Diag[] diags
-function M.run(src, idx, info)
+function M.run(src, idx, res, info)
     local diags = {}
     for _, tag in ipairs { 'While', 'Repeat' } do
         for _, id in ipairs(idx.by_tag[tag] or {}) do
@@ -87,7 +124,7 @@ function M.run(src, idx, info)
         end
     end
 
-    local fns, calls = call_graph(src, idx, info)
+    local fns, calls = call_graph(src, idx, res, info)
     --- @type table<NodeId, table<NodeId, boolean>>
     local reach = {}
     for _, f in ipairs(fns) do
@@ -130,6 +167,15 @@ function M.run(src, idx, info)
                     diags[#diags + 1] = diag.at_node('E-misplaced-directive', d, { 'decrease-length' })
                 end
             end
+        end
+    end
+    for _, id in ipairs(idx.by_tag.Call or {}) do
+        local cycle = out.cycle[idx.unit[id]]
+        local named = quantified_spec(src, res, id)
+        local op = info.ops[id]
+        local callee = named or (op ~= nil and op.callee or nil)
+        if cycle ~= nil and cycle == out.cycle[callee] and (named ~= nil or in_quantifier(src, idx, res, id)) then
+            diags[#diags + 1] = diag.at_node('E-unsupported-feature', id, { 'quantifier-recursion' })
         end
     end
     return out, diags

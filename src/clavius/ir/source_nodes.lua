@@ -172,7 +172,7 @@
 --- @field tag 'ClvLemma'
 --- @field statements NodeId[] statement nodes
 
---- Proof code: a `--[[@proof … ]]` block, which is a scope, or a `---@proof` line of lemma calls.
+--- Proof code: a `--[[@proof … ]]` block, which is a scope, or a `---@proof` line of lemma calls and `generalize`s.
 --- @class SrcClvProof
 --- @field tag 'ClvProof'
 --- @field block boolean

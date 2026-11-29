@@ -11,6 +11,7 @@ local interfaces = require 'clavius.passes.interfaces'
 local parse = require 'clavius.syntax.parse'
 local resolve = require 'clavius.passes.resolve'
 local termination = require 'clavius.passes.termination'
+local triggers = require 'clavius.passes.triggers'
 local types = require 'clavius.passes.types'
 local validate = require 'clavius.validate'
 local write = require 'clavius.sexpr.write'
@@ -39,6 +40,7 @@ local write = require 'clavius.sexpr.write'
 --- @field info TypeInfo|nil
 --- @field effects Effects|nil
 --- @field termination Termination|nil
+--- @field triggers Triggers|nil
 --- @field prog CoreProgram|nil
 --- @field stage string the last stage that ran
 --- @field diags Diag[] the diagnostics of that stage
@@ -142,15 +144,24 @@ end
 --- @param c CompilerContext
 --- @return Diag[]
 local function run_termination(c)
-    local result, diags = termination.run(c.src, assert(c.index), assert(c.info))
+    local result, diags = termination.run(c.src, assert(c.index), assert(c.res), assert(c.info))
     c.termination = result
     return diags
 end
 
 --- @param c CompilerContext
 --- @return Diag[]
+local function run_triggers(c)
+    local result, diags = triggers.run(c.src, assert(c.index), assert(c.res), assert(c.info))
+    c.triggers = result
+    return diags
+end
+
+--- @param c CompilerContext
+--- @return Diag[]
 local function run_elaborate(c)
-    c.prog = elaborate.run(c.src, c.root, assert(c.index), assert(c.res), assert(c.info), assert(c.effects), assert(c.termination))
+    c.prog =
+        elaborate.run(c.src, c.root, assert(c.index), assert(c.res), assert(c.info), assert(c.effects), assert(c.termination), assert(c.triggers))
     return {}
 end
 
@@ -171,6 +182,7 @@ local STAGES = {
     { name = 'types', run = run_types },
     { name = 'effects', run = run_effects },
     { name = 'termination', run = run_termination },
+    { name = 'triggers', run = run_triggers },
     { name = 'elaborate', run = run_elaborate },
     { name = 'validate', run = run_validate },
 }
@@ -300,11 +312,12 @@ function M.lower_core(prog)
 end
 
 --- Verifies a valid core program with Boogie. Returns the ids of the failing obligations in ascending order,
---- or nil and an error when Boogie gives no verdict.
+--- or nil and an error when Boogie gives no verdict, and the quantifier profile that `opts.profile` asks for.
 --- @param prog CoreProgram
 --- @param opts BoogieRunOptions|nil
 --- @return integer[]|nil failed
 --- @return string|nil err
+--- @return BoogieProfile[] profile
 function M.verify_core(prog, opts)
     return boogie_run.check(prog.core, prog.decls, prog.units, opts)
 end

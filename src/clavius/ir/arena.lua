@@ -48,6 +48,25 @@ function M.contains(s, offset)
     return s.start <= offset and offset <= s.finish
 end
 
+--- Sorts nodes of `a` in source order: by file, then by where their spans start.
+--- @param a SrcArena
+--- @param ids NodeId[]
+--- @mut ids
+function M.sort_by_start(a, ids)
+    --- @param x NodeId
+    --- @param y NodeId
+    --- @return boolean
+    local function before(x, y)
+        local sx = a.spans[x]
+        local sy = a.spans[y]
+        if sx.file ~= sy.file then
+            return sx.file < sy.file
+        end
+        return sx.start < sy.start
+    end
+    table.sort(ids, before)
+end
+
 --- Makes an empty source arena.
 --- @return SrcArena
 function M.new_src()

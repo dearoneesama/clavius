@@ -1,0 +1,8 @@
+report.lua:31:9: forall trigger: { f(i), f(j) }
+report.lua:32:9: forall trigger: { g(i, i) } (marked)
+report.lua:33:9: forall trigger: { p(i) }
+report.lua:34:9: exists trigger: { p(i) }
+report.lua:34:44: forall trigger: { f(j) }
+report.lua:37:19: choose trigger: { p(i) }
+report.lua:38:9: generalize trigger: { f(i) }
+report.lua:42:9: generalize trigger: { f(i) }

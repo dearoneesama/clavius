@@ -71,7 +71,7 @@ Clavius is being developed, so this table may change over time and may not refle
 |Multiple files and modules|-|
 |OOP and classes|-|
 |Clavius ownership modes|-|
-|Quantifiers|-|
+|Quantifiers (`forall`, `exists`, `implies`, `choose` and `generalize`) with automatic and marked (`trigger`) triggers|Yes|
 |Ghost code (`---@ghost`, `---@proof`, `---@assert` and `---@assume`) |Yes|
 |Ghost functions (`--[[@spec` and `--[[@lemma`)|Yes|
 |Solver theories|Function and region level `---@proof_by nonlinear_arith`|
@@ -141,6 +141,9 @@ program.lua
     ▼
  termination ─ finds recursion cycles, and checks that they and every applicable loops have a
     │          termination measure
+    │
+    ▼
+ triggers ──── picks the terms that tell the solver when to use each quantifier
     │
     ▼
  elaborate ─── converts the Clavius AST into Core IL: an intermediate

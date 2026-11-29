@@ -62,7 +62,7 @@ describe('boogie.output', function()
 
             Boogie program verifier finished with 1 verified, 2 errors
         ]=])
-        assert.are.same({ failed = { 2, 5 }, out_of_resource = {} }, result)
+        assert.are.same({ failed = { 2, 5 }, out_of_resource = {}, inconclusive = {}, profile = {} }, result)
     end)
 
     it('reads the procedures that ran out of resources', function()
@@ -74,7 +74,7 @@ describe('boogie.output', function()
 
             Boogie program verifier finished with 0 verified, 1 error, 1 out of resource
         ]=])
-        assert.are.same({ failed = { 4 }, out_of_resource = { 'cubes' } }, result)
+        assert.are.same({ failed = { 4 }, out_of_resource = { 'cubes' }, inconclusive = {}, profile = {} }, result)
     end)
 
     it('ignores prover noise around a verdict', function()
@@ -87,7 +87,7 @@ describe('boogie.output', function()
 
             Boogie program verifier finished with 0 verified, 1 error
         ]=])
-        assert.are.same({ failed = { 1 }, out_of_resource = {} }, result)
+        assert.are.same({ failed = { 1 }, out_of_resource = {}, inconclusive = {}, profile = {} }, result)
     end)
 
     it('reads labels after a position and lines without one', function()
@@ -100,7 +100,7 @@ describe('boogie.output', function()
             Boogie program verifier finished with 0 verified, 1 error, 1 out of resource
         ]=]
         for _, t in ipairs { text, stringx.replace(text, '\n', '\r\n') } do
-            assert.are.same({ failed = { 2 }, out_of_resource = { 'cubes' } }, boogie_output.parse(t))
+            assert.are.same({ failed = { 2 }, out_of_resource = { 'cubes' }, inconclusive = {}, profile = {} }, boogie_output.parse(t))
         end
     end)
 
@@ -110,7 +110,22 @@ describe('boogie.output', function()
 
             Boogie program verifier finished with 1 verified, 0 errors
         ]=])
-        assert.are.same({ failed = {}, out_of_resource = {} }, result)
+        assert.are.same({ failed = {}, out_of_resource = {}, inconclusive = {}, profile = {} }, result)
+    end)
+
+    it("reads Z3's count of each named quantifier's instances, and a profiled run's inconclusive procedures", function()
+        local text = stringx.dedent [=[
+            Prover error: [quantifier_instances]         q7 :     23 :   0 :   0 :  20 : 21
+            f.bpl(53,30): Verification inconclusive (uses)
+
+            Boogie program verifier finished with 0 verified, 0 errors, 1 inconclusive
+            Prover error: [quantifier_instances]        q12 :      4 :   1 :   0 :   2 : 3
+            Prover error: [quantifier_instances] fbpl.3:15 :      6 :   0 :   0 :   2 : 3
+        ]=]
+        local profile = { { node = 7, instances = 23, depth = 20 }, { node = 12, instances = 4, depth = 2 } }
+        assert.are.same({ failed = {}, out_of_resource = {}, inconclusive = { 'uses' }, profile = profile }, boogie_output.parse(text, true))
+        -- without profiling, Boogie giving up is no verdict
+        assert.are.same({ nil, 'Boogie reported 1 inconclusive' }, { boogie_output.parse(text, false) })
     end)
 
     it('reports output without a verdict', function()

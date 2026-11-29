@@ -184,4 +184,78 @@ describe('termination', function()
         )
         assert.are.same({ 'f f', 'g f', 'h f' }, cycles(c))
     end)
+
+    it("rejects a recursive call in a quantifier's body, where its measure can't be checked", function()
+        markers.expect_diags(
+            'termination',
+            [=[
+            --[[@spec
+            ---@param n Nat
+            ---@return boolean
+            ---@decrease n
+            local function all_below(n)
+                if n == 0 then
+                    return true
+                end
+                return all_below(n - 1) and forall(function(i) return implies(0 <= i and i < n, all_below(i)) end) --! E-unsupported-feature
+            end
+
+            ---@param n Nat
+            ---@return boolean
+            local function other(n)
+                return forall(function(i) return implies(0 <= i and i < n, all_below(i)) end)
+            end
+
+            -- a quantifier over a spec function by name that calls itself
+            ---@param n Int
+            ---@return boolean
+            ---@decrease 0
+            local function itself(n)
+                return not forall(itself) --! E-unsupported-feature
+            end
+            ]]
+            --[[@lemma
+            -- a lemma that generalizes itself would prove its post from its post
+            ---@param n Int
+            ---@post n == n
+            ---@decrease 0
+            local function circular(n)
+                generalize(circular) --! E-unsupported-feature
+            end
+            ]]
+            ]=]
+        )
+    end)
+
+    it('checks the measure of a recursive call in a `generalize` body, which is statements', function()
+        markers.expect_diags(
+            'termination',
+            [=[
+            --[[@spec
+            ---@param n Nat
+            ---@return Nat
+            ---@decrease n
+            local function tri(n)
+                if n == 0 then
+                    return 0
+                end
+                return tri(n - 1) + n
+            end
+            ]]
+            --[[@lemma
+            ---@param n Nat
+            ---@post forall(function(i) return implies(0 <= i and i < n, tri(i) >= i) end)
+            ---@decrease n
+            local function below(n)
+                generalize(function(i)
+                    if 0 <= i and i < n then
+                        below(i)
+                    end
+                    assert(implies(0 <= i and i < n, tri(i) >= i))
+                end)
+            end
+            ]]
+            ]=]
+        )
+    end)
 end)

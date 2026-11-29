@@ -564,6 +564,27 @@ describe('resolve', function()
         )
     end)
 
+    it("uses a function's name only to call it", function()
+        markers.expect_diags(
+            'resolve',
+            [=[
+            ---@clavius begin
+            --[[@spec
+            ---@return Int
+            local function f()
+                return 1
+            end
+            ]]
+            local function e() end
+            local a = e --! E-unsupported-feature
+            ---@ghost local b = f --! E-unsupported-feature
+            -- exec code can't name a spec function at all
+            local c = f --! E-mode
+            ---@clavius end
+            ]=]
+        )
+    end)
+
     it('lets unmarked code see past ghost declarations', function()
         local text = [=[
             --[[@spec
@@ -737,6 +758,226 @@ describe('resolve', function()
             --! E-unsupported-directive
             ---@clavius begin
             local x = 1
+            ---@clavius end
+            ]=]
+        )
+    end)
+
+    it('calls the prelude functions from spec and proof code only, with their forms', function()
+        markers.expect_diags(
+            'resolve',
+            [=[
+            ---@clavius begin
+            --[[@spec
+            ---@param i Int
+            ---@return Int
+            local function f(i) return i end
+
+            ---@return boolean
+            local function c() return true end
+            ]]
+            ---@param n integer
+            ---@pre forall(function(i) return implies(i < n, f(i) < n) end)
+            local function g(n)
+                local p = exists(function(i) return f(i) == n end) --! E-mode
+                local t = trigger(f(n)) --! E-mode
+                ---@assert exists(function(i) return f(i) == n end)
+                ---@assert forall(function(i, j) local d = f(i) return d <= f(j) or d > f(j) end)
+                --[[@proof
+                    exists(function(i) return f(i) == i end) --! E-prelude-form
+                    assert(forall(f))
+                    assert(forall(g)) --! E-prelude-form
+                    assert(forall(c)) --! E-prelude-form
+                    assert(forall(function(i) return true end, 1)) --! E-prelude-form
+                    assert(implies(true)) --! E-prelude-form
+                    assert(forall(function(i) return trigger(f(i), 1) > 0 end)) --! E-prelude-form
+                    assert(forall(function(...) return true end)) --! E-prelude-form
+                    assert(forall(function() return true end)) --! E-prelude-form
+                    assert(forall(function(i) if f(i) > 0 then return true end end)) --! E-mode
+                    assert(forall(function(i) assert(f(i) > 0) return true end)) --! E-mode
+                    local q = forall --! E-prelude-form
+                ]]
+                implies = 1 --! E-prelude-form
+            end
+            ---@clavius end
+            local q = forall
+            ]=]
+        )
+    end)
+
+    it('lets a local hide a prelude function', function()
+        local c = markers.expect_diags(
+            'resolve',
+            [=[
+            ---@clavius begin
+            --[[@spec
+            ---@param p boolean
+            ---@param q boolean
+            ---@return boolean
+            local function implies(p, q) return not p or q end
+            ]]
+            ---@assert implies(true, false)
+            ---@clavius end
+            ]=]
+        )
+        local res = assert(c.res)
+        local found = {}
+        for id, n in ipairs(c.src.nodes) do
+            if n.tag == 'Call' then
+                found[#found + 1] = ('%s %s'):format(res.names[res.decl[n.func]], tostring(res.prelude[id]))
+            end
+        end
+        assert.are.same({ 'implies$1 nil' }, found)
+    end)
+
+    it('lets `choose` give only the value of a `local` of one name, or of an assignment to one, in proof code', function()
+        markers.expect_diags(
+            'resolve',
+            [=[
+            ---@clavius begin
+            --[[@spec
+            ---@param i Int
+            ---@return Int
+            local function f(i) return i end
+
+            ---@param n Int
+            ---@return Int
+            local function g(n)
+                local w = choose(function(i) return f(i) == n end) --! E-mode
+                return w
+            end
+
+            ---@param i Int
+            ---@param j Int
+            ---@return boolean
+            local function h(i, j) return i == j end
+            ]]
+            local x = choose(function(i) return f(i) == 0 end) --! E-mode
+            ---@assert choose(function(i) return f(i) == 0 end) == 0 --! E-mode
+            ---@ghost local y = choose(function(i) return f(i) == 0 end)
+            --[[@proof
+                local w = choose(function(i) return f(i) == 0 end)
+                w = choose(function(i) return f(i) == 1 end)
+                local a, b = choose(function(i) return f(i) == 0 end), 1 --! E-mode
+                a, b = choose(function(i) return f(i) == 0 end), 1 --! E-mode
+                local c = 1 + choose(function(i) return f(i) == 0 end) --! E-mode
+                local d = choose(function(i, j) return f(i) == j end) --! E-prelude-form
+                -- a spec function by name of one parameter, like a literal
+                local e = choose(f)
+                local k = choose(h) --! E-prelude-form
+            ]]
+            ---@clavius end
+            ]=]
+        )
+    end)
+
+    it('proves a `forall` with `generalize`, a call statement in proof code whose body ends in its claim', function()
+        markers.expect_diags(
+            'resolve',
+            [=[
+            ---@clavius begin
+            --[[@spec
+            ---@param i Int
+            ---@return Int
+            local function f(i) return i end
+            ]]
+            --[[@lemma
+            ---@param i Int
+            ---@post f(i) == i
+            local function l(i) end
+
+            ---@post 1 < 2
+            local function none() end
+
+            ---@param i Int
+            ---@pre f(i) > 0
+            local function pre_only(i) end
+
+            ---@param i Int
+            ---@return Int
+            local function r(i) return i end
+            ]]
+            --[[@proof
+                local seen = 0
+                generalize(function(i)
+                    l(i)
+                    local d = f(i)
+                    local e = d + 1
+                    assert(e > d)
+                end)
+                generalize(function(i) l(i) end) --! E-mode
+                generalize(function(i)
+                    seen = seen + 1 --! E-mode
+                    assert(true)
+                end)
+                -- the claim is about the value `i` starts with, for every one
+                generalize(function(i)
+                    i = 1 --! E-mode
+                    assert(f(i) > 0)
+                end)
+                generalize(function(i)
+                    generalize(function(j)
+                        i = j --! E-mode
+                        assert(true)
+                    end)
+                    assert(true)
+                end)
+                generalize(function(i)
+                    if i > 0 then return end --! E-mode
+                    assert(true)
+                end)
+                -- the claim is an `assert`, never a `return`
+                generalize(function(i) return f(i) == i end) --! E-mode
+                generalize(function(i)
+                    assert(f(i) == i)
+                    return --! E-mode
+                end)
+                generalize(function(i)
+                    local d = f(i)
+                    d = d + 1
+                    local w = choose(function(j) return f(j) == i end)
+                    assert(d > i and w == i) --! E-mode E-mode
+                end)
+                -- the claim never names `w`, so it doesn't need a value for it
+                generalize(function(i)
+                    local w = choose(function(j) return f(j) == i end)
+                    assert(f(w) == i)
+                    assert(f(i) == i)
+                end)
+                generalize(function(i)
+                    local v = r(i)
+                    assert(v == i) --! E-mode
+                end)
+                -- replacing `e` brings in `c`, which is reported where `e`'s value names it
+                generalize(function(i)
+                    local c = choose(function(j) return f(j) == i end)
+                    local e = f(c) + 1 --! E-mode
+                    assert(e > 0)
+                end)
+                -- an outer body's local is a variable of the inner claim, so it may be assigned
+                generalize(function(i)
+                    local d = f(i)
+                    d = d + 1
+                    generalize(function(j)
+                        assert(f(j) <= d or f(j) > d)
+                    end)
+                    assert(true)
+                end)
+                generalize(f) --! E-prelude-form
+                generalize(function() assert(true) end) --! E-prelude-form
+                -- a lemma by name generalizes its `---@post`s, so it needs one, a parameter and no value
+                generalize(l)
+                generalize(none) --! E-prelude-form
+                generalize(r) --! E-prelude-form
+                generalize(pre_only) --! E-prelude-form
+                -- `forall` is only a term, and `generalize` only a statement
+                forall(function(i) assert(true) end) --! E-prelude-form
+                local g = generalize(function(i) assert(true) end) --! E-mode
+                assert(generalize(l)) --! E-mode
+                exists(function(i) l(i) assert(true) end) --! E-prelude-form
+            ]]
+            generalize(function(i) assert(f(i) == i) end) --! E-mode
+            ---@proof generalize(function(i) assert(f(i) == i) end) generalize(l)
             ---@clavius end
             ]=]
         )

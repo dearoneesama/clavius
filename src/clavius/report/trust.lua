@@ -120,20 +120,8 @@ function M.report(prog, src, index, files, main)
         return {}
     end
 
-    --- @param a NodeId
-    --- @param b NodeId
-    --- @return boolean
-    local function before(a, b)
-        local sa = src.spans[a]
-        local sb = src.spans[b]
-        if sa.file ~= sb.file then
-            return sa.file < sb.file
-        end
-        return sa.start < sb.start
-    end
-
-    table.sort(fns, before)
-    table.sort(assumes, before)
+    arena.sort_by_start(src, fns)
+    arena.sort_by_start(src, assumes)
     local starts = {}
     --- @type TrustEntry[]
     local unsafe = {}
