@@ -27,7 +27,14 @@ test = {
     type = 'busted',
 }
 
--- No module list: LuaRocks installs every module under src/ and every script under bin/.
 build = {
     type = 'builtin',
+    install = {
+        -- an install table turns off LuaRocks' search of bin/
+        bin = { clavius = 'bin/clavius' },
+        lua = {
+            ['clavius.luals.clavius.config'] = 'luals/clavius/config.json',
+            ['clavius.luals.clavius.library.clavius'] = 'luals/clavius/library/clavius.lua',
+        },
+    },
 }

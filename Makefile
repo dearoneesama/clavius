@@ -12,7 +12,7 @@ export LUA_PATH := $(CURDIR)/$(TREE)/share/lua/5.1/?.lua;$(CURDIR)/$(TREE)/share
 export LUA_CPATH := $(CURDIR)/$(TREE)/lib/lua/5.1/?.so;;
 
 # Every Lua file that luacheck and stylua look at.
-LUA_SOURCES = src tests schema bin/clavius
+LUA_SOURCES = src tests schema luals bin/clavius
 
 .PHONY: run test e2e coverage lint fmt gen dev
 
