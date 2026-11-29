@@ -169,6 +169,14 @@ function M.main(argv, out, err)
     end
     --- @type CliArgs
     local args = result
+    local core = args.command == 'lower' or (args.command == 'verify' and args.file:match '%.core%.sexp$' ~= nil)
+    -- the reports place what they print in the Lua source, which a core file doesn't have
+    for _, flag in ipairs { 'triggers', 'trust_report' } do
+        if core and args[flag] then
+            err:write(parser:get_usage(), '\n\n', ('Error: --%s needs a .lua file\n'):format((flag:gsub('_', '-'))))
+            return M.EXIT_USAGE
+        end
+    end
 
     local f, open_err = io.open(args.file, 'rb')
     if not f then
@@ -177,7 +185,7 @@ function M.main(argv, out, err)
     end
     local text = f:read '*a'
     f:close()
-    if args.command == 'lower' or (args.command == 'verify' and args.file:match '%.core%.sexp$') then
+    if core then
         return run_core(args, text, out, err)
     end
     return run_lua(args, text, out, err)

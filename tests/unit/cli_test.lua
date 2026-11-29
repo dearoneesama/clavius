@@ -138,6 +138,9 @@ describe('cli', function()
             { 'dump', '--after', 'parse', '--ids', 'f.lua' },
             { 'dump', '--after', 'frob', 'f.lua' },
             { 'lower', '--backend', 'boogie', 'f.core.sexp' },
+            -- a core file has no Lua source to place a report in
+            { 'verify', '--triggers', 'f.core.sexp' },
+            { 'verify', '--trust-report', 'f.core.sexp' },
         } do
             local r = run(argv)
             assert.are.equal(cli.EXIT_USAGE, r.status)
