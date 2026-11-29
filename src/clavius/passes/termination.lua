@@ -36,7 +36,7 @@ local function quantified_spec(src, res, id)
 end
 
 --- Returns the verified functions by id, and the verified functions that each one calls, from the
---- callee table of `types`. A quantifier over a spec function by name calls it too.
+--- operations that `types` resolved. A quantifier over a spec function by name calls it too.
 --- @param src SrcArena
 --- @param idx NodeIndex
 --- @param res Resolution
@@ -55,7 +55,9 @@ local function call_graph(src, idx, res, info)
     end
     for _, id in ipairs(idx.by_tag.Call or {}) do
         local caller = idx.unit[id]
-        local callee = info.callees[id] or quantified_spec(src, res, id)
+        local op = info.ops[id]
+        local callee = op ~= nil and op.callee or quantified_spec(src, res, id)
+        -- a library, host or `---@unsafe` callee has no entry, since its body isn't its own unit
         if calls[caller] ~= nil and callee ~= nil and calls[callee] ~= nil then
             calls[caller][#calls[caller] + 1] = callee
         end
@@ -170,7 +172,8 @@ function M.run(src, idx, res, info)
     for _, id in ipairs(idx.by_tag.Call or {}) do
         local cycle = out.cycle[idx.unit[id]]
         local named = quantified_spec(src, res, id)
-        local callee = named or info.callees[id]
+        local op = info.ops[id]
+        local callee = named or (op ~= nil and op.callee or nil)
         if cycle ~= nil and cycle == out.cycle[callee] and (named ~= nil or in_quantifier(src, idx, res, id)) then
             diags[#diags + 1] = diag.at_node('E-unsupported-feature', id, { 'quantifier-recursion' })
         end

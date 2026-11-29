@@ -69,6 +69,17 @@ local function union(into, from)
     end
 end
 
+--- Returns whether the node `id` is a call of a spec function.
+--- @param src SrcArena
+--- @param res Resolution
+--- @param info TypeInfo
+--- @param id NodeId
+--- @return boolean
+local function spec_call(src, res, info, id)
+    local op = info.ops[id]
+    return src.nodes[id].tag == 'Call' and op ~= nil and res.kinds[op.callee] == 'spec'
+end
+
 --- Returns the function literal that a `forall`, `exists`, `choose` or `generalize` call takes, or nil
 --- for any other node, including such a call over a function by name.
 --- @param src SrcArena
@@ -111,13 +122,13 @@ local function term(st, id)
     elseif n.tag == 'Paren' then
         return term(st, n.expr)
     end
-    local spec_call = n.tag == 'Call' and st.res.kinds[st.info.callees[id]] == 'spec'
+    local is_call = spec_call(st.src, st.res, st.info, id)
     local arith = (n.tag == 'BinOp' and support.ARITH[n.op]) or (n.tag == 'UnOp' and n.op == 'unm')
-    if not (spec_call or arith) then
+    if not (is_call or arith) then
         t.ok = false
         return t
     end
-    local keys = { spec_call and st.res.names[st.res.decl[n.func]] or n.op }
+    local keys = { is_call and st.res.names[st.res.decl[n.func]] or n.op }
     for _, kid in ipairs(source_nodes.children(n)) do
         if kid ~= n.func then
             local k = term(st, kid)
@@ -144,7 +155,7 @@ end
 --- @decrease id
 local function calls(src, res, info, id, out)
     local n = src.nodes[id]
-    if n.tag == 'Call' and res.kinds[info.callees[id]] == 'spec' then
+    if spec_call(src, res, info, id) then
         out[#out + 1] = id
     end
     for _, kid in ipairs(source_nodes.children(n)) do
@@ -410,10 +421,9 @@ local function marks(st, idx, groups, bad, diags)
                 c = cn.tag == 'Paren' and cn.expr or st.locals[st.res.decl[c]]
             end
 
-            local spec_call = st.src.nodes[c].tag == 'Call' and st.res.kinds[st.info.callees[c]] == 'spec'
             if not inside then
                 diags[#diags + 1] = diag.at_node('E-trigger', id, { 'trigger-outside' })
-            elseif q == nil or not (t.ok and spec_call) then
+            elseif q == nil or not (t.ok and spec_call(st.src, st.res, st.info, c)) then
                 diags[#diags + 1] = diag.at_node('E-trigger', id, { 'trigger-term' })
                 if q ~= nil then
                     bad[q] = true

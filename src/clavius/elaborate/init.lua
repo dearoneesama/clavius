@@ -562,7 +562,7 @@ function statement(b, id, out)
         generalize_body(b, id, out)
     elseif n.tag == 'Call' and b.res.generalize_lemmas[id] ~= nil then
         generalize_lemma(b, id, out)
-    elseif n.tag == 'Call' and b.info.callees[id] ~= nil then
+    elseif n.tag == 'Call' and b.info.ops[id] ~= nil and b.info.ops[id].op == 'call' then
         expr.call(b, id, out)
     elseif n.tag == 'Call' then
         local callee = b.src.nodes[n.func] --[[@as SrcId]]
