@@ -338,4 +338,27 @@ function M.failures(failed, prog, src, text, nonlinear)
     return in_order(list)
 end
 
+--- Formats the failing obligations of a core file in order, each as `line:col: kind: this check may
+--- fail [O3]` at its `Check`. A core file has no Lua source to quote.
+--- @param failed integer[]
+--- @param prog CoreProgram
+--- @param text string the core file
+--- @return string[]
+function M.core_failures(failed, prog, text)
+    local check = {}
+    for id, n in ipairs(prog.core.nodes) do
+        if n.tag == 'Check' then
+            check[n.obligation] = id
+        end
+    end
+    local list = {}
+    for i, id in ipairs(failed) do
+        local start = prog.core.spans[check[id]].start
+        local kind = prog.obligations[id].kind
+        local message = ('%s: %s: this check may fail [O%d]'):format(position(text, start), kind, id)
+        list[i] = { start = start, key = ('%s %08d'):format(kind, id), text = message }
+    end
+    return in_order(list)
+end
+
 return M

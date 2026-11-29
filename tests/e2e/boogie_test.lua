@@ -37,10 +37,21 @@ describe('boogie', function()
 
     it('runs from the command line', function()
         local out, err = assert(io.tmpfile()), assert(io.tmpfile())
-        local status = cli.main({ 'verify', 'tests/snapshots/boogie/several.core.sexp' }, out, err)
+        local file = 'tests/snapshots/boogie/several.core.sexp'
+        local status = cli.main({ 'verify', file }, out, err)
         out:seek 'set'
         err:seek 'set'
-        assert.are.same({ cli.EXIT_FAILED, 'O1\nO2\nO4\nO6\nO8\n', '' }, { status, out:read '*a', err:read '*a' })
+        local failures = ''
+        for _, line in ipairs {
+            '8:4: assert: this check may fail [O1]',
+            '9:4: assert: this check may fail [O2]',
+            '12:7: assert: this check may fail [O4]',
+            '16:13: assert: this check may fail [O6]',
+            '20:4: unreachable: this check may fail [O8]',
+        } do
+            failures = ('%s%s:%s\n'):format(failures, file, line)
+        end
+        assert.are.same({ cli.EXIT_FAILED, failures, '' }, { status, out:read '*a', err:read '*a' })
         assert.are.equal(cli.EXIT_OK, cli.main({ 'verify', 'tests/snapshots/boogie/terms.core.sexp' }, out, err))
     end)
 end)

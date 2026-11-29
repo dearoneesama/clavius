@@ -115,11 +115,11 @@ local function run_core(args, text, out, err)
         err:write(('clavius: %s\n'):format(run_err))
         return M.EXIT_ERROR
     end
-    local ids = {}
-    for i, id in ipairs(failed) do
-        ids[i] = ('O%d'):format(id)
+    local failures = messages.core_failures(failed, prog, text)
+    for i, line in ipairs(failures) do
+        failures[i] = ('%s:%s'):format(args.file, line)
     end
-    local sections = { ids }
+    local sections = { failures }
     -- empty unless asked for
     sections[#sections + 1] = profile_report.report(nil, nil, prog, profile, text, args.file)
     write_sections(out, sections)

@@ -78,7 +78,7 @@ describe('lua programs', function()
         local core = assert(io.tmpfile())
         cli.main({ 'verify', '--profile-quantifiers', 'tests/snapshots/boogie/declarations.core.sexp' }, core, err)
         core:seek 'set'
-        assert.matches('^O3\n\n[^\n]+declarations%.core%.sexp:8:3: forall: %d+ instances?, depth %d+\n', core:read '*a')
+        assert.matches('%[O3%]\n\n[^\n]+declarations%.core%.sexp:8:3: forall: %d+ instances?, depth %d+\n', core:read '*a')
     end)
 
     it('prints the trust report from the command line', function()

@@ -172,6 +172,22 @@ describe('report.messages', function()
         local expected = "1:1: E-unsupported-feature: a generic `for` loop isn't supported in this version; leave this code unmarked"
         assert.are.equal(expected, messages.diag(d, {}, 'x'))
     end)
+
+    it('places each failing obligation of a core file at its check in order', function()
+        local text = table.concat({
+            '(Unit u linear',
+            '  []',
+            '  [(Check 2 (Bool false))',
+            '   (Check 1 (Bool false))])',
+            '(obligation 1 :kind assert :node 0)',
+            '(obligation 2 :kind unreachable :node 0)',
+        }, '\n') .. '\n'
+        local prog = assert(dump.read_core(text, 1))
+        assert.are.same({
+            '3:4: unreachable: this check may fail [O2]',
+            '4:4: assert: this check may fail [O1]',
+        }, messages.core_failures({ 1, 2 }, prog, text))
+    end)
 end)
 
 describe('report.hints', function()
