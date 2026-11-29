@@ -4,6 +4,7 @@ local driver = require 'clavius.driver'
 local dump = require 'clavius.sexpr.dump'
 local hints = require 'clavius.report.hints'
 local messages = require 'clavius.report.messages'
+local profile = require 'clavius.report.profile'
 local stringx = require 'pl.stringx'
 
 describe('report.messages', function()
@@ -185,5 +186,72 @@ describe('report.hints', function()
         }, '\n')
         local prog = assert(dump.read_core(text, 1))
         assert.are.same({ true, true, false }, hints.opaque_products(prog.core, prog.units))
+    end)
+end)
+
+describe('report.profile', function()
+    local text = stringx.dedent [=[
+        ---@clavius begin
+        --[[@spec
+        ---@param i Int
+        ---@return Int
+        local function f(i)
+            return i
+        end
+        ]]
+
+        ---@param n integer
+        ---@pre forall(function(i) return f(i) <= f(i + 1) end)
+        local function g(n) end
+
+        local function h()
+            g(1)
+        end
+        ---@clavius end
+    ]=]
+    local c = driver.run_until('validate', text, 1)
+
+    it('sums the instances of each quantifier over its lowerings and queries, most first', function()
+        local runs = {
+            { node = 44, instances = 3, depth = 2 }, -- `g`'s assumed `---@pre`
+            { node = 11, instances = 5, depth = 0 }, -- `f`'s axiom
+            { node = 62, instances = 4, depth = 1 }, -- the `---@pre`, checked in `h`
+            { node = 11, instances = 1, depth = 4 }, -- `f`'s axiom, in another query
+        }
+        assert.are.same({
+            'p.lua:11:9: forall: 7 instances, depth 2',
+            'p.lua:5:7: axiom: 6 instances, depth 4',
+        }, profile.report(c.src, assert(c.res), assert(c.prog), runs, text, 'p.lua'))
+    end)
+
+    it('orders equal counts by position', function()
+        local runs = {
+            { node = 44, instances = 1, depth = 0 }, -- `g`'s assumed `---@pre`
+            { node = 11, instances = 1, depth = 0 }, -- `f`'s axiom
+        }
+        assert.are.same({
+            'p.lua:5:7: axiom: 1 instance, depth 0',
+            'p.lua:11:9: forall: 1 instance, depth 0',
+        }, profile.report(c.src, assert(c.res), assert(c.prog), runs, text, 'p.lua'))
+    end)
+
+    it('places and names each quantifier of a core file by itself', function()
+        local core = table.concat({
+            '(FunDecl f [(VarDecl i int)] int)',
+            '(Axiom (Forall [(VarDecl i int)] [(Trigger [(App f [(Var i)])])] (BinOp <= (Var i) (App f [(Var i)]))))',
+            '(Unit u linear',
+            '  [(VarDecl t int)]',
+            '  [(Check 1 (Exists [(VarDecl k int)] [(Trigger [(App f [(Var k)])])] (BinOp >= (App f [(Var k)]) (Var t))))])',
+            '(obligation 1 :kind assert :node 0)',
+        }, '\n') .. '\n'
+        local prog = assert(dump.read_core(core, 1))
+        local runs = {
+            { node = 11, instances = 2, depth = 1 }, -- the Forall
+            { node = 22, instances = 3, depth = 0 }, -- the Exists
+        }
+        assert.are.same({
+            'f.core.sexp:5:13: exists: 3 instances, depth 0',
+            'f.core.sexp:2:8: forall: 2 instances, depth 1',
+        }, profile.report(nil, nil, prog, runs, core, 'f.core.sexp'))
     end)
 end)

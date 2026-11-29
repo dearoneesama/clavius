@@ -222,11 +222,12 @@ function M.lower_core(prog)
 end
 
 --- Verifies a valid core program with Boogie. Returns the ids of the failing obligations in ascending order,
---- or nil and an error when Boogie gives no verdict.
+--- or nil and an error when Boogie gives no verdict, and the quantifier profile that `opts.profile` asks for.
 --- @param prog CoreProgram
 --- @param opts BoogieRunOptions|nil
 --- @return integer[]|nil failed
 --- @return string|nil err
+--- @return BoogieProfile[] profile
 function M.verify_core(prog, opts)
     return boogie_run.check(prog.core, prog.decls, prog.units, opts)
 end

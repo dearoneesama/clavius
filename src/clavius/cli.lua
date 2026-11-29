@@ -3,6 +3,7 @@
 local argparse = require 'argparse'
 local driver = require 'clavius.driver'
 local messages = require 'clavius.report.messages'
+local profile_report = require 'clavius.report.profile'
 local read = require 'clavius.sexpr.read'
 local trigger_report = require 'clavius.report.triggers'
 local trust = require 'clavius.report.trust'
@@ -18,6 +19,7 @@ local trust = require 'clavius.report.trust'
 --- @field trust_report boolean|nil `verify --trust-report`
 --- @field nonlinear_arith boolean|nil `verify --nonlinear-arith`
 --- @field triggers boolean|nil `verify --triggers`
+--- @field profile_quantifiers boolean|nil `verify --profile-quantifiers`
 
 local M = {}
 
@@ -49,6 +51,7 @@ local function build_parser(help)
     verify:flag('--trust-report', 'Also print what the run assumed rather than proved.')
     verify:flag('--nonlinear-arith', 'Let the solver use nonlinear arithmetic everywhere.')
     verify:flag('--triggers', "Also print each quantifier's trigger.")
+    verify:flag('--profile-quantifiers', 'Also print how often the solver instantiated each quantifier.')
 
     local dump = with_help(parser:command('dump', 'Print the program as an s-expression after a stage.'))
     dump:argument('file', 'The .lua file to read.')
@@ -67,6 +70,22 @@ end
 local function write_lines(stream, file, lines)
     for _, line in ipairs(lines) do
         stream:write(('%s:%s\n'):format(file, line))
+    end
+end
+
+--- Writes each section's lines, with a blank line between sections that have any.
+--- @param out file*
+--- @param sections string[][]
+local function write_sections(out, sections)
+    local written = false
+    for _, lines in ipairs(sections) do
+        if written and #lines > 0 then
+            out:write '\n'
+        end
+        for _, line in ipairs(lines) do
+            out:write(line, '\n')
+        end
+        written = written or #lines > 0
     end
 end
 
@@ -90,14 +109,20 @@ local function run_core(args, text, out, err)
         out:write(driver.lower_core(prog))
         return M.EXIT_OK
     end
-    local failed, run_err = driver.verify_core(prog, { nonlinear = args.nonlinear_arith })
+    local opts = { nonlinear = args.nonlinear_arith, profile = args.profile_quantifiers }
+    local failed, run_err, profile = driver.verify_core(prog, opts)
     if not failed then
         err:write(('clavius: %s\n'):format(run_err))
         return M.EXIT_ERROR
     end
-    for _, id in ipairs(failed) do
-        out:write(('O%d\n'):format(id))
+    local ids = {}
+    for i, id in ipairs(failed) do
+        ids[i] = ('O%d'):format(id)
     end
+    local sections = { ids }
+    -- empty unless asked for
+    sections[#sections + 1] = profile_report.report(nil, nil, prog, profile, text, args.file)
+    write_sections(out, sections)
     return #failed > 0 and M.EXIT_FAILED or M.EXIT_OK
 end
 
@@ -118,7 +143,8 @@ local function run_lua(args, text, out, err)
         return M.EXIT_OK
     end
     local prog = assert(c.prog)
-    local failed, run_err = driver.verify_core(prog, { nonlinear = args.nonlinear_arith })
+    local opts = { nonlinear = args.nonlinear_arith, profile = args.profile_quantifiers }
+    local failed, run_err, profile = driver.verify_core(prog, opts)
     if not failed then
         err:write(('clavius: %s\n'):format(run_err))
         return M.EXIT_ERROR
@@ -131,20 +157,12 @@ local function run_lua(args, text, out, err)
     if args.triggers then
         sections[#sections + 1] = trigger_report.report(c.src, assert(c.res), assert(c.triggers), text, args.file)
     end
+    -- empty unless asked for
+    sections[#sections + 1] = profile_report.report(c.src, assert(c.res), prog, profile, text, args.file)
     if args.trust_report then
         sections[#sections + 1] = trust.report(prog, c.src, assert(c.index), text, args.file)
     end
-    -- a blank line between sections
-    local written = false
-    for _, lines in ipairs(sections) do
-        if written and #lines > 0 then
-            out:write '\n'
-        end
-        for _, line in ipairs(lines) do
-            out:write(line, '\n')
-        end
-        written = written or #lines > 0
-    end
+    write_sections(out, sections)
     return #failed > 0 and M.EXIT_FAILED or M.EXIT_OK
 end
 

@@ -64,6 +64,23 @@ describe('lua programs', function()
         assert.is_not.matches('trigger', quiet:read '*a')
     end)
 
+    it('prints how often the solver instantiated each quantifier from the command line', function()
+        local out = assert(io.tmpfile())
+        local err = assert(io.tmpfile())
+        local file = 'tests/e2e/verify/quantifiers.lua'
+        assert.are.equal(cli.EXIT_OK, cli.main({ 'verify', '--profile-quantifiers', file }, out, err))
+        out:seek 'set'
+        -- the counts depend on the solver, so only the form of a line is fixed
+        local text = out:read '*a'
+        assert.matches('quantifiers%.lua:21:9: forall: %d+ instances?, depth %d+\n', text)
+        assert.matches('quantifiers%.lua:9:7: axiom: %d+ instances?, depth %d+\n', text)
+        -- a core file's quantifiers are at their place in it, after the failing ids
+        local core = assert(io.tmpfile())
+        cli.main({ 'verify', '--profile-quantifiers', 'tests/snapshots/boogie/declarations.core.sexp' }, core, err)
+        core:seek 'set'
+        assert.matches('^O3\n\n[^\n]+declarations%.core%.sexp:8:3: forall: %d+ instances?, depth %d+\n', core:read '*a')
+    end)
+
     it('prints the trust report from the command line', function()
         local out = assert(io.tmpfile())
         local err = assert(io.tmpfile())

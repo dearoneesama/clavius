@@ -10,6 +10,9 @@
 --     assume x > 0;
 --     assert {:msg "O1"} (x + 1) > x;
 --   }
+--
+-- Each quantifier is named `q` and its node id, as in `(forall i: int :: {:qid "q7"} ...)`, so Z3's
+-- statistics name it.
 
 --- @class BoogiePrintOptions
 --- @field rlimit integer|nil Z3 resource limit of each unit (default `DEFAULT_RLIMIT`)
@@ -98,7 +101,8 @@ local function term(core, id)
             triggers[i] = ('{ %s } '):format(table.concat(terms, ', '))
         end
         local quantifier = n.tag == 'Forall' and 'forall' or 'exists'
-        return ('(%s %s :: %s%s)'):format(quantifier, bindings(core, n.vars), table.concat(triggers), term(core, n.body))
+        local head = ('%s %s :: {:qid "q%d"} '):format(quantifier, bindings(core, n.vars), id)
+        return ('(%s%s%s)'):format(head, table.concat(triggers), term(core, n.body))
     end
     error(('boogie.print: unhandled term %s'):format(n.tag))
 end
