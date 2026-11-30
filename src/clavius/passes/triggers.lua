@@ -46,7 +46,7 @@ local resolve = require 'clavius.passes.resolve'
 --- @class TriggersState
 --- @field src SrcArena
 --- @field res Resolution
---- @field info TypeInfo
+--- @field typeinfo TypeInfo
 --- @field binders table<NodeId, boolean> whether a Binder is a bound variable: a parameter of a literal or lemma that a quantifier takes
 --- @field locals table<NodeId, NodeId> the value of each quantifier body's `local` that keeps it, by its Binder
 --- @field claims table<NodeId, boolean> whether a node is a `generalize`'s claim
@@ -72,11 +72,11 @@ end
 --- Returns whether the node `id` is a call of a spec function.
 --- @param src SrcArena
 --- @param res Resolution
---- @param info TypeInfo
+--- @param typeinfo TypeInfo
 --- @param id NodeId
 --- @return boolean
-local function spec_call(src, res, info, id)
-    local op = info.ops[id]
+local function spec_call(src, res, typeinfo, id)
+    local op = typeinfo.ops[id]
     return src.nodes[id].tag == 'Call' and op ~= nil and res.kinds[op.callee] == 'spec'
 end
 
@@ -122,7 +122,7 @@ local function term(st, id)
     elseif n.tag == 'Paren' then
         return term(st, n.expr)
     end
-    local is_call = spec_call(st.src, st.res, st.info, id)
+    local is_call = spec_call(st.src, st.res, st.typeinfo, id)
     local arith = (n.tag == 'BinOp' and support.ARITH[n.op]) or (n.tag == 'UnOp' and n.op == 'unm')
     if not (is_call or arith) then
         t.ok = false
@@ -148,18 +148,18 @@ end
 --- Adds the spec function calls under `id` to `out` in source order.
 --- @param src SrcArena
 --- @param res Resolution
---- @param info TypeInfo
+--- @param typeinfo TypeInfo
 --- @param id NodeId
 --- @param out NodeId[]
 --- @mut out
 --- @decrease id
-local function calls(src, res, info, id, out)
+local function calls(src, res, typeinfo, id, out)
     local n = src.nodes[id]
-    if spec_call(src, res, info, id) then
+    if spec_call(src, res, typeinfo, id) then
         out[#out + 1] = id
     end
     for _, kid in ipairs(source_nodes.children(n)) do
-        calls(src, res, info, kid, out)
+        calls(src, res, typeinfo, kid, out)
     end
 end
 
@@ -216,7 +216,7 @@ local function candidates(st, fn, roots)
     local found = {}
     for _, root in ipairs(roots) do
         inner_binders(st, root, inner)
-        calls(st.src, st.res, st.info, root, found)
+        calls(st.src, st.res, st.typeinfo, root, found)
     end
     local out = {}
 
@@ -423,7 +423,7 @@ local function marks(st, idx, groups, bad, diags)
 
             if not inside then
                 diags[#diags + 1] = diag.at_node('E-trigger', id, { 'trigger-outside' })
-            elseif q == nil or not (t.ok and spec_call(st.src, st.res, st.info, c)) then
+            elseif q == nil or not (t.ok and spec_call(st.src, st.res, st.typeinfo, c)) then
                 diags[#diags + 1] = diag.at_node('E-trigger', id, { 'trigger-term' })
                 if q ~= nil then
                     bad[q] = true
@@ -442,12 +442,12 @@ end
 --- @param src SrcArena
 --- @param idx NodeIndex
 --- @param res Resolution
---- @param info TypeInfo
+--- @param typeinfo TypeInfo
 --- @return Triggers result
 --- @return Diag[] diags
-function M.run(src, idx, res, info)
+function M.run(src, idx, res, typeinfo)
     --- @type TriggersState
-    local st = { src = src, res = res, info = info, binders = {}, locals = {}, claims = {} }
+    local st = { src = src, res = res, typeinfo = typeinfo, binders = {}, locals = {}, claims = {} }
     local quantifiers = {}
     for _, id in ipairs(idx.by_tag.Call or {}) do
         if res.generalize_claims[id] ~= nil then

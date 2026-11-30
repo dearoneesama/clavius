@@ -172,13 +172,13 @@ local function named_quantifier(b, id, fn_id)
     local vars, terms = {}, {}
     for i, p in ipairs(fn.params) do
         local name = builder.name_of(b, p)
-        vars[i] = builder.add(b, { tag = 'VarDecl', name = name, sort = builder.sort(b.info.types[p]) }, p)
+        vars[i] = builder.add(b, { tag = 'VarDecl', name = name, sort = builder.sort(b.typeinfo.types[p]) }, p)
         terms[i] = builder.add(b, { tag = 'Var', name = name }, p)
     end
     local call = apply(b, fn_id, terms, id)
     local body = call
     for i = #fn.params, 1, -1 do
-        local fact = builder.type_fact(b, b.info.types[fn.params[i]], terms[i], id)
+        local fact = builder.type_fact(b, b.typeinfo.types[fn.params[i]], terms[i], id)
         if fact ~= nil then
             body = builder.add(b, { tag = 'BinOp', op = forall and '=>' or 'and', lhs = fact, rhs = body }, id)
         end
@@ -204,7 +204,7 @@ function M.quantifier(b, id)
     local fn = b.src.nodes[n.args[1]] --[[@as SrcFunction]]
     local vars = {}
     for i, p in ipairs(fn.params) do
-        vars[i] = builder.add(b, { tag = 'VarDecl', name = builder.name_of(b, p), sort = builder.sort(b.info.types[p]) }, p)
+        vars[i] = builder.add(b, { tag = 'VarDecl', name = builder.name_of(b, p), sort = builder.sort(b.typeinfo.types[p]) }, p)
     end
     local inline = b.inline
     local body
@@ -245,7 +245,7 @@ function M.choose(b, id, out)
     local target = n.tag == 'Local' and n.names[1] or n.targets[1]
     local name = builder.name_of(b, target)
     if n.tag == 'Local' then
-        builder.var(b, name, builder.sort(b.info.types[target]), target)
+        builder.var(b, name, builder.sort(b.typeinfo.types[target]), target)
     end
     builder.emit(b, out, { tag = 'Havoc', target = name }, id)
     local w = builder.add(b, { tag = 'Var', name = name }, id)
@@ -256,7 +256,7 @@ function M.choose(b, id, out)
         local fn_id = b.res.functions[b.res.decl[arg]]
         local fn = b.src.nodes[fn_id] --[[@as SrcFunction]]
         cond = builder.add(b, { tag = 'BinOp', op = '=>', lhs = some, rhs = apply(b, fn_id, { w }, call) }, call)
-        local fact = builder.type_fact(b, b.info.types[fn.params[1]], w, call)
+        local fact = builder.type_fact(b, b.typeinfo.types[fn.params[1]], w, call)
         if fact ~= nil then
             cond = builder.add(b, { tag = 'BinOp', op = 'and', lhs = fact, rhs = cond }, call)
         end
@@ -288,7 +288,7 @@ local function arguments(b, n, fn, out)
     for i, a in ipairs(n.args) do
         local t = M.lower(b, a, out)
         if b.ghost then
-            builder.narrow(b, out, b.info.types[fn.params[i]], b.info.types[a], t, a)
+            builder.narrow(b, out, b.typeinfo.types[fn.params[i]], b.typeinfo.types[a], t, a)
         end
         subst[fn.params[i]] = t
     end
@@ -342,7 +342,7 @@ end
 --- @return NodeId|nil term
 function M.call(b, id, out)
     local n = b.src.nodes[id] --[[@as SrcCall]]
-    local op = b.info.ops[id]
+    local op = b.typeinfo.ops[id]
     local fn_id = assert(op.callee)
     local fn = b.src.nodes[fn_id] --[[@as SrcFunction]]
     local subst = arguments(b, n, fn, out)
@@ -357,7 +357,7 @@ function M.call(b, id, out)
     local assumed = false
     local r = arena.directives(b.src, fn, 'ClvReturn')[1]
     if r ~= nil then
-        local ty = b.info.types[r]
+        local ty = b.typeinfo.types[r]
         local t = builder.temp(b, builder.sort(ty), id)
         builder.emit(b, out, { tag = 'Havoc', target = t }, id)
         value = builder.add(b, { tag = 'Var', name = t }, id)
@@ -471,7 +471,7 @@ end
 --- @return NodeId term
 function M.spec_call(b, id, out)
     local n = b.src.nodes[id] --[[@as SrcCall]]
-    local fn_id = assert(b.info.ops[id].callee)
+    local fn_id = assert(b.typeinfo.ops[id].callee)
     local fn = b.src.nodes[fn_id] --[[@as SrcFunction]]
     local subst = arguments(b, n, fn, out)
     local recursive = not b.spec and check_decrease(b, id, fn_id, subst, out)
@@ -481,7 +481,7 @@ function M.spec_call(b, id, out)
     end
     local app = apply(b, fn_id, terms, id)
     local r = arena.directives(b.src, fn, 'ClvReturn')[1]
-    local fact = recursive and builder.type_fact(b, b.info.types[r], app, id)
+    local fact = recursive and builder.type_fact(b, b.typeinfo.types[r], app, id)
     if fact then
         builder.assume(b, out, 'callee_post', fact, id)
     end
@@ -498,7 +498,7 @@ end
 --- @return NodeId term
 function M.lower(b, id, out)
     local n = b.src.nodes[id]
-    local op = b.info.ops[id]
+    local op = b.typeinfo.ops[id]
     if n.tag == 'Literal' and n.kind == 'number' then
         return builder.add(b, { tag = 'Int', text = M.int_text(n.text) }, id)
     elseif n.tag == 'Literal' then

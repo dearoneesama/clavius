@@ -13,6 +13,7 @@ local resolve = require 'clavius.passes.resolve'
 local termination = require 'clavius.passes.termination'
 local triggers = require 'clavius.passes.triggers'
 local types = require 'clavius.passes.types'
+local typetab = require 'clavius.ir.typetab'
 local validate = require 'clavius.validate'
 local write = require 'clavius.sexpr.write'
 
@@ -34,10 +35,11 @@ local write = require 'clavius.sexpr.write'
 --- @field src SrcArena
 --- @field root NodeId
 --- @field metas MetaRoot[] the parsed `---@meta` files
+--- @field typetab TypeTab the run's types
 --- @field index NodeIndex|nil
 --- @field iface Interface|nil
 --- @field res Resolution|nil
---- @field info TypeInfo|nil
+--- @field typeinfo TypeInfo|nil
 --- @field effects Effects|nil
 --- @field termination Termination|nil
 --- @field triggers Triggers|nil
@@ -113,7 +115,7 @@ end
 --- @param c CompilerContext
 --- @return Diag[]
 local function run_interfaces(c)
-    local iface, diags = interfaces.run(c.src, c.metas)
+    local iface, diags = interfaces.run(c.src, c.metas, c.typetab)
     c.iface = iface
     return diags
 end
@@ -129,8 +131,8 @@ end
 --- @param c CompilerContext
 --- @return Diag[]
 local function run_types(c)
-    local info, diags = types.run(c.src, c.root, assert(c.res), c.iface)
-    c.info = info
+    local typeinfo, diags = types.run(c.src, c.root, assert(c.res), c.iface, c.typetab)
+    c.typeinfo = typeinfo
     return diags
 end
 
@@ -144,7 +146,7 @@ end
 --- @param c CompilerContext
 --- @return Diag[]
 local function run_termination(c)
-    local result, diags = termination.run(c.src, assert(c.index), assert(c.res), assert(c.info))
+    local result, diags = termination.run(c.src, assert(c.index), assert(c.res), assert(c.typeinfo))
     c.termination = result
     return diags
 end
@@ -152,7 +154,7 @@ end
 --- @param c CompilerContext
 --- @return Diag[]
 local function run_triggers(c)
-    local result, diags = triggers.run(c.src, assert(c.index), assert(c.res), assert(c.info))
+    local result, diags = triggers.run(c.src, assert(c.index), assert(c.res), assert(c.typeinfo))
     c.triggers = result
     return diags
 end
@@ -161,7 +163,7 @@ end
 --- @return Diag[]
 local function run_elaborate(c)
     c.prog =
-        elaborate.run(c.src, c.root, assert(c.index), assert(c.res), assert(c.info), assert(c.effects), assert(c.termination), assert(c.triggers))
+        elaborate.run(c.src, c.root, assert(c.index), assert(c.res), assert(c.typeinfo), assert(c.effects), assert(c.termination), assert(c.triggers))
     return {}
 end
 
@@ -169,7 +171,7 @@ end
 --- @return Diag[]
 local function run_validate(c)
     local prog = assert(c.prog)
-    local source = { src = c.src, index = assert(c.index), ops = assert(c.info).ops, cycle = assert(c.termination).cycle }
+    local source = { src = c.src, index = assert(c.index), ops = assert(c.typeinfo).ops, cycle = assert(c.termination).cycle }
     return validate.run(prog.core, prog.decls, prog.units, prog.obligations, prog.assumptions, source)
 end
 
@@ -219,6 +221,7 @@ function M.run_until(stage, text, file, metas, name)
         src = { nodes = {}, spans = {} },
         root = 0,
         metas = {},
+        typetab = typetab.new(),
         stage = '',
         diags = {},
         spans = {},
@@ -263,7 +266,14 @@ function M.dump(c)
         return M.dump_core(c)
     end
     --- @type SrcDumpTables
-    local tables = { names = nil, types = c.info and c.info.types, writes = nil }
+    local tables = { names = nil, types = nil, writes = nil }
+    if c.typeinfo then
+        local texts = {}
+        for id, ty in pairs(c.typeinfo.types) do
+            texts[id] = typetab.text(c.typetab, ty)
+        end
+        tables.types = texts
+    end
     if c.res then
         -- an Id is written with the name of its Binder
         local names = {}

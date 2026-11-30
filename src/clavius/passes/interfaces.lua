@@ -21,7 +21,7 @@ local types = require 'clavius.passes.types'
 --- @field functions table<string, NodeId> the Function node of each declared name, such as `math.min`
 --- @field kinds table<NodeId, MetaKind> the kind of file that declares each Function
 --- @field res Resolution the resolution of the `---@meta` files: their parameters and contracts
---- @field info TypeInfo the types of their parameters, values and contract clauses
+--- @field typeinfo TypeInfo the types of their parameters, values and contract clauses
 
 local M = {}
 
@@ -86,9 +86,11 @@ end
 --- runs on every file, and the build stops at the first step that reports a diagnostic.
 --- @param src SrcArena
 --- @param metas MetaRoot[]
+--- @param tt TypeTab
+--- @mut tt
 --- @return Interface|nil iface nil when there is a diagnostic
 --- @return Diag[] diags
-function M.run(src, metas)
+function M.run(src, metas, tt)
     local functions = {}
     local kinds = {}
     local fns = {}
@@ -103,11 +105,11 @@ function M.run(src, metas)
     if #res_diags > 0 then
         return nil, res_diags
     end
-    local info, type_diags = types.meta(src, res, fns)
+    local typeinfo, type_diags = types.meta(src, res, fns, tt)
     if #type_diags > 0 then
         return nil, type_diags
     end
-    return { functions = functions, kinds = kinds, res = res, info = info }, {}
+    return { functions = functions, kinds = kinds, res = res, typeinfo = typeinfo }, {}
 end
 
 return M

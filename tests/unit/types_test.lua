@@ -1,6 +1,16 @@
 local driver = require 'clavius.driver'
 local markers = require 'support.markers'
 local types = require 'clavius.passes.types'
+local typetab = require 'clavius.ir.typetab'
+
+--- Returns the type that `types` gave a node, as annotations write it, or nil when it gave none.
+--- @param c CompilerContext
+--- @param id NodeId
+--- @return string|nil
+local function type_text(c, id)
+    local ty = assert(c.typeinfo).types[id]
+    return ty and typetab.text(c.typetab, ty)
+end
 
 describe('types', function()
     it('types number literals by their spelling', function()
@@ -12,15 +22,15 @@ describe('types', function()
             { '9007199254740992', 'int53' },
             { '0x20000000000000', 'int53' },
             { '0x0020000000000000', 'int53' },
-            { '9007199254740993', 'f64' },
-            { '0x20000000000001', 'f64' },
-            { '1.0', 'f64' },
-            { '1e3', 'f64' },
-            { '.5', 'f64' },
-            { '0x1p4', 'f64' },
-            { '1LL', 'i64' },
-            { '1ULL', 'u64' },
-            { '1llu', 'u64' },
+            { '9007199254740993', 'float64' },
+            { '0x20000000000001', 'float64' },
+            { '1.0', 'float64' },
+            { '1e3', 'float64' },
+            { '.5', 'float64' },
+            { '0x1p4', 'float64' },
+            { '1LL', 'int64' },
+            { '1ULL', 'uint64' },
+            { '1llu', 'uint64' },
             { '1i', 'complex' },
         }
         for _, c in ipairs(cases) do
@@ -40,13 +50,12 @@ describe('types', function()
             1
         )
         assert.are.same({}, c.diags)
-        local info = assert(c.info)
         local res = assert(c.res)
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             -- the shipped specs follow the file in the run's arena
             if n.tag == 'Binder' and c.src.spans[id].file == c.file then
-                found[#found + 1] = ('%s %s'):format(res.names[id], info.types[id])
+                found[#found + 1] = ('%s %s'):format(res.names[id], type_text(c, id))
             end
         end
         assert.are.same({ 'x$1 int53', 'p$2 boolean', 'y$3 int53' }, found)
@@ -79,15 +88,14 @@ describe('types', function()
             1
         )
         assert.are.same({}, c.diags)
-        local info = assert(c.info)
         local binders = {}
         local sums = {}
         for id, n in ipairs(c.src.nodes) do
             local mine = c.src.spans[id].file == c.file
             if mine and n.tag == 'Binder' then
-                binders[#binders + 1] = ('%s %s'):format(n.name, info.types[id])
+                binders[#binders + 1] = ('%s %s'):format(n.name, type_text(c, id))
             elseif mine and n.tag == 'BinOp' and n.op == 'add' then
-                sums[#sums + 1] = info.types[id]
+                sums[#sums + 1] = type_text(c, id)
             end
         end
         assert.are.same({
@@ -232,10 +240,10 @@ describe('types', function()
         )
         assert.are.same({}, c.diags)
         local found = {}
-        for id, ty in pairs(assert(c.info).types) do
+        for id, ty in pairs(assert(c.typeinfo).types) do
             local n = c.src.nodes[id]
             if (n.tag == 'Binder' or n.tag == 'ClvReturn') and c.src.spans[id].file == c.file then
-                found[#found + 1] = ('%s %s'):format(n.name, ty)
+                found[#found + 1] = ('%s %s'):format(n.name, typetab.text(c.typetab, ty))
             end
         end
         table.sort(found)
@@ -336,12 +344,11 @@ describe('types', function()
             ---@clavius end
             ]=]
         )
-        local info = assert(c.info)
         local res = assert(c.res)
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             if n.tag == 'Binder' and (n.name == 'i' or n.name == 'k') then
-                found[#found + 1] = ('%s %s'):format(res.names[id], info.types[id])
+                found[#found + 1] = ('%s %s'):format(res.names[id], type_text(c, id))
             end
         end
         assert.are.same({ 'i$4 int53', 'i$5 int53', 'k$6 int53' }, found)
@@ -365,12 +372,11 @@ describe('types', function()
             1
         )
         assert.are.same({}, c.diags)
-        local info = assert(c.info)
         local res = assert(c.res)
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             if (n.tag == 'Binder' or (n.tag == 'BinOp' and n.op == 'add')) and c.src.spans[id].file == c.file then
-                found[#found + 1] = ('%s %s'):format(res.names[id] or n.tag, info.types[id])
+                found[#found + 1] = ('%s %s'):format(res.names[id] or n.tag, type_text(c, id))
             end
         end
         assert.are.same({ 'same$1 nil', 'n$2 Nat', 'x$4 int53', 'BinOp Int', 'g$5 Int', 'h$6 Int', 'p$7 boolean' }, found)
@@ -418,12 +424,11 @@ describe('types', function()
             1
         )
         assert.are.same({}, c.diags)
-        local info = assert(c.info)
         local res = assert(c.res)
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             if n.tag == 'Binder' and c.src.spans[id].file == c.file and res.names[id]:match '^[ibpqjkd]%$' then
-                found[#found + 1] = ('%s %s'):format(res.names[id], info.types[id])
+                found[#found + 1] = ('%s %s'):format(res.names[id], type_text(c, id))
             end
         end
         assert.are.same(
@@ -451,12 +456,11 @@ describe('types', function()
             1
         )
         assert.are.same({}, c.diags)
-        local info = assert(c.info)
         local res = assert(c.res)
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             if n.tag == 'Binder' and c.src.spans[id].file == c.file then
-                found[#found + 1] = ('%s %s'):format(res.names[id], info.types[id])
+                found[#found + 1] = ('%s %s'):format(res.names[id], type_text(c, id))
             end
         end
         assert.are.same({ 'x$1 boolean', 'y$2 boolean' }, found)
@@ -484,12 +488,11 @@ describe('types', function()
             1
         )
         assert.are.same({}, c.diags)
-        local info = assert(c.info)
         local res = assert(c.res)
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             if n.tag == 'Binder' and c.src.spans[id].file == c.file and res.names[id]:match '^[xyzw]%$' then
-                found[#found + 1] = ('%s %s'):format(res.names[id]:sub(1, 1), info.types[id])
+                found[#found + 1] = ('%s %s'):format(res.names[id]:sub(1, 1), type_text(c, id))
             end
         end
         assert.are.same({ 'z boolean', 'x boolean', 'y boolean', 'w boolean' }, found)
@@ -513,12 +516,11 @@ describe('types', function()
             1
         )
         assert.are.same({}, c.diags)
-        local info = assert(c.info)
         local res = assert(c.res)
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             if n.tag == 'Binder' and c.src.spans[id].file == c.file and res.names[id]:match '^[axyuv]%$' then
-                found[#found + 1] = ('%s %s'):format(res.names[id]:sub(1, 1), info.types[id])
+                found[#found + 1] = ('%s %s'):format(res.names[id]:sub(1, 1), type_text(c, id))
             end
         end
         assert.are.same({ 'a Int', 'x Int', 'y Int', 'u boolean', 'v boolean' }, found)
@@ -548,15 +550,14 @@ describe('types', function()
             1
         )
         assert.are.same({}, c.diags)
-        local info = assert(c.info)
         local res = assert(c.res)
         local calls = {}
         local locals = {}
         for id, n in ipairs(c.src.nodes) do
             if res.prelude[id] == 'choose' then
-                calls[#calls + 1] = info.types[id]
+                calls[#calls + 1] = type_text(c, id)
             elseif n.tag == 'Binder' and res.names[id]:match '^[wbv]%$' then
-                locals[#locals + 1] = ('%s %s'):format(res.names[id]:sub(1, 1), info.types[id])
+                locals[#locals + 1] = ('%s %s'):format(res.names[id]:sub(1, 1), type_text(c, id))
             end
         end
         assert.are.same({ 'Int', 'boolean', 'Nat' }, calls)

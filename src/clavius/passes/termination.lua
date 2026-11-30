@@ -40,10 +40,10 @@ end
 --- @param src SrcArena
 --- @param idx NodeIndex
 --- @param res Resolution
---- @param info TypeInfo
+--- @param typeinfo TypeInfo
 --- @return NodeId[] fns
 --- @return table<NodeId, NodeId[]> calls
-local function call_graph(src, idx, res, info)
+local function call_graph(src, idx, res, typeinfo)
     local fns = {}
     local calls = {}
     for _, id in ipairs(idx.by_tag.Function or {}) do
@@ -55,7 +55,7 @@ local function call_graph(src, idx, res, info)
     end
     for _, id in ipairs(idx.by_tag.Call or {}) do
         local caller = idx.unit[id]
-        local op = info.ops[id]
+        local op = typeinfo.ops[id]
         local callee = op ~= nil and op.callee or quantified_spec(src, res, id)
         -- a library, host or `---@unsafe` callee has no entry, since its body isn't its own unit
         if calls[caller] ~= nil and callee ~= nil and calls[callee] ~= nil then
@@ -110,10 +110,10 @@ end
 --- @param src SrcArena
 --- @param idx NodeIndex
 --- @param res Resolution
---- @param info TypeInfo
+--- @param typeinfo TypeInfo
 --- @return Termination result
 --- @return Diag[] diags
-function M.run(src, idx, res, info)
+function M.run(src, idx, res, typeinfo)
     local diags = {}
     for _, tag in ipairs { 'While', 'Repeat' } do
         for _, id in ipairs(idx.by_tag[tag] or {}) do
@@ -124,7 +124,7 @@ function M.run(src, idx, res, info)
         end
     end
 
-    local fns, calls = call_graph(src, idx, res, info)
+    local fns, calls = call_graph(src, idx, res, typeinfo)
     --- @type table<NodeId, table<NodeId, boolean>>
     local reach = {}
     for _, f in ipairs(fns) do
@@ -172,7 +172,7 @@ function M.run(src, idx, res, info)
     for _, id in ipairs(idx.by_tag.Call or {}) do
         local cycle = out.cycle[idx.unit[id]]
         local named = quantified_spec(src, res, id)
-        local op = info.ops[id]
+        local op = typeinfo.ops[id]
         local callee = named or (op ~= nil and op.callee or nil)
         if cycle ~= nil and cycle == out.cycle[callee] and (named ~= nil or in_quantifier(src, idx, res, id)) then
             diags[#diags + 1] = diag.at_node('E-unsupported-feature', id, { 'quantifier-recursion' })

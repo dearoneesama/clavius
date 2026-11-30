@@ -8,8 +8,7 @@ local arena = require 'clavius.ir.arena'
 local diag = require 'clavius.ir.diag'
 local source_nodes = require 'clavius.ir.source_nodes'
 local support = require 'clavius.ir.support'
-
---- @alias Type 'int53' | 'Int' | 'Nat' | 'boolean'
+local typetab = require 'clavius.ir.typetab'
 
 --- What a node does, when its kind doesn't say. `types` records it, and later passes read it.
 --- - `call`: a call of a local, library or host function;
@@ -21,12 +20,13 @@ local support = require 'clavius.ir.support'
 --- @field trusted boolean for a call, whether the callee is `---@unsafe` or in a `---@meta` file
 
 --- @class TypeInfo
---- @field types table<NodeId, Type> the type of each expression and Binder in marked code and contracts, of each function's ClvReturn, and of the value of each quantifier's Function
+--- @field types table<NodeId, TypeId> the type of each expression and Binder in marked code and contracts, of each function's ClvReturn, and of the value of each quantifier's Function
 --- @field ops table<NodeId, ResolvedOp> the operation of each call, `%` and integer division
 
 --- @class TypesState
 --- @field src SrcArena
 --- @field res Resolution
+--- @field tt TypeTab
 --- @field out TypeInfo
 --- @field diags Diag[]
 --- @field result NodeId|nil the ClvReturn of the function whose body is being typed
@@ -41,14 +41,9 @@ local INT53_MAX_HEX = '20000000000000'
 
 local ORDER = { lt = true, le = true, gt = true, ge = true }
 
-local INTEGERS = { int53 = true, Int = true, Nat = true }
-
--- the integer types that only spec and proof code may hold
-local GHOST_TYPES = { Int = true, Nat = true }
-
 --- Returns the type that a number literal's spelling gives it: `int53` for a decimal or hexadecimal
---- integer within ±2^53 with no suffix, `i64` for `LL`, `u64` for `ULL`, `complex` for `i`, and `f64`
---- for everything else. That includes integers beyond ±2^53, since LuaJIT rounds them.
+--- integer within ±2^53 with no suffix, `int64` for `LL`, `uint64` for `ULL`, `complex` for `i`, and
+--- `float64` for everything else. That includes integers beyond ±2^53, since LuaJIT rounds them.
 --- @param text string
 --- @return string
 function M.number_type(text)
@@ -56,9 +51,9 @@ function M.number_type(text)
     if t:sub(-1) == 'i' then
         return 'complex'
     elseif t:sub(-3) == 'ull' or t:sub(-3) == 'llu' then
-        return 'u64'
+        return 'uint64'
     elseif t:sub(-2) == 'll' then
-        return 'i64'
+        return 'int64'
     end
     local digits = t:match '^0x(%x+)$'
     local limit = INT53_MAX_HEX
@@ -67,14 +62,14 @@ function M.number_type(text)
         limit = INT53_MAX
     end
     if digits == nil then
-        return 'f64'
+        return 'float64'
     end
     digits = digits:gsub('^0+', '')
     -- digit strings of the same length compare like their values
     if #digits < #limit or (#digits == #limit and digits <= limit) then
         return 'int53'
     end
-    return 'f64'
+    return 'float64'
 end
 
 --- @param st TypesState
@@ -89,37 +84,47 @@ end
 --- Requires `id`, whose type is `ty`, to be an integer.
 --- @param st TypesState
 --- @param id NodeId
---- @param ty Type|nil
+--- @param ty TypeId|nil
 --- @mut st
 --- @return boolean
 local function want_int(st, id, ty)
-    if ty == 'boolean' then
-        report(st, 'E-type-mismatch', id, { 'int53', ty })
+    if ty == typetab.BOOLEAN then
+        report(st, 'E-type-mismatch', id, { 'int53', typetab.text(st.tt, ty) })
     end
-    return ty ~= nil and INTEGERS[ty] == true
+    return ty ~= nil and typetab.INTEGERS[ty] == true
+end
+
+--- Reports that `id` has type `found` where one of type `want` is expected.
+--- @param st TypesState
+--- @param id NodeId
+--- @param want TypeId
+--- @param found TypeId
+--- @mut st
+local function mismatch(st, id, want, found)
+    report(st, 'E-type-mismatch', id, { typetab.text(st.tt, want), typetab.text(st.tt, found) })
 end
 
 --- Returns whether a value of type `value` may go where one of type `want` is expected: one of the same
 --- type, or any integer where an integer is expected.
---- @param want Type
---- @param value Type
+--- @param want TypeId
+--- @param value TypeId
 --- @return boolean
 local function fits(want, value)
-    return want == value or (INTEGERS[want] == true and INTEGERS[value] == true)
+    return want == value or (typetab.INTEGERS[want] == true and typetab.INTEGERS[value] == true)
 end
 
 --- Requires `id`, whose type is `ty`, to be a `boolean`. Conditions and the operands of `and`, `or` and
 --- `not` must be booleans.
 --- @param st TypesState
 --- @param id NodeId
---- @param ty Type|nil
+--- @param ty TypeId|nil
 --- @mut st
 --- @return boolean
 local function want_bool(st, id, ty)
-    if ty ~= nil and INTEGERS[ty] then
+    if ty ~= nil and typetab.INTEGERS[ty] then
         report(st, 'E-unsupported-feature', id, { 'truthiness' })
     end
-    return ty == 'boolean'
+    return ty == typetab.BOOLEAN
 end
 
 --- Returns a type expression as it would be written, for messages.
@@ -165,19 +170,18 @@ end
 --- @param id NodeId
 --- @param kind FunctionKind the kind of the function whose signature it is in
 --- @mut st
---- @return Type|nil
+--- @return TypeId|nil
 local function declared(st, id, kind)
     local n = st.src.nodes[id]
+    local scalar = n.tag == 'ClvTypeName' and typetab.scalar(st.tt, n.name) or nil
     -- `integer` is LuaLS's spelling of `int53`
-    if n.tag == 'ClvTypeName' and (n.name == 'int53' or n.name == 'integer') then
-        return 'int53'
-    elseif n.tag == 'ClvTypeName' and n.name == 'boolean' then
-        return 'boolean'
-    elseif n.tag == 'ClvTypeName' and GHOST_TYPES[n.name] and kind ~= 'exec' then
-        return n.name --[[@as Type]]
-    elseif n.tag == 'ClvTypeName' and GHOST_TYPES[n.name] then
+    if n.tag == 'ClvTypeName' and n.name == 'integer' then
+        return typetab.INT53
+    elseif scalar ~= nil and typetab.GHOST[scalar] and kind == 'exec' then
         report(st, 'E-type-mismatch', id, { 'int53', n.name })
         return nil
+    elseif scalar ~= nil then
+        return scalar
     end
     report(st, 'E-unsupported-type', id, { type_text(st, id) })
     return nil
@@ -223,7 +227,7 @@ local expression
 --- @param id NodeId
 --- @mut st
 --- @decrease id
---- @return Type|nil
+--- @return TypeId|nil
 local function call(st, id)
     local n = st.src.nodes[id] --[[@as SrcCall]]
     local library = st.res.library[id]
@@ -235,7 +239,7 @@ local function call(st, id)
         local ty = expression(st, a)
         local want = st.out.types[fn.params[i]]
         if ty ~= nil and want ~= nil and not fits(want, ty) then
-            report(st, 'E-type-mismatch', a, { want, ty })
+            mismatch(st, a, want, ty)
         end
     end
     local r = arena.directives(st.src, fn, 'ClvReturn')[1]
@@ -317,12 +321,12 @@ local function same(inf, a, b)
 end
 
 --- Returns what a value of type `ty` is to the inference: an integer, a boolean or nothing.
---- @param ty Type|nil
+--- @param ty TypeId|nil
 --- @return BinderTypeHint|nil
 local function hint_of(ty)
-    if ty == 'boolean' then
+    if ty == typetab.BOOLEAN then
         return 'boolean'
-    elseif ty ~= nil and INTEGERS[ty] then
+    elseif ty ~= nil and typetab.INTEGERS[ty] then
         return 'int'
     end
     return nil
@@ -442,7 +446,7 @@ local function infer_binders(st, fn)
         if hint == nil then
             report(st, 'E-unsupported-type', p, { 'any' })
         else
-            st.out.types[p] = hint == 'boolean' and 'boolean' or 'Int'
+            st.out.types[p] = hint == 'boolean' and typetab.BOOLEAN or typetab.INT
         end
     end
 end
@@ -454,7 +458,7 @@ end
 --- @param st TypesState
 --- @param id NodeId
 --- @mut st
---- @return Type|nil
+--- @return TypeId|nil
 local function quantifier(st, id)
     local n = st.src.nodes[id] --[[@as SrcCall]]
     local fn_id = n.args[1]
@@ -462,8 +466,8 @@ local function quantifier(st, id)
         local spec = st.src.nodes[st.res.functions[st.res.decl[fn_id]]] --[[@as SrcFunction]]
         local r = arena.directives(st.src, spec, 'ClvReturn')[1]
         local ty = r and st.out.types[r]
-        if r == nil or (ty ~= nil and ty ~= 'boolean') then
-            report(st, 'E-type-mismatch', fn_id, { 'boolean', ty or 'no value' })
+        if r == nil or (ty ~= nil and ty ~= typetab.BOOLEAN) then
+            report(st, 'E-type-mismatch', fn_id, { 'boolean', ty and typetab.text(st.tt, ty) or 'no value' })
             return nil
         elseif st.res.prelude[id] == 'choose' then
             return st.out.types[spec.params[1]]
@@ -474,14 +478,14 @@ local function quantifier(st, id)
     local fn = st.src.nodes[fn_id] --[[@as SrcFunction]]
     infer_binders(st, fn)
     local result, ghost = st.result, st.ghost
-    st.out.types[fn_id] = 'boolean'
+    st.out.types[fn_id] = typetab.BOOLEAN
     st.result, st.ghost = fn_id, true
     statement(st, fn.body)
     st.result, st.ghost = result, ghost
     if st.res.prelude[id] == 'choose' then
         return st.out.types[fn.params[1]]
     end
-    return 'boolean'
+    return typetab.BOOLEAN
 end
 
 --- Returns the type of an expression. A type error is reported and gives nil.
@@ -489,11 +493,11 @@ end
 --- @param id NodeId
 --- @mut st
 --- @decrease id
---- @return Type|nil
+--- @return TypeId|nil
 function expression(st, id)
     local n = st.src.nodes[id]
     st.typed[id] = true
-    --- @type Type|nil
+    --- @type TypeId|nil
     local ty = nil
     if n.tag == 'Literal' then
         local lit = n.kind --- @type string
@@ -503,7 +507,7 @@ function expression(st, id)
             lit = 'boolean'
         end
         if support.TYPES[lit] then
-            ty = lit --[[@as Type]]
+            ty = typetab.scalar(st.tt, lit)
         else
             report(st, 'E-unsupported-type', id, { lit })
         end
@@ -525,14 +529,14 @@ function expression(st, id)
         local ok_l = want_int(st, q.lhs, expression(st, q.lhs))
         local ok_r = want_int(st, q.rhs, expression(st, q.rhs))
         if ok_l and ok_r then
-            ty = st.ghost and 'Int' or 'int53'
+            ty = st.ghost and typetab.INT or typetab.INT53
             st.out.ops[id] = { op = 'int.floordiv', callee = nil, trusted = false }
         end
     elseif n.tag == 'Call' and st.res.prelude[id] == 'implies' then
         local ok_p = want_bool(st, n.args[1], expression(st, n.args[1]))
         local ok_q = want_bool(st, n.args[2], expression(st, n.args[2]))
         if ok_p and ok_q then
-            ty = 'boolean'
+            ty = typetab.BOOLEAN
         end
     elseif n.tag == 'Call' and st.res.prelude[id] == 'trigger' then
         ty = expression(st, n.args[1])
@@ -549,9 +553,9 @@ function expression(st, id)
     elseif n.tag == 'UnOp' then
         local a = expression(st, n.arg)
         if n.op == 'unm' and want_int(st, n.arg, a) then
-            ty = st.ghost and 'Int' or 'int53'
+            ty = st.ghost and typetab.INT or typetab.INT53
         elseif n.op == 'not' and want_bool(st, n.arg, a) then
-            ty = 'boolean'
+            ty = typetab.BOOLEAN
         end
     elseif n.tag == 'BinOp' then
         local l = expression(st, n.lhs)
@@ -560,24 +564,24 @@ function expression(st, id)
             local ok_l = want_int(st, n.lhs, l)
             local ok_r = want_int(st, n.rhs, r)
             if ok_l and ok_r and ORDER[n.op] then
-                ty = 'boolean'
+                ty = typetab.BOOLEAN
             elseif ok_l and ok_r then
-                ty = st.ghost and 'Int' or 'int53'
+                ty = st.ghost and typetab.INT or typetab.INT53
             end
             if ok_l and ok_r and n.op == 'mod' then
                 st.out.ops[id] = { op = 'int.mod', callee = nil, trusted = false }
             end
         elseif n.op == 'eq' or n.op == 'ne' then
             if l ~= nil and r ~= nil and not fits(l, r) then
-                report(st, 'E-type-mismatch', n.rhs, { l, r })
+                mismatch(st, n.rhs, l, r)
             elseif l ~= nil and r ~= nil then
-                ty = 'boolean'
+                ty = typetab.BOOLEAN
             end
         else
             local ok_l = want_bool(st, n.lhs, l)
             local ok_r = want_bool(st, n.rhs, r)
             if ok_l and ok_r then
-                ty = 'boolean'
+                ty = typetab.BOOLEAN
             end
         end
     else
@@ -593,7 +597,7 @@ end
 --- @param st TypesState
 --- @param id NodeId
 --- @mut st
---- @return Type|nil
+--- @return TypeId|nil
 local function clause(st, id)
     local ghost = st.ghost
     st.ghost = true
@@ -644,7 +648,7 @@ function statement(st, id)
             local ty = expression(st, v)
             if ty ~= nil then
                 -- a ghost local never exists at runtime, so a range would buy nothing
-                st.out.types[n.names[i]] = (st.ghost and INTEGERS[ty]) and 'Int' or ty
+                st.out.types[n.names[i]] = (st.ghost and typetab.INTEGERS[ty]) and typetab.INT or ty
             end
         end
     elseif n.tag == 'Set' then
@@ -655,7 +659,7 @@ function statement(st, id)
                 st.out.types[n.targets[i]] = target
             end
             if value ~= nil and target ~= nil and not fits(target, value) then
-                report(st, 'E-type-mismatch', v, { target, value })
+                mismatch(st, v, target, value)
             end
         end
     elseif n.tag == 'Block' then
@@ -685,7 +689,7 @@ function statement(st, id)
         if n.step ~= nil then
             want_int(st, n.step, expression(st, n.step))
         end
-        st.out.types[n.var] = st.ghost and 'Int' or 'int53'
+        st.out.types[n.var] = st.ghost and typetab.INT or typetab.INT53
         loop_directives(st, n)
         statement(st, n.body)
     elseif n.tag == 'Break' then -- luacheck: ignore 542
@@ -708,13 +712,13 @@ function statement(st, id)
         local want = st.result and st.out.types[st.result]
         local value = n.values[1]
         if value == nil and st.result ~= nil then
-            report(st, 'E-type-mismatch', id, { want or 'a value', 'no value' })
+            report(st, 'E-type-mismatch', id, { want and typetab.text(st.tt, want) or 'a value', 'no value' })
         elseif value ~= nil then
             local ty = expression(st, value)
             if st.result == nil and ty ~= nil then
-                report(st, 'E-type-mismatch', value, { 'no value', ty })
+                report(st, 'E-type-mismatch', value, { 'no value', typetab.text(st.tt, ty) })
             elseif ty ~= nil and want ~= nil and not fits(want, ty) then
-                report(st, 'E-type-mismatch', value, { want, ty })
+                mismatch(st, value, want, ty)
             end
         end
     elseif n.tag == 'ClvProof' or n.tag == 'ClvGhost' then
@@ -784,15 +788,17 @@ local function defined(st, statements, in_region, out)
 end
 
 --- Types the functions that the resolved `---@meta` files of a run declare: their signatures and
---- contracts.
+--- contracts. Their types go into the run's type table.
 --- @param src SrcArena
 --- @param res Resolution
 --- @param fns NodeId[] the Function nodes
---- @return TypeInfo info
+--- @param tt TypeTab
+--- @mut tt
+--- @return TypeInfo typeinfo
 --- @return Diag[] diags
-function M.meta(src, res, fns)
+function M.meta(src, res, fns, tt)
     --- @type TypesState
-    local st = { src = src, res = res, out = { types = {}, ops = {} }, diags = {}, result = nil, typed = {}, ghost = false }
+    local st = { src = src, res = res, tt = tt, out = { types = {}, ops = {} }, diags = {}, result = nil, typed = {}, ghost = false }
     -- a library or host function is an exec function with no body to type
     for _, id in ipairs(fns) do
         signature(st, src.nodes[id] --[[@as SrcFunction]], 'exec')
@@ -809,20 +815,23 @@ end
 
 --- Types the marked code of a resolved file: its regions, the functions in them and those marked
 --- `---@clavius`, spec functions and lemmas, and the contracts of `---@unsafe` functions. The result
---- includes the types of the run's `---@meta` files, whose contracts calls lower.
+--- includes the types of the run's `---@meta` files, whose contracts calls lower. Its types go into
+--- the run's type table.
 --- @param src SrcArena
 --- @param root NodeId
 --- @param res Resolution
 --- @param iface Interface|nil
---- @return TypeInfo info
+--- @param tt TypeTab
+--- @mut tt
+--- @return TypeInfo typeinfo
 --- @return Diag[] diags
-function M.run(src, root, res, iface)
+function M.run(src, root, res, iface, tt)
     --- @type TypesState
-    local st = { src = src, res = res, out = { types = {}, ops = {} }, diags = {}, result = nil, typed = {}, ghost = false }
+    local st = { src = src, res = res, tt = tt, out = { types = {}, ops = {} }, diags = {}, result = nil, typed = {}, ghost = false }
     if iface ~= nil then
         for id = 1, #src.nodes do
-            st.out.types[id] = iface.info.types[id]
-            st.out.ops[id] = iface.info.ops[id]
+            st.out.types[id] = iface.typeinfo.types[id]
+            st.out.ops[id] = iface.typeinfo.ops[id]
         end
     end
     local top = src.nodes[root] --[[@as SrcBlock]]

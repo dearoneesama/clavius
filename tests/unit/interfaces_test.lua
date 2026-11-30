@@ -1,6 +1,7 @@
 local arena = require 'clavius.ir.arena'
 local driver = require 'clavius.driver'
 local markers = require 'support.markers'
+local typetab = require 'clavius.ir.typetab'
 
 --- Runs the stages up to `stage` on a Lua file and one project `---@meta` file, and returns the
 --- diagnostics as `file line code`.
@@ -46,7 +47,7 @@ describe('interfaces', function()
         assert.is_nil(iface.functions['host.limit'])
         -- the parameter and the value are typed, so a call can lower the contract
         local n = c.src.nodes[fn] --[[@as SrcFunction]]
-        assert.are.equal('int53', iface.info.types[n.params[1]])
+        assert.are.equal(typetab.INT53, iface.typeinfo.types[n.params[1]])
     end)
 
     it("needs `---@extern` on the project's functions, and only a spec's directives", function()
@@ -189,7 +190,7 @@ describe('interfaces', function()
         local c = driver.run_until('types', text, 1, { { name = 'host.lua', text = meta } })
         assert.are.same({}, c.diags)
         local ops = {}
-        for id, op in pairs(assert(c.info).ops) do
+        for id, op in pairs(assert(c.typeinfo).ops) do
             local s = c.src.spans[id]
             ops[#ops + 1] = ('%s %s'):format(text:sub(s.start, s.finish), op.op)
         end
@@ -217,9 +218,9 @@ describe('interfaces', function()
         ]=]
         local c = driver.run_until('types', text, 1)
         assert.are.same({}, c.diags)
-        local info = assert(c.info)
+        local typeinfo = assert(c.typeinfo)
         local found = {}
-        for id, op in pairs(info.ops) do
+        for id, op in pairs(typeinfo.ops) do
             local s = c.src.spans[id]
             local callee = op.callee and c.src.spans[op.callee].file or 0
             found[#found + 1] = ('%s %s %s %s'):format(text:sub(s.start, s.finish), op.op, callee, tostring(op.trusted))

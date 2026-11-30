@@ -2,6 +2,7 @@
 -- comes from, and every `Check` gets an obligation that points at that source node.
 
 local arena = require 'clavius.ir.arena'
+local typetab = require 'clavius.ir.typetab'
 
 --- The function whose unit is being built.
 --- @class BuilderFunction
@@ -29,7 +30,7 @@ local arena = require 'clavius.ir.arena'
 --- @field src SrcArena
 --- @field index NodeIndex
 --- @field res Resolution
---- @field info TypeInfo
+--- @field typeinfo TypeInfo
 --- @field effects Effects
 --- @field termination Termination
 --- @field triggers Triggers
@@ -61,17 +62,17 @@ local INT53_MAX = '9007199254740992'
 --- @param src SrcArena
 --- @param index NodeIndex
 --- @param res Resolution
---- @param info TypeInfo
+--- @param typeinfo TypeInfo
 --- @param effects Effects
 --- @param termination Termination
 --- @param triggers Triggers
 --- @return Builder
-function M.new(src, index, res, info, effects, termination, triggers)
+function M.new(src, index, res, typeinfo, effects, termination, triggers)
     return {
         src = src,
         index = index,
         res = res,
-        info = info,
+        typeinfo = typeinfo,
         effects = effects,
         termination = termination,
         triggers = triggers,
@@ -235,10 +236,10 @@ function M.decreases(b, before, after, origin)
 end
 
 --- Returns the core sort of a type.
---- @param ty Type
+--- @param ty TypeId
 --- @return string
 function M.sort(ty)
-    if ty == 'boolean' then
+    if ty == typetab.BOOLEAN then
         return 'bool'
     end
     return 'int'
@@ -246,24 +247,24 @@ end
 
 --- Returns whether a value of type `ty` satisfies a fact that not every value of its sort does, which
 --- `type_fact` gives.
---- @param ty Type|nil
+--- @param ty TypeId|nil
 --- @return boolean
 function M.has_type_fact(ty)
-    return ty == 'int53' or ty == 'Nat'
+    return ty == typetab.INT53 or ty == typetab.NAT
 end
 
 --- Returns the fact that a value of type `ty` satisfies, or nil when every value of its sort does: an
 --- `int53` is within ±2^53 and a `Nat` is non-negative.
 --- @param b Builder
---- @param ty Type|nil
+--- @param ty TypeId|nil
 --- @param t NodeId
 --- @param origin NodeId
 --- @mut b
 --- @return NodeId|nil
 function M.type_fact(b, ty, t, origin)
-    if ty == 'int53' then
+    if ty == typetab.INT53 then
         return M.is_int53(b, t, origin)
-    elseif ty == 'Nat' then
+    elseif ty == typetab.NAT then
         return M.add(b, { tag = 'BinOp', op = '<=', lhs = M.add(b, { tag = 'Int', text = '0' }, origin), rhs = t }, origin)
     end
     return nil
@@ -273,8 +274,8 @@ end
 --- non-negative, and an `int53` is within ±2^53. A value of type `from` already does when it is `to`.
 --- @param b Builder
 --- @param out NodeId[]
---- @param to Type|nil
---- @param from Type|nil
+--- @param to TypeId|nil
+--- @param from TypeId|nil
 --- @param t NodeId
 --- @param origin NodeId
 --- @mut b
@@ -282,9 +283,9 @@ end
 function M.narrow(b, out, to, from, t, origin)
     if to == from or b.spec then
         return
-    elseif to == 'Nat' then
+    elseif to == typetab.NAT then
         M.check(b, out, 'nat', assert(M.type_fact(b, to, t, origin)), origin)
-    elseif to == 'int53' then
+    elseif to == typetab.INT53 then
         M.check(b, out, 'range', M.is_int53(b, t, origin), origin)
     end
 end
