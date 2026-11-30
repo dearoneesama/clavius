@@ -1,8 +1,10 @@
 -- The types pass: the type of every expression and local in marked code and in contracts. A number
--- literal's type comes from its spelling, a local's from its initializer, and a parameter's and a
--- function's value from its `---@param` and `---@return`. In spec and proof code, which never runs,
--- arithmetic is exact and gives an `Int`, and so does a ghost local with an integer initializer. Integer
--- types convert into each other, and `elaborate` checks where a value narrows.
+-- literal's type comes from its spelling, a local's from its `---@type` or its initializer, and a
+-- parameter's and a function's value from its `---@param` and `---@return`. A table constructor's
+-- class comes from where its value goes: a `---@type`, a parameter, a field or a return. In spec and
+-- proof code, which never runs, arithmetic is exact and gives an `Int`, and so does a ghost local with
+-- an integer initializer. Integer types convert into each other, and `elaborate` checks where a value
+-- narrows.
 
 local arena = require 'clavius.ir.arena'
 local diag = require 'clavius.ir.diag'
@@ -32,6 +34,9 @@ local typetab = require 'clavius.ir.typetab'
 --- @field result NodeId|nil the ClvReturn of the function whose body is being typed
 --- @field typed table<NodeId, boolean> the expressions typed so far
 --- @field ghost boolean whether spec or proof code is being typed
+--- @field classes table<string, NodeId[]> the ClvClass nodes of each class name
+--- @field class_types table<NodeId, TypeId|false> the type of each class resolved so far, or false for one reported
+--- @field resolving table<NodeId, boolean> the classes whose fields are being resolved
 
 local M = {}
 
@@ -88,7 +93,7 @@ end
 --- @mut st
 --- @return boolean
 local function want_int(st, id, ty)
-    if ty == typetab.BOOLEAN then
+    if ty ~= nil and not typetab.INTEGERS[ty] then
         report(st, 'E-type-mismatch', id, { 'int53', typetab.text(st.tt, ty) })
     end
     return ty ~= nil and typetab.INTEGERS[ty] == true
@@ -121,7 +126,7 @@ end
 --- @mut st
 --- @return boolean
 local function want_bool(st, id, ty)
-    if ty ~= nil and typetab.INTEGERS[ty] then
+    if ty ~= nil and ty ~= typetab.BOOLEAN then
         report(st, 'E-unsupported-feature', id, { 'truthiness' })
     end
     return ty == typetab.BOOLEAN
@@ -164,14 +169,86 @@ local function type_text(st, id)
     return '`…`'
 end
 
+--- Forward declaration.
+local declared
+
+--- Returns the type of the class `name`, which the type node `at` names, and resolves its fields the
+--- first time. A class that can't be a Struct is reported and gives nil: one whose name another class
+--- has, one with type parameters or parents, or a field that is optional, keyed, repeated or of a type
+--- that can't be used, and one whose fields lead back to it. Class names may hold dots, and field
+--- names are Lua names.
+--- @param st TypesState
+--- @param name string
+--- @param at NodeId
+--- @mut st
+--- @return TypeId|nil
+local function class_type(st, name, at)
+    local decls = st.classes[name]
+    local id = decls[1]
+    if st.resolving[id] then
+        report(st, 'E-unsupported-feature', at, { 'recursive-class' })
+        return nil
+    elseif st.class_types[id] ~= nil then
+        return st.class_types[id] or nil
+    end
+    st.resolving[id] = true
+    local n = st.src.nodes[id] --[[@as SrcClvClass]]
+    local ok = true
+    for i = 2, #decls do
+        report(st, 'E-misplaced-directive', decls[i], { 'repeated-class' })
+        ok = false
+    end
+    if #n.generics > 0 then
+        report(st, 'E-unsupported-feature', id, { 'generic-class' })
+        ok = false
+    elseif #n.parents > 0 then
+        report(st, 'E-unsupported-feature', id, { 'class-parent' })
+        ok = false
+    elseif not name:match '^[%a_][%w_.]*$' then
+        report(st, 'E-unsupported-feature', id, { 'class-name-chars' })
+        ok = false
+    end
+    --- @type TypeField[]
+    local fields = {}
+    local seen = {}
+    for _, f in ipairs(n.fields) do
+        local fn = st.src.nodes[f] --[[@as SrcClvField]]
+        if fn.key ~= nil then
+            report(st, 'E-unsupported-feature', f, { 'key-field' })
+            ok = false
+        elseif fn.optional then
+            report(st, 'E-unsupported-feature', f, { 'optional-field' })
+            ok = false
+        elseif not assert(fn.name):match '^[%a_][%w_]*$' then
+            report(st, 'E-unsupported-feature', f, { 'field-name-chars' })
+            ok = false
+        elseif seen[fn.name] then
+            report(st, 'E-misplaced-directive', f, { 'repeated-field' })
+            ok = false
+        else
+            seen[fn.name] = true
+            local ty = declared(st, fn.type, 'exec')
+            if ty == nil then
+                ok = false
+            else
+                fields[#fields + 1] = { name = assert(fn.name), type = ty }
+            end
+        end
+    end
+    st.resolving[id] = nil
+    local ty = ok and typetab.intern(st.tt, { tag = 'struct', name = name, class = id, fields = fields }) or nil
+    st.class_types[id] = ty or false
+    return ty
+end
+
 --- Returns the type that a type expression stands for. One that marked code can't use yet is reported
---- and gives nil, and so do `Int` and `Nat` in an exec function's signature.
+--- and gives nil, and so do `Int` and `Nat` in an exec function's signature and a class's fields.
 --- @param st TypesState
 --- @param id NodeId
 --- @param kind FunctionKind the kind of the function whose signature it is in
 --- @mut st
 --- @return TypeId|nil
-local function declared(st, id, kind)
+function declared(st, id, kind)
     local n = st.src.nodes[id]
     local scalar = n.tag == 'ClvTypeName' and typetab.scalar(st.tt, n.name) or nil
     -- `integer` is LuaLS's spelling of `int53`
@@ -182,6 +259,8 @@ local function declared(st, id, kind)
         return nil
     elseif scalar ~= nil then
         return scalar
+    elseif n.tag == 'ClvTypeName' and st.classes[n.name] ~= nil then
+        return class_type(st, n.name, id)
     end
     report(st, 'E-unsupported-type', id, { type_text(st, id) })
     return nil
@@ -216,6 +295,20 @@ local function signature(st, fn, kind)
     if r ~= nil then
         st.out.types[r] = declared(st, (st.src.nodes[r] --[[@as SrcClvReturn]]).type, kind)
     end
+    -- a function writes a table it is passed, but a number or boolean is copied
+    for _, d in ipairs(arena.directives(st.src, fn, 'ClvMut')) do
+        local name = (st.src.nodes[d] --[[@as SrcClvMut]]).name
+        for _, p in ipairs(fn.params) do
+            local ty = st.out.types[p]
+            if
+                (st.src.nodes[p] --[[@as SrcBinder]]).name == name
+                and ty ~= nil
+                and not typetab.is_struct(st.tt, ty)
+            then
+                report(st, 'E-misplaced-directive', d, { 'mut-value' })
+            end
+        end
+    end
 end
 
 --- Forward declaration.
@@ -236,8 +329,8 @@ local function call(st, id)
     local trusted = library ~= nil or arena.has_directive(st.src, fn, 'ClvUnsafe')
     st.out.ops[id] = { op = 'call', callee = fn_id, trusted = trusted }
     for i, a in ipairs(n.args) do
-        local ty = expression(st, a)
         local want = st.out.types[fn.params[i]]
+        local ty = expression(st, a, want)
         if ty ~= nil and want ~= nil and not fits(want, ty) then
             mismatch(st, a, want, ty)
         end
@@ -377,6 +470,9 @@ local function infer(st, id, inf)
             need(inf, infer(st, a, inf), 'boolean')
         end
         return 'boolean'
+    elseif n.tag == 'Call' and st.res.prelude[id] == 'old' then
+        -- a table, which is neither an integer nor a boolean
+        return nil
     elseif n.tag == 'Call' and st.res.prelude[id] ~= nil then
         -- an inner quantifier, whose own bound variables are typed when it is
         for _, a in ipairs(n.args) do
@@ -488,13 +584,71 @@ local function quantifier(st, id)
     return typetab.BOOLEAN
 end
 
---- Returns the type of an expression. A type error is reported and gives nil.
+--- Returns the name of the field that the key `id` of an Index or TableField gives, or nil when it is no
+--- string literal.
 --- @param st TypesState
 --- @param id NodeId
+--- @return string|nil
+local function field_name(st, id)
+    local key = st.src.nodes[id]
+    return (key.tag == 'Literal' and key.kind == 'string') and key.text or nil
+end
+
+--- Types a table constructor whose value goes where one of the class type `want` is expected. Each field
+--- of the class needs a value of its type, given once by its name.
+--- @param st TypesState
+--- @param id NodeId
+--- @param want TypeId
 --- @mut st
 --- @decrease id
 --- @return TypeId|nil
-function expression(st, id)
+local function constructor(st, id, want)
+    local n = st.src.nodes[id] --[[@as SrcTable]]
+    local class = typetab.text(st.tt, want)
+    local ok = true
+    local given = {}
+    for _, f in ipairs(n.fields) do
+        local tf = st.src.nodes[f] --[[@as SrcTableField]]
+        local name = tf.key and field_name(st, tf.key)
+        local field = name and typetab.field(st.tt, want, name)
+        if tf.key == nil then
+            report(st, 'E-type-mismatch', f, { ('a field of %s'):format(class), 'a value with no key' })
+        elseif name == nil then
+            report(st, 'E-unsupported-feature', tf.key, { 'computed-key' })
+        elseif field == nil then
+            report(st, 'E-type-mismatch', tf.key, { ('a field of %s'):format(class), ('`%s`'):format(name) })
+        elseif given[name] then
+            report(st, 'E-unsupported-feature', f, { 'repeated-key' })
+        else
+            given[name] = true
+            local ty = expression(st, tf.value, field.type)
+            if ty ~= nil and not fits(field.type, ty) then
+                mismatch(st, tf.value, field.type, ty)
+            end
+            ok = ok and ty ~= nil and fits(field.type, ty)
+        end
+        ok = ok and field ~= nil
+    end
+    -- after a wrong item, a missing field may only be misspelled there
+    local complete = ok
+    for _, field in ipairs(st.tt.types[want].fields) do
+        if complete and not given[field.name] then
+            report(st, 'E-type-mismatch', id, { ('`%s` of %s'):format(field.name, class), 'no value' })
+            ok = false
+        end
+    end
+    return ok and want or nil
+end
+
+--- Returns the type of an expression. A type error is reported and gives nil. `want` is the type that
+--- the place its value goes to expects, which a table constructor takes as its class.
+--- @param st TypesState
+--- @param id NodeId
+--- @param want TypeId|nil
+--- @mut st
+--- @decrease id
+--- @return TypeId|nil
+function expression(st, id, want)
     local n = st.src.nodes[id]
     st.typed[id] = true
     --- @type TypeId|nil
@@ -540,6 +694,8 @@ function expression(st, id)
         end
     elseif n.tag == 'Call' and st.res.prelude[id] == 'trigger' then
         ty = expression(st, n.args[1])
+    elseif n.tag == 'Call' and st.res.prelude[id] == 'old' then
+        ty = expression(st, n.args[1])
     elseif n.tag == 'Call' and st.res.prelude[id] ~= nil then
         ty = quantifier(st, id)
     elseif n.tag == 'Call' then
@@ -549,7 +705,29 @@ function expression(st, id)
             report(st, 'E-type-mismatch', id, { 'a value', 'no value' })
         end
     elseif n.tag == 'Paren' then
-        ty = expression(st, n.expr)
+        ty = expression(st, n.expr, want)
+    elseif n.tag == 'Index' then
+        local obj = expression(st, n.obj)
+        local name = field_name(st, n.key)
+        if obj ~= nil and name == nil then
+            report(st, 'E-unsupported-feature', n.key, { 'computed-key' })
+        elseif obj ~= nil then
+            local field = typetab.field(st.tt, obj, assert(name))
+            local class = typetab.text(st.tt, obj)
+            if field == nil and typetab.is_struct(st.tt, obj) then
+                report(st, 'E-type-mismatch', n.key, { ('a field of %s'):format(class), ('`%s`'):format(name) })
+            elseif field == nil then
+                -- a number or boolean has no fields at all
+                report(st, 'E-type-mismatch', n.obj, { 'a table', class })
+            end
+            ty = field and field.type
+        end
+    elseif n.tag == 'Table' and want ~= nil and typetab.is_struct(st.tt, want) then
+        ty = constructor(st, id, want)
+    elseif n.tag == 'Table' and want ~= nil then
+        report(st, 'E-type-mismatch', id, { typetab.text(st.tt, want), 'a table' })
+    elseif n.tag == 'Table' then
+        report(st, 'E-unsupported-feature', id, { 'untyped-table' })
     elseif n.tag == 'UnOp' then
         local a = expression(st, n.arg)
         if n.op == 'unm' and want_int(st, n.arg, a) then
@@ -676,13 +854,13 @@ end
 --- @decrease id
 function statement(st, id)
     local n = st.src.nodes[id]
-    if st.res.defined[id] ~= nil or n.tag == 'ClvSpec' or n.tag == 'ClvLemma' then -- luacheck: ignore 542
-        -- a function definition, typed as a unit of its own
+    if st.res.defined[id] ~= nil or n.tag == 'ClvSpec' or n.tag == 'ClvLemma' or n.tag == 'ClvClass' then -- luacheck: ignore 542
+        -- a function definition, typed as a unit of its own, or a class, typed where a type names it
     elseif n.tag == 'Local' then
         local declared_types = local_types(st, n)
         for i, v in ipairs(n.values) do
-            local ty = expression(st, v)
             local want = declared_types and declared_types[i]
+            local ty = expression(st, v, want)
             if ty ~= nil and want ~= nil and not fits(want, ty) then
                 mismatch(st, v, want, ty)
             elseif ty ~= nil and declared_types == nil then
@@ -691,16 +869,25 @@ function statement(st, id)
         end
     elseif n.tag == 'Set' then
         for i, v in ipairs(n.values) do
-            local value = expression(st, v)
-            local decl = st.res.decl[n.targets[i]]
-            local target = decl and st.out.types[decl]
+            local t = n.targets[i]
+            local decl = nil
+            --- @type TypeId|nil
+            local target
+            if st.src.nodes[t].tag == 'Index' then
+                -- the field that the value goes into
+                target = expression(st, t)
+            else
+                decl = st.res.decl[t]
+                target = decl and st.out.types[decl]
+            end
+            local value = expression(st, v, target)
             if decl ~= nil and target == nil and value ~= nil then
                 -- a local without a value or a `---@type` takes the type of its first assignment
                 target = local_type(st, value)
                 st.out.types[decl] = target
             end
-            if target ~= nil then
-                st.out.types[n.targets[i]] = target
+            if decl ~= nil and target ~= nil then
+                st.out.types[t] = target
             end
             if value ~= nil and target ~= nil and not fits(target, value) then
                 mismatch(st, v, target, value)
@@ -758,7 +945,7 @@ function statement(st, id)
         if value == nil and st.result ~= nil then
             report(st, 'E-type-mismatch', id, { want and typetab.text(st.tt, want) or 'a value', 'no value' })
         elseif value ~= nil then
-            local ty = expression(st, value)
+            local ty = expression(st, value, want)
             if st.result == nil and ty ~= nil then
                 report(st, 'E-type-mismatch', value, { 'no value', typetab.text(st.tt, ty) })
             elseif ty ~= nil and want ~= nil and not fits(want, ty) then
@@ -831,6 +1018,26 @@ local function defined(st, statements, in_region, out)
     end
 end
 
+--- @param src SrcArena
+--- @param res Resolution
+--- @param tt TypeTab
+--- @return TypesState
+local function new_state(src, res, tt)
+    return {
+        src = src,
+        res = res,
+        tt = tt,
+        out = { types = {}, ops = {} },
+        diags = {},
+        result = nil,
+        typed = {},
+        ghost = false,
+        classes = {},
+        class_types = {},
+        resolving = {},
+    }
+end
+
 --- Types the functions that the resolved `---@meta` files of a run declare: their signatures and
 --- contracts. Their types go into the run's type table.
 --- @param src SrcArena
@@ -841,8 +1048,7 @@ end
 --- @return TypeInfo typeinfo
 --- @return Diag[] diags
 function M.meta(src, res, fns, tt)
-    --- @type TypesState
-    local st = { src = src, res = res, tt = tt, out = { types = {}, ops = {} }, diags = {}, result = nil, typed = {}, ghost = false }
+    local st = new_state(src, res, tt)
     -- a library or host function is an exec function with no body to type
     for _, id in ipairs(fns) do
         signature(st, src.nodes[id] --[[@as SrcFunction]], 'exec')
@@ -870,8 +1076,7 @@ end
 --- @return TypeInfo typeinfo
 --- @return Diag[] diags
 function M.run(src, root, res, iface, tt)
-    --- @type TypesState
-    local st = { src = src, res = res, tt = tt, out = { types = {}, ops = {} }, diags = {}, result = nil, typed = {}, ghost = false }
+    local st = new_state(src, res, tt)
     if iface ~= nil then
         for id = 1, #src.nodes do
             st.out.types[id] = iface.typeinfo.types[id]
@@ -879,6 +1084,16 @@ function M.run(src, root, res, iface, tt)
         end
     end
     local top = src.nodes[root] --[[@as SrcBlock]]
+    for _, id in ipairs(top.statements) do
+        local n = src.nodes[id]
+        for _, s in ipairs(n.tag == 'ClvRegion' and n.statements or { id }) do
+            local class = src.nodes[s]
+            if class.tag == 'ClvClass' then
+                st.classes[class.name] = st.classes[class.name] or {}
+                table.insert(st.classes[class.name], s)
+            end
+        end
+    end
     --- @type TypesFunction[]
     local fns = {}
     defined(st, top.statements, false, fns)

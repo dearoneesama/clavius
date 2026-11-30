@@ -234,6 +234,24 @@ describe('assignment', function()
         )
     end)
 
+    it('reads the table of a field it writes, so its local must be assigned first', function()
+        markers.expect_diags(
+            'assignment',
+            [=[
+            ---@clavius begin
+            ---@class P
+            ---@field x integer
+
+            ---@type P, P
+            local r, s
+            r.x = 1 --! E-unassigned
+            s = { x = 1 }
+            s.x = 2
+            ---@clavius end
+            ]=]
+        )
+    end)
+
     it('leaves alone a `local` that declares functions defined below it', function()
         markers.expect_diags(
             'assignment',

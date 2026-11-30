@@ -242,6 +242,7 @@ function M.sort(ty)
     if ty == typetab.BOOLEAN then
         return 'bool'
     end
+    assert(typetab.INTEGERS[ty], 'builder: a type with no sort')
     return 'int'
 end
 

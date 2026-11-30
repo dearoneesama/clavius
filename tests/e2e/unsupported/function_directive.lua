@@ -1,5 +1,5 @@
 ---@clavius
 ---@param n integer
----@mut n
+---@move n
 --! E-unsupported-directive
 local function f(n) end

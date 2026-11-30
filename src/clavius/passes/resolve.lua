@@ -23,7 +23,7 @@ local support = require 'clavius.ir.support'
 --- @field generalize_lemmas table<NodeId, NodeId> the lemma that each `generalize` by name generalizes, by the call
 
 --- A spec function that Clavius provides.
---- @alias PreludeName 'forall' | 'exists' | 'implies' | 'trigger' | 'choose' | 'generalize'
+--- @alias PreludeName 'forall' | 'exists' | 'implies' | 'trigger' | 'choose' | 'generalize' | 'old'
 
 --- What a function is: a spec function, a lemma, or an exec function.
 --- @alias FunctionKind 'spec' | 'lemma' | 'exec'
@@ -53,6 +53,8 @@ local support = require 'clavius.ir.support'
 --- @field loop_vars table<NodeId, boolean> the Binders of numeric `for` loops, which marked code may not assign
 --- @field fn NodeId|nil the Binder of the function definition whose body is being visited, or the Function of a quantifier's body
 --- @field in_clause boolean whether a contract clause is being visited
+--- @field old_place boolean whether a `---@post` or a loop invariant is being visited, where `old` may be
+--- @field mut_params table<NodeId, boolean> the Binders of the `---@mut` parameters of the function being visited
 --- @field mode ResolveMode
 --- @field ghost table<NodeId, boolean> the declarations in ghost code, which exec code can't see
 --- @field proof_loops integer|nil the loops opened in the proof code being visited in exec code, or nil outside it
@@ -504,6 +506,16 @@ local function spec_named(st, id, scope)
     return nil
 end
 
+--- Returns the declaration that the name `id` refers to in `scope`, or nil when `id` is no name.
+--- @param st ResolveState
+--- @param id NodeId
+--- @param scope integer
+--- @return NodeId|nil
+local function mut_named(st, id, scope)
+    local n = st.src.nodes[id]
+    return n.tag == 'Id' and lookup(st, scope, n.name, true) or nil
+end
+
 --- Returns the parameters of the function that the call `n` takes as its one argument: a function
 --- literal, or a spec function by name. Returns nil for anything else.
 --- @param st ResolveState
@@ -544,6 +556,10 @@ local function visit_prelude(st, id, name, scope, unit, is_statement)
         local wrong = nil
         if st.meta_kind ~= nil then
             wrong = { 'E-prelude-form', 'prelude-meta' }
+        elseif name == 'old' and not st.old_place then
+            wrong = { 'E-mode', 'old-place' }
+        elseif name == 'old' and not (#n.args == 1 and st.mut_params[mut_named(st, n.args[1], scope) or 0]) then
+            wrong = { 'E-prelude-form', 'old-args' }
         elseif st.mode == 'exec' and not st.in_clause then
             wrong = { 'E-mode', 'spec-call' }
         elseif proof and (not is_statement or st.mode ~= 'proof' or st.in_clause) then
@@ -714,7 +730,14 @@ local function visit_set(st, id, scope, unit)
         else
             visit(st, t, scope, unit)
         end
-        local decl = st.out.decl[t]
+        -- a field is written through the local at its root, which the rules below are about
+        local root = M.target_root(st.src, t)
+        if unit ~= 0 and root == nil then
+            report(st, 'E-unsupported-feature', t, { 'write-target' })
+        elseif unit ~= 0 and target.tag == 'Index' and #n.targets > 1 then
+            report(st, 'E-unsupported-feature', t, { 'field-multiple' })
+        end
+        local decl = root and st.out.decl[root]
         if target.tag == 'Id' and decl ~= nil then
             st.out.assigned[decl] = true
         end
@@ -767,16 +790,18 @@ local function visit_statements(st, statements, scope, unit)
     end
 end
 
---- Visits a contract clause in spec code, where calls aren't allowed.
+--- Visits a contract clause in spec code, where calls aren't allowed. `old` may be in a `---@post` and a
+--- loop invariant.
 --- @param st ResolveState
 --- @param cond NodeId
 --- @param scope integer
 --- @param unit NodeId
+--- @param old boolean whether `old` may be in it
 --- @mut st
-local function visit_clause(st, cond, scope, unit)
-    st.in_clause = true
+local function visit_clause(st, cond, scope, unit, old)
+    st.in_clause, st.old_place = true, old
     visit(st, cond, scope, unit)
-    st.in_clause = false
+    st.in_clause, st.old_place = false, false
 end
 
 --- Records the spec function that a `---@reveal_with_fuel` names, as seen from `scope`. A function or
@@ -825,6 +850,7 @@ local function visit_function_directives(st, id, scope)
         ] = true
     end
     local typed, returns, clauses = {}, {}, {}
+    local muts = {}
     local unsafe = arena.has_directive(st.src, fn, 'ClvUnsafe')
     if st.meta_kind == 'extern' and not arena.has_directive(st.src, fn, 'ClvExtern') then
         report(st, 'E-misplaced-directive', id, { 'missing-extern' })
@@ -852,6 +878,12 @@ local function visit_function_directives(st, id, scope)
             report(st, 'E-misplaced-directive', d, { 'repeated-param' })
         elseif dn.tag == 'ClvParam' then
             typed[dn.name] = true
+        elseif dn.tag == 'ClvMut' and not params[dn.name] then
+            report(st, 'E-misplaced-directive', d, { 'no-such-param' })
+        elseif dn.tag == 'ClvMut' and muts[dn.name] then
+            report(st, 'E-misplaced-directive', d, { 'repeated-mut' })
+        elseif dn.tag == 'ClvMut' then
+            muts[dn.name] = true
         elseif dn.tag == 'ClvReturn' then
             returns[#returns + 1] = d
         elseif dn.tag == 'ClvPre' or dn.tag == 'ClvPost' then
@@ -878,12 +910,19 @@ local function visit_function_directives(st, id, scope)
         end
         declare(st, r, name, post_scope, id)
     end
+    for _, p in ipairs(fn.params) do
+        local name = (st.src.nodes[p] --[[@as SrcBinder]]).name
+        if muts[name] then
+            st.mut_params[p] = true
+        end
+    end
     for _, d in ipairs(clauses) do
         local clause = st.src.nodes[d] --[[@as SrcClvPre|SrcClvPost]]
-        visit_clause(st, clause.cond, clause.tag == 'ClvPost' and post_scope or scope, id)
+        local post = clause.tag == 'ClvPost'
+        visit_clause(st, clause.cond, post and post_scope or scope, id, post)
     end
     for _, m in ipairs(measures) do
-        visit_clause(st, m, scope, id)
+        visit_clause(st, m, scope, id, false)
     end
 end
 
@@ -918,14 +957,14 @@ local function visit_loop_directives(st, loop, scope, unit)
         if unit ~= 0 and not support.LOOP_DIRECTIVES[dn.tag] then
             report(st, 'E-unsupported-directive', d, { support.DIRECTIVE_TAGS[dn.tag] })
         elseif dn.tag == 'ClvInvariant' then
-            visit_clause(st, dn.cond, scope, unit)
+            visit_clause(st, dn.cond, scope, unit, true)
         elseif dn.tag == 'ClvDecrease' then
             if unit ~= 0 and measured then
                 report(st, 'E-misplaced-directive', d, { 'repeated-decrease' })
             end
             measured = true
             for _, m in ipairs(dn.measures) do
-                visit_clause(st, m, scope, unit)
+                visit_clause(st, m, scope, unit, false)
             end
         end
     end
@@ -954,6 +993,8 @@ local function visit_function(st, id, scope, unit, binder)
     local root = (unit ~= 0 or unsafe or st.meta_functions[id]) and id or 0
     local outer_fn, outer_mode = st.fn, st.mode
     local outer_proof_loops = st.proof_loops
+    local outer_muts = st.mut_params
+    st.mut_params = {}
     st.mode = kind == 'spec' and 'spec' or (kind == 'lemma' and 'proof' or 'exec')
     local s = open(st, scope)
     for _, p in ipairs(fn.params) do
@@ -972,6 +1013,7 @@ local function visit_function(st, id, scope, unit, binder)
     visit(st, fn.body, s, body_unit)
     st.fn, st.mode = outer_fn, outer_mode
     st.proof_loops = outer_proof_loops
+    st.mut_params = outer_muts
 end
 
 --- Counts a loop that the code being visited enters (`step` 1) or leaves (`step` -1) when it is
@@ -1060,6 +1102,10 @@ end
 function visit(st, id, scope, unit)
     local n = st.src.nodes[id]
     local tag = n.tag
+    if tag == 'ClvClass' then
+        -- a class names types, which `types` resolves
+        return
+    end
     if
         unit == 0
         and n.tag == 'Function'
@@ -1087,6 +1133,9 @@ function visit(st, id, scope, unit)
             unit = 0
         elseif n.tag == 'UnOp' and not support.UNOPS[n.op] then
             report(st, 'E-unsupported-feature', id, { n.op })
+            unit = 0
+        elseif n.tag == 'Table' and st.in_clause then
+            report(st, 'E-unsupported-feature', id, { 'clause-table' })
             unit = 0
         elseif n.tag == 'Local' and #n.values ~= #n.names and not st.forward[id] and not M.valueless(st, n) then
             report(st, 'E-unsupported-feature', id, { 'local-values' })
@@ -1212,6 +1261,20 @@ function visit(st, id, scope, unit)
     end
 end
 
+--- Returns the Id at the root of an assignment target: the target itself, or `p` in `p.a.b`. Returns nil
+--- when the target's table is not local or field of one, as in `f().x`.
+--- @param src SrcArena
+--- @param id NodeId an Id or Index
+--- @return NodeId|nil
+function M.target_root(src, id)
+    local n = src.nodes[id]
+    while n.tag == 'Index' do
+        id = n.obj
+        n = src.nodes[id]
+    end
+    return n.tag == 'Id' and id or nil
+end
+
 --- Returns whether a `local` declares locals without values, which code must assign before it reads
 --- them, and no function that it defines below. Spec code has no such locals, since each `local` there
 --- names a value. The assignment pass checks the reads.
@@ -1308,7 +1371,8 @@ local function find_definitions(st, statements, kind)
                 -- rejected too. telling those apart would need the callees that `types` finds
                 for k = declared_at[b] + 1, i - 1 do
                     local between = src.nodes[statements[k]]
-                    local runs = not (support.GHOST_CODE[between.tag] or (between.tag == 'Local' and #between.values == 0))
+                    local declares = support.GHOST_CODE[between.tag] or between.tag == 'ClvClass'
+                    local runs = not (declares or (between.tag == 'Local' and #between.values == 0))
                     if st.out.defined[statements[k]] == nil and runs then
                         st.gapped[b] = true
                     end
@@ -1374,6 +1438,8 @@ local function new_state(src, iface, meta_kind, out)
         loop_vars = {},
         fn = nil,
         in_clause = false,
+        old_place = false,
+        mut_params = {},
         mode = 'exec',
         ghost = {},
         proof_loops = nil,

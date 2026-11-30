@@ -494,8 +494,10 @@ end
 --- @decrease id
 function statement(b, id, out)
     local n = b.src.nodes[id]
-    if b.res.defined[id] ~= nil or n.tag == 'ClvSpec' or n.tag == 'ClvLemma' or M.forward(b.res, n) then -- luacheck: ignore 542
-        -- a function definition is a unit of its own, and a forward declaration declares only functions
+    local declares = n.tag == 'ClvSpec' or n.tag == 'ClvLemma' or n.tag == 'ClvClass' or M.forward(b.res, n)
+    if b.res.defined[id] ~= nil or declares then -- luacheck: ignore 542
+        -- a function definition is a unit of its own, a forward declaration declares only functions, and a
+        -- class only a type
     elseif n.tag == 'ClvProof' or n.tag == 'ClvGhost' or n.tag == 'ClvAssert' or n.tag == 'ClvAssume' then
         local ghost = b.ghost
         b.ghost = true
@@ -935,8 +937,8 @@ function M.run(src, root, index, res, typeinfo, effects, termination, triggers)
             for _, s in ipairs(n.statements) do
                 local sn = src.nodes[s]
                 local defined = definition_units(b, s, true, units)
-                -- an unverified function and a forward declaration lower to nothing
-                if not defined and res.defined[s] == nil and not M.forward(res, sn) then
+                -- an unverified function, a forward declaration and a class lower to nothing
+                if not defined and res.defined[s] == nil and not M.forward(res, sn) and sn.tag ~= 'ClvClass' then
                     others[#others + 1] = s
                 end
             end

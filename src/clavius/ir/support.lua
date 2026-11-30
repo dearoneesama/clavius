@@ -28,6 +28,9 @@ M.KINDS = {
     BinOp = true,
     UnOp = true,
     Paren = true,
+    Table = true,
+    TableField = true,
+    Index = true,
     ClvSpec = true,
     ClvLemma = true,
     ClvProof = true,
@@ -104,7 +107,7 @@ M.META_DIRECTIVES = {
 --- The spec functions that Clavius provides, which spec and proof code may call where no local of the
 --- same name is in scope.
 --- @type table<string, boolean>
-M.PRELUDE = { forall = true, exists = true, implies = true, trigger = true, choose = true, generalize = true }
+M.PRELUDE = { forall = true, exists = true, implies = true, trigger = true, choose = true, generalize = true, old = true }
 
 --- The prelude functions that bind their function's parameters as bound variables, so each call has a
 --- trigger.
@@ -123,6 +126,7 @@ M.FUNCTION_DIRECTIVES = {
     ClvDecrease = true,
     ClvRevealWithFuel = true,
     ClvProofBy = true,
+    ClvMut = true,
 }
 
 --- Directive kinds that a spec function may have.

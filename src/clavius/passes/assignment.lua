@@ -172,7 +172,10 @@ function assigned_after(st, id, state)
         local after = copy_state(st, state)
         for _, t in ipairs(n.targets) do
             local decl = st.res.decl[t]
-            if decl ~= nil and after[decl] == false then
+            if st.src.nodes[t].tag ~= 'Id' then
+                -- a field's table is read before the field is written
+                check_reads(st, t, state)
+            elseif decl ~= nil and after[decl] == false then
                 after[decl] = true
             end
         end

@@ -59,11 +59,9 @@ describe('resolve', function()
             local c = 2 ^ 2 --! E-unsupported-feature
             local d = 1 .. 2 --! E-unsupported-feature
             local e = #t --! E-unsupported-feature
-            local f = {} --! E-unsupported-feature
             local g = function() end --! E-unsupported-feature
             for k in t do end --! E-unsupported-feature
             local k = ... --! E-unsupported-feature
-            local l = t.x --! E-unsupported-feature
             return t --! E-unsupported-feature
             ---@clavius end
             ]=]
@@ -243,6 +241,109 @@ describe('resolve', function()
         )
     end)
 
+    it('builds tables anywhere but in contracts and loop annotations', function()
+        markers.expect_diags(
+            'resolve',
+            [=[
+            ---@clavius begin
+            ---@class P
+            ---@field x integer
+
+            --[[@spec
+            ---@param n int53
+            ---@return P
+            local function mk(n)
+                return { x = n }
+            end
+            ]]
+
+            ---@param p P
+            ---@pre p == { x = 1 } --! E-unsupported-feature
+            ---@post forall(function(n) return p ~= { x = n } end) --! E-unsupported-feature
+            local function f(p)
+                ---@ghost local q = { x = 1 }
+                ---@invariant p ~= { x = i } --! E-unsupported-feature
+                for i = 1, 2 do
+                end
+                ---@assert forall(function(n) return mk(n) ~= { x = n + 1 } end)
+            end
+            ---@clavius end
+            ]=]
+        )
+    end)
+
+    it('writes fields of locals only, one target at a time', function()
+        markers.expect_diags(
+            'resolve',
+            [=[
+            ---@clavius begin
+            ---@class P
+            ---@field x integer
+
+            ---@param p P
+            ---@mut p
+            ---@return P
+            local function f(p)
+                p.x = 1
+                f(p).x = 1 --! E-unsupported-feature
+                p.x, p.x = 1, 2 --! E-unsupported-feature E-unsupported-feature
+                local y = 1
+                y, p.x = 1, 2 --! E-unsupported-feature
+                ---@ghost p.x = 2 --! E-mode
+                return { x = 1 }
+            end
+            ---@clavius end
+            ---@clavius begin
+            ---@class R
+            ---@field y integer
+
+            local s = 1
+            ---@clavius end
+            ]=]
+        )
+    end)
+
+    it('checks `---@mut`, and lets `old` take a `---@mut` parameter in a `---@post` or an invariant', function()
+        markers.expect_diags(
+            'resolve',
+            [=[
+            ---@clavius begin
+            ---@class P
+            ---@field x integer
+
+            ---@param p P
+            ---@param q P
+            ---@param n integer
+            ---@mut p
+            ---@mut p
+            --! E-misplaced-directive
+            ---@mut r
+            --! E-misplaced-directive
+            ---@pre old(p).x > 0 --! E-mode
+            ---@post p.x == old(p).x
+            ---@post forall(function(i) return implies(i > 0, p.x + i > old(p).x) end)
+            ---@post old(q).x == 0 --! E-prelude-form
+            ---@post old(n) == 0 --! E-prelude-form
+            ---@post old(p.x) == 0 --! E-prelude-form
+            ---@post old(p, p).x == 0 --! E-prelude-form
+            local function f(p, q, n)
+                local y = old(p).x --! E-mode
+                ---@assert old(p).x == 0
+                --! E-mode
+                ---@invariant p.x >= old(p).x
+                while p.x < 10 do
+                    p.x = p.x + 1
+                end
+            end
+            local t = 1
+            ---@invariant old(t) == 1 --! E-prelude-form
+            while false do
+            end
+            ---@clavius end
+            ]=]
+        )
+    end)
+
     it('rejects calls that functions in this version may not make', function()
         markers.expect_diags(
             'resolve',
@@ -287,7 +388,7 @@ describe('resolve', function()
             --! E-misplaced-directive
             ---@return integer x
             --! E-misplaced-directive
-            ---@mut x
+            ---@move x
             --! E-unsupported-directive
             local function f(x) return x end
             ---@clavius

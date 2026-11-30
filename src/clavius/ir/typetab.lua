@@ -1,5 +1,6 @@
 -- Interned types. A run has one type table, which holds each distinct type once, so passes compare
--- types as integers and side tables hold ids. The scalar types have fixed ids:
+-- types as integers and side tables hold ids. A class's type is its declaration's (nominal). The scalar
+-- types have fixed ids:
 --
 --   local tt = typetab.new()
 --   typetab.text(tt, typetab.INT53) -- 'int53'
@@ -13,7 +14,18 @@
 --- @field tag 'scalar'
 --- @field name 'int53' | 'Int' | 'Nat' | 'boolean'
 
---- @alias TypeDesc TypeScalar
+--- A class's type: a record of named fields.
+--- @class TypeStruct
+--- @field tag 'struct'
+--- @field name string the class's name
+--- @field class NodeId its ClvClass
+--- @field fields TypeField[] in declaration order
+
+--- @class TypeField
+--- @field name string
+--- @field type TypeId
+
+--- @alias TypeDesc TypeScalar | TypeStruct
 
 --- @class TypeTab
 --- @field types TypeDesc[] each type by its id
@@ -38,6 +50,9 @@ M.GHOST = { [M.INT] = true, [M.NAT] = true }
 --- @param desc TypeDesc
 --- @return string
 local function key(desc)
+    if desc.tag == 'struct' then
+        return ('class %d'):format(desc.class)
+    end
     return desc.name
 end
 
@@ -74,6 +89,31 @@ end
 --- @return TypeId|nil
 function M.scalar(tt, name)
     return tt.ids[name]
+end
+
+--- Returns whether a type is a class's.
+--- @param tt TypeTab
+--- @param id TypeId
+--- @return boolean
+function M.is_struct(tt, id)
+    return tt.types[id].tag == 'struct'
+end
+
+--- Returns the field of a class's type that has this name, or nil when it has none.
+--- @param tt TypeTab
+--- @param id TypeId
+--- @param name string
+--- @return TypeField|nil
+function M.field(tt, id, name)
+    local desc = tt.types[id]
+    if desc.tag ~= 'struct' then
+        return nil
+    end
+    for _, f in ipairs(desc.fields) do
+        if f.name == name then
+            return f
+        end
+    end
 end
 
 --- Returns a type as annotations write it, for messages and dumps.

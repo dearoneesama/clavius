@@ -249,6 +249,226 @@ describe('types', function()
         assert.are.same({ 'x int53', 'p boolean', 'q int53', 'n Int' }, found)
     end)
 
+    it('makes a class a Struct only when one class has its name and its fields can be one', function()
+        markers.expect_diags(
+            'types',
+            [=[
+            ---@clavius begin
+            ---@class Ok
+            ---@field x integer
+            ---@field p Two
+
+            ---@class Two
+            ---@field on boolean
+
+            ---@class Twice
+
+            ---@class Twice
+            --! E-misplaced-directive
+
+            ---@class Gen<T>
+            --! E-unsupported-feature
+
+            ---@class Kid: Ok
+            --! E-unsupported-feature
+
+            ---@class Bad-name
+            --! E-unsupported-feature
+
+            ---@class Fields
+            ---@field [integer] integer
+            --! E-unsupported-feature
+            ---@field o? integer
+            --! E-unsupported-feature
+            ---@field a.b integer
+            --! E-unsupported-feature
+            ---@field d integer
+            ---@field d boolean
+            --! E-misplaced-directive
+            ---@field s string
+            --! E-unsupported-type
+            ---@field i Int
+            --! E-type-mismatch
+
+            ---@class Self
+            ---@field me Self
+            --! E-unsupported-feature
+
+            ---@class Loop1
+            ---@field next Loop2
+
+            ---@class Loop2
+            ---@field back Loop1
+            --! E-unsupported-feature
+
+            ---@param a Ok
+            ---@param b Twice
+            ---@param c Gen
+            ---@param d Kid
+            ---@param e Bad-name
+            ---@param f Fields
+            ---@param g Self
+            ---@param h Loop1
+            ---@param i Missing
+            --! E-unsupported-type
+            local function use(a, b, c, d, e, f, g, h, i) end
+            ---@clavius end
+            ]=]
+        )
+    end)
+
+    it('reads fields of Structs only, by name', function()
+        local c = markers.expect_diags(
+            'types',
+            [=[
+            ---@clavius begin
+            ---@class P
+            ---@field x integer
+            ---@field q Q
+
+            ---@class Q
+            ---@field on boolean
+
+            ---@param p P
+            ---@param n integer
+            local function f(p, n)
+                local a = p.x
+                local b = p.q.on
+                local c = n.x --! E-type-mismatch
+                local d = p.z --! E-type-mismatch
+                local e = p[n] --! E-unsupported-feature
+                local g = p + 1 --! E-type-mismatch
+                if p then --! E-unsupported-feature
+                end
+            end
+            ---@clavius end
+            ]=]
+        )
+        local found = {}
+        for id, n in ipairs(c.src.nodes) do
+            if n.tag == 'Binder' and n.name:match '^[ab]$' then
+                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+            end
+        end
+        assert.are.same({ 'a int53', 'b boolean' }, found)
+    end)
+
+    it('gives a table constructor the class of where its value goes, and checks its fields', function()
+        markers.expect_diags(
+            'types',
+            [=[
+            ---@clavius begin
+            ---@class P
+            ---@field x integer
+            ---@field q Q
+
+            ---@class Q
+            ---@field on boolean
+
+            ---@param q Q
+            ---@return integer
+            local function take(q) return 1 end
+
+            ---@param p P
+            ---@mut p
+            ---@return P
+            local function f(p)
+                ---@type P
+                local a = { x = 1, q = { on = true } }
+                local n = take({ on = false })
+                p.q = { on = true }
+                ---@type Q
+                local b
+                b = { on = true }
+                ---@type Q
+                local m = ({ on = true })
+                local c = {} --! E-unsupported-feature
+                ---@type integer
+                local d = {} --! E-type-mismatch
+                ---@type Q
+                local e = { true } --! E-type-mismatch
+                ---@type Q
+                local g = { [n] = true } --! E-unsupported-feature
+                ---@type Q
+                local h = { off = true } --! E-type-mismatch
+                ---@type Q
+                local i = { on = true, on = false } --! E-unsupported-feature
+                ---@type Q
+                local j = { on = 1 } --! E-type-mismatch
+                ---@type P
+                local k = { x = 1 } --! E-type-mismatch
+                ---@type P
+                local l = {} --! E-type-mismatch E-type-mismatch
+                return { x = 2, q = { on = false } }
+            end
+            ---@clavius end
+            ]=]
+        )
+    end)
+
+    it('gives a constructor in ghost code its class the same ways, and takes an Int for an integer field', function()
+        markers.expect_diags(
+            'types',
+            [=[
+            ---@class Q
+            ---@field n integer
+
+            --[[@spec
+            ---@param k Int
+            ---@return Q
+            local function mk(k)
+                return { n = k + 1 }
+            end
+            ]]
+
+            --[[@lemma
+            ---@param q Q
+            local function use(q) end
+            ]]
+
+            ---@clavius begin
+            local x = 1
+            --[[@proof
+                use({ n = x * 2 })
+                ---@type Q
+                local q = { n = x }
+                local r = { n = 1 } --! E-unsupported-feature
+                use({ n = true }) --! E-type-mismatch
+            ]]
+            ---@clavius end
+            ]=]
+        )
+    end)
+
+    it('takes `---@mut` on a Struct parameter only, and gives `old(p)` the type of `p`', function()
+        local c = markers.expect_diags(
+            'types',
+            [=[
+            ---@clavius begin
+            ---@class P
+            ---@field x integer
+
+            ---@param p P
+            ---@param n integer
+            ---@mut p
+            ---@mut n
+            --! E-misplaced-directive
+            ---@post old(p).x <= p.x
+            local function f(p, n)
+                p.x = n
+            end
+            ---@clavius end
+            ]=]
+        )
+        local found = {}
+        for id, n in ipairs(c.src.nodes) do
+            if n.tag == 'Call' and c.src.spans[id].file == c.file then
+                found[#found + 1] = type_text(c, id)
+            end
+        end
+        assert.are.same({ 'P' }, found)
+    end)
+
     it('accepts only booleans as conditions', function()
         markers.expect_diags(
             'types',
