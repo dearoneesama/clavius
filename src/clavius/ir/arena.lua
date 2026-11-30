@@ -97,9 +97,10 @@ function M.add_src(a, node, span)
 end
 
 --- A source node that the directives above it annotate.
---- @alias SrcAnnotated SrcFunction | SrcWhile | SrcRepeat | SrcFornum | SrcForin | SrcClvRegion
+--- @alias SrcAnnotated SrcFunction | SrcWhile | SrcRepeat | SrcFornum | SrcForin | SrcClvRegion | SrcLocal
 
---- Returns whether a source function, loop or region has a directive of kind `tag`, such as `ClvUnsafe`.
+--- Returns whether a source function, loop, region or `local` has a directive of kind `tag`, such as
+--- `ClvUnsafe`.
 --- @param a SrcArena
 --- @param n SrcAnnotated
 --- @param tag SrcTag
@@ -113,7 +114,7 @@ function M.has_directive(a, n, tag)
     return false
 end
 
---- Returns a source function's, loop's or region's directives of kind `tag`, in order.
+--- Returns a source function's, loop's, region's or `local`'s directives of kind `tag`, in order.
 --- @param a SrcArena
 --- @param n SrcAnnotated
 --- @param tag SrcTag

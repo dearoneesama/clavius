@@ -38,8 +38,9 @@ local directive = require 'clavius.syntax.directive'
 --- @field directives NodeId[]
 --- @field marked boolean
 
---- What a statement is to the directives above it: a function definition, a loop, or anything else.
---- @alias SpliceBelow 'function' | 'loop' | 'other'
+--- What a statement is to the directives above it: a function definition, a loop, any other `local`
+--- declaration, or anything else.
+--- @alias SpliceBelow 'function' | 'loop' | 'local' | 'other'
 
 local M = {}
 
@@ -71,6 +72,9 @@ local MAYBE_FUNCTION_TAGS = { decrease = true, frozen = true, extern = true, clo
 
 -- tags that annotate the loop below them
 local LOOP_TAGS = { invariant = true, decrease = true }
+
+-- tags that annotate the `local` declaration below them
+local LOCAL_TAGS = { type = true }
 
 -- tags of ghost code, which is unmasked in marked code unless it is ghost code already
 local GHOST_TAGS = { ghost = true, proof = true, assert = true, assume = true }
@@ -371,8 +375,8 @@ function M.finish(cur)
     dangling(cur, take_all(cur, math.huge, true), false)
 end
 
---- Places the directives above a statement and returns the nodes for the function it defines or the
---- loop it is.
+--- Places the directives above a statement and returns the nodes for the function it defines, the
+--- loop it is or the `local` it declares.
 ---
 --- Marked code is the statements of regions and the bodies of functions marked `---@clavius`. There, and
 --- above a function marked `---@clavius` or `---@unsafe`, directives become nodes. In a `---@meta` file,
@@ -381,10 +385,11 @@ end
 --- @param cur SpliceCursor
 --- @param above Directive[]
 --- @param below SpliceBelow
+--- @param at integer where the statement starts
 --- @param marked boolean whether the statement is marked code
 --- @mut cur
 --- @return Placement
-function M.place(cur, above, below, marked)
+function M.place(cur, above, below, at, marked)
     local has_function = below == 'function'
     local marker, unsafe = false, false
     for _, d in ipairs(above) do
@@ -404,13 +409,18 @@ function M.place(cur, above, below, marked)
     for _, d in ipairs(known) do
         local tag = d.tag
         -- whether the tag annotates the statement below
-        local fits = (has_function and (FUNCTION_TAGS[tag] or MAYBE_FUNCTION_TAGS[tag])) or (below == 'loop' and LOOP_TAGS[tag])
+        local fits = (has_function and (FUNCTION_TAGS[tag] or MAYBE_FUNCTION_TAGS[tag]))
+            or (below == 'loop' and LOOP_TAGS[tag])
+            or (below == 'local' and LOCAL_TAGS[tag])
         if (active or is_function_mark(d)) and after_code(cur, d) then
             report(cur, 'E-unsupported-directive', d, { tag })
         elseif is_function_mark(d) and not has_function then
             report(cur, 'E-misplaced-directive', d, { 'no-function-below' })
         elseif active and GHOST_TAGS[tag] then
             report(cur, 'E-misplaced-directive', d, { nested_ghost(cur.ghosts, d.span.start) })
+        elseif active and fits and LOCAL_TAGS[tag] and comments.ghost_at(cur.ghosts, d.span.start) ~= comments.ghost_at(cur.ghosts, at) then
+            -- LuaLS reads only what is outside ghost comments, so it would type the next real `local` when there is
+            report(cur, 'E-misplaced-directive', d, { 'type-ghost-line' })
         elseif active and fits then
             local nodes, diags = directive.parse(cur.src, d, cur.code_parser)
             for _, id in ipairs(nodes) do
@@ -423,6 +433,8 @@ function M.place(cur, above, below, marked)
             report(cur, 'E-misplaced-directive', d, { 'no-function-below' })
         elseif active and LOOP_TAGS[tag] then
             report(cur, 'E-misplaced-directive', d, { 'no-loop-below' })
+        elseif active and LOCAL_TAGS[tag] then
+            report(cur, 'E-misplaced-directive', d, { 'no-local-below' })
         elseif active then
             report(cur, 'E-unsupported-directive', d, { tag })
         end

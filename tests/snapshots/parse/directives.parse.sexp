@@ -28,6 +28,7 @@
    (ClvRegion
      [(ClvProofBy nonlinear_arith)]
      [(Local
+        []
         [(Function
            [(ClvParam xs false (ClvTypeApply (ClvTypeName Seq) [(ClvTypeName int53)]))
             (ClvDecrease [(UnOp len (Id xs))])]

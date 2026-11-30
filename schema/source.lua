@@ -29,7 +29,11 @@ local NODES = {
     {
         tag = 'Local',
         doc = '`local names = values`. The values come first, because they are evaluated before the names are bound.',
-        fields = { { 'values', 'node[]', 'expression nodes' }, { 'names', 'node[]', 'Binder nodes' } },
+        fields = {
+            { 'directives', 'node[]', 'the ClvType directive above it' },
+            { 'values', 'node[]', 'expression nodes' },
+            { 'names', 'node[]', 'Binder nodes' },
+        },
     },
     {
         tag = 'LocalFunction',

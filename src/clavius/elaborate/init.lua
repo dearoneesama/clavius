@@ -516,6 +516,9 @@ function statement(b, id, out)
         local terms = {}
         for i, v in ipairs(n.values) do
             terms[i] = expr.lower(b, v, out)
+            if b.ghost then
+                builder.narrow(b, out, b.typeinfo.types[n.names[i]], b.typeinfo.types[v], terms[i], v)
+            end
         end
         -- the names are fresh, so the values can't refer to them
         for i, name in ipairs(n.names) do

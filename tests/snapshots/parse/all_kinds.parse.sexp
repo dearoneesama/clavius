@@ -1,5 +1,6 @@
 (Block
   [(Local
+     []
      [(Literal string "é你好")
       (Literal number 0x1F)
       (Literal true true)
@@ -7,6 +8,7 @@
       (Literal nil nil)]
      [(Binder s) (Binder n) (Binder t) (Binder f) (Binder z)])
    (Local
+     []
      [(Table
         [(TableField nil (Literal number 1))
          (TableField nil (Literal number 2.5))
@@ -62,14 +64,14 @@
           (BinOp gt (Literal number 1) (Literal number 2)))
         (BinOp ge (Literal number 1) (Literal number 2)))])
    (Block
-     [(Local [(Literal number 0)] [(Binder i)])
+     [(Local [] [(Literal number 0)] [(Binder i)])
       (While
         []
         (BinOp lt (Id i) (Literal number 3))
         (Block
           [(Set [(Id i)] [(BinOp add (Id i) (Literal number 1))])
            (If [(IfArm (BinOp eq (Id i) (Literal number 2)) (Block [(Break)]))] nil)]))
-      (Repeat [] (Block [(Local [(Id i)] [(Binder j)])]) (BinOp gt (Id j) (Literal number 0)))])
+      (Repeat [] (Block [(Local [] [(Id i)] [(Binder j)])]) (BinOp gt (Id j) (Literal number 0)))])
    (Fornum
      []
      (Literal number 1)
@@ -102,8 +104,8 @@
      [(LocalFunction (Binder same) (Function [] [(Binder x)] false (Block [(Return [(Id x)])])))])
    (ClvRegion
      []
-     [(Local [(BinOp sub (Literal number 1) (Literal number 2))] [(Binder m)])
-      (ClvGhost [(Local [(Id m)] [(Binder g)])])
+     [(Local [] [(BinOp sub (Literal number 1) (Literal number 2))] [(Binder m)])
+      (ClvGhost [(Local [] [(Id m)] [(Binder g)])])
       (ClvAssert (BinOp eq (Id g) (Id m)))
       (ClvProof false [(Call (Id same) nil [(Id m)])])])
    (ClvLemma [(LocalFunction (Binder l) (Function [] [] false (Block [])))])

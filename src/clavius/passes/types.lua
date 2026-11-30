@@ -623,6 +623,32 @@ local function loop_directives(st, loop)
     end
 end
 
+--- Gives the names of a `local` the types of its `---@type`, one per name in order, and returns them.
+--- Returns nil when it has no `---@type`, and reports one that names another number of types. The
+--- types of spec and proof code may be `Int` and `Nat`.
+--- @param st TypesState
+--- @param n SrcLocal
+--- @mut st
+--- @return table<integer, TypeId>|nil
+local function local_types(st, n)
+    local d = arena.directives(st.src, n, 'ClvType')[1]
+    if d == nil then
+        return nil
+    end
+    local types = (st.src.nodes[d] --[[@as SrcClvType]]).types
+    if #types ~= #n.names then
+        report(st, 'E-misplaced-directive', d, { 'type-count' })
+    end
+    local out = {}
+    for i, b in ipairs(n.names) do
+        if types[i] ~= nil then
+            out[i] = declared(st, types[i], st.ghost and 'lemma' or 'exec')
+            st.out.types[b] = out[i]
+        end
+    end
+    return out
+end
+
 --- Types a statement of ghost code.
 --- @param st TypesState
 --- @param id NodeId
@@ -644,9 +670,13 @@ function statement(st, id)
     if st.res.defined[id] ~= nil or n.tag == 'ClvSpec' or n.tag == 'ClvLemma' then -- luacheck: ignore 542
         -- a function definition, typed as a unit of its own
     elseif n.tag == 'Local' then
+        local declared_types = local_types(st, n)
         for i, v in ipairs(n.values) do
             local ty = expression(st, v)
-            if ty ~= nil then
+            local want = declared_types and declared_types[i]
+            if ty ~= nil and want ~= nil and not fits(want, ty) then
+                mismatch(st, v, want, ty)
+            elseif ty ~= nil and declared_types == nil then
                 -- a ghost local never exists at runtime, so a range would buy nothing
                 st.out.types[n.names[i]] = (st.ghost and typetab.INTEGERS[ty]) and typetab.INT or ty
             end

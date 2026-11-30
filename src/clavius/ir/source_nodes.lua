@@ -20,6 +20,7 @@
 --- `local names = values`. The values come first, because they are evaluated before the names are bound.
 --- @class SrcLocal
 --- @field tag 'Local'
+--- @field directives NodeId[] the ClvType directive above it
 --- @field values NodeId[] expression nodes
 --- @field names NodeId[] Binder nodes
 
@@ -653,6 +654,9 @@ function M.children(n)
             kids[#kids + 1] = kid
         end
     elseif n.tag == 'Local' then
+        for _, kid in ipairs(n.directives) do
+            kids[#kids + 1] = kid
+        end
         for _, kid in ipairs(n.values) do
             kids[#kids + 1] = kid
         end

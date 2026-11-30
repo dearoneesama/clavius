@@ -39,10 +39,10 @@ local M = {}
 -- 5. The converter walks the statements. Before each one, `splice.take` hands it the directives above
 --    it. The statements of each ghost comment become one ClvSpec, ClvLemma, ClvProof, ClvGhost,
 --    ClvAssert or ClvAssume node, so the `---@assert` becomes `(ClvAssert (BinOp gt (Id n) (Literal number 0)))`.
--- 6. `splice.place` parses the directives above a function or loop in marked code with `directive.parse`.
---    Types become ClvType nodes through `typeexpr`. Lua code, such as the `n > 0`, is parsed by
---    `luacheck.expressions` as `return n > 0`, with spans moved to where it is in the file. So
---    `---@pre n > 0` becomes `(ClvPre (BinOp gt (Id n) (Literal number 0)))`.
+-- 6. `splice.place` parses the directives above a function, loop or `local` in marked code with
+--    `directive.parse`. Types become ClvType nodes through `typeexpr`. Lua code, such as the
+--    `n > 0`, is parsed by `luacheck.expressions` as `return n > 0`, with spans moved to where it is
+--    in the file. So `---@pre n > 0` becomes `(ClvPre (BinOp gt (Id n) (Literal number 0)))`.
 -- 7. The function is converted after its directive nodes, and they become its `directives` field:
 --    `(Function [(ClvParam n …) (ClvPre …)] [(Binder n)] false (Block …))`.
 -- 8. `splice.run` wraps statements 1 and 2 in a ClvRegion under the root Block, and reports the

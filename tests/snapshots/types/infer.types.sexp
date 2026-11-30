@@ -1,8 +1,9 @@
 (Block
   [(ClvRegion
      []
-     [(Local [(Literal number 0x10 :type int53)] [(Binder n$1 :type int53)])
+     [(Local [] [(Literal number 0x10 :type int53)] [(Binder n$1 :type int53)])
       (Local
+        []
         [(BinOp and
            (BinOp lt (Id n$1 :type int53) (Literal number 2 :type int53) :type boolean)
            (UnOp not
@@ -13,6 +14,7 @@
            :type boolean)]
         [(Binder b$2 :type boolean)])
       (Local
+        []
         [(BinOp add
            (UnOp unm
              (Paren
@@ -23,6 +25,7 @@
            :type int53)]
         [(Binder m$3 :type int53)])
       (Local
+        []
         [(BinOp eq (Id b$2 :type boolean) (Literal true true :type boolean) :type boolean)
          (BinOp ne (Id m$3 :type int53) (Literal number 0 :type int53) :type boolean)]
         [(Binder c$4 :type boolean) (Binder d$5 :type boolean)])

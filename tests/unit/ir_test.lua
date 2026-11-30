@@ -109,7 +109,7 @@ end)
 
 describe('generated children', function()
     it('lists children in field order, which is evaluation order', function()
-        assert.are.same({ 5, 6, 1, 2 }, source_nodes.children { tag = 'Local', values = { 5, 6 }, names = { 1, 2 } })
+        assert.are.same({ 4, 5, 6, 1, 2 }, source_nodes.children { tag = 'Local', directives = { 4 }, values = { 5, 6 }, names = { 1, 2 } })
         assert.are.same({ 3, 4, 9 }, source_nodes.children { tag = 'If', arms = { 3, 4 }, else_block = 9 })
         assert.are.same({ 3 }, source_nodes.children { tag = 'If', arms = { 3 }, else_block = nil })
         assert.are.same({ 1, 2 }, source_nodes.children { tag = 'IfArm', cond = 1, body = 2 })

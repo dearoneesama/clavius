@@ -365,19 +365,21 @@ local function statement(st, node, above)
         below = 'function'
     elseif LOOPS[tag] then
         below = 'loop'
+    elseif tag == 'Local' then
+        below = 'local'
     end
     local placed = nil
     if st.cursor then
-        placed = splice.place(st.cursor, above, below, st.marked)
+        placed = splice.place(st.cursor, above, below, s.start, st.marked)
     end
-    local directives = (placed and below == 'loop') and placed.directives or {}
+    local directives = (placed and (below == 'loop' or below == 'local')) and placed.directives or {}
     if tag == 'Local' then
         local values = values_of(st, node[2] or {}, fn, placed)
         local names = {}
         for i, id in ipairs(node[1]) do
             names[i] = binder(st, id)
         end
-        return add(st, { tag = 'Local', values = values, names = names }, s)
+        return add(st, { tag = 'Local', directives = directives, values = values, names = names }, s)
     elseif tag == 'Localrec' then
         local b = binder(st, node[1][1])
         return add(st, { tag = 'LocalFunction', binder = b, func = func(st, node[2][1], placed) }, s)
@@ -522,7 +524,8 @@ end
 --- @return SrcNode
 local function assert_node(st, node, gr, top)
     if st.cursor then
-        splice.place(st.cursor, splice.take(st.cursor, assert(node.offset), top, st.marked), 'other', st.marked)
+        local offset = assert(node.offset)
+        splice.place(st.cursor, splice.take(st.cursor, offset, top, st.marked), 'other', offset, st.marked)
     end
     local values = node[2]
     if #values > 1 then

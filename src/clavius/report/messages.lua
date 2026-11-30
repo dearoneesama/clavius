@@ -88,6 +88,9 @@ local PHRASES = {
     -- directive placement
     ['no-function-below'] = 'this directive belongs right above a function definition',
     ['no-loop-below'] = 'this directive belongs right above a loop',
+    ['no-local-below'] = 'this directive should be right above a `local` declaration',
+    ['type-count'] = 'a `---@type` should name one type for each name of the `local` below it',
+    ['type-ghost-line'] = "a `---@type` above a ghost line isn't supported; use the block form, `--[[@ghost ... ]]`",
     ['not-above-statement'] = 'a directive must sit on its own line above a statement',
     ['no-such-param'] = 'no parameter has this name',
     ['repeated-param'] = 'this parameter already has a `---@param`',

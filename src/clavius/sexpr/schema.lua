@@ -18,6 +18,7 @@ M.source = {
         { name = 'statements', shape = 'list' },
     },
     Local = {
+        { name = 'directives', shape = 'list' },
         { name = 'values', shape = 'list' },
         { name = 'names', shape = 'list' },
     },

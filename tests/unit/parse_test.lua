@@ -357,7 +357,7 @@ describe('syntax.splice', function()
             '(Block [(ClvRegion [] [(LocalFunction (Binder f) (Function '
                 .. '[(ClvParam n false (ClvTypeName integer)) (ClvPre (BinOp gt (Id n) (Literal number 0)))] '
                 .. '[(Binder n)] false (Block [(Return [(Id n)])]))) '
-                .. '(Local [(Function '
+                .. '(Local [] [(Function '
                 .. '[(ClvParam m false (ClvTypeName integer)) (ClvReturn nil (ClvTypeName integer))] '
                 .. '[(Binder m)] false (Block [(Return [(BinOp add (Id m) (Literal number 1))])]))] [(Binder g)])])])',
             write.flat(dump.write_src(p.src, p.root, {}))
@@ -384,7 +384,7 @@ describe('syntax.splice', function()
         assert.are.equal(
             '(Block [(ClvRegion [(ClvProofBy nonlinear_arith) (ClvRevealWithFuel f 2)] [(LocalFunction (Binder f) (Function '
                 .. '[(ClvParam n false (ClvTypeName integer))] [(Binder n)] false (Block [])))]) '
-                .. '(ClvRegion [] [(Local [(Literal number 1)] [(Binder x)])])])',
+                .. '(ClvRegion [] [(Local [] [(Literal number 1)] [(Binder x)])])])',
             write.flat(dump.write_src(p.src, p.root, {}))
         )
     end)
@@ -492,6 +492,67 @@ describe('syntax.splice', function()
         )
     end)
 
+    it('places a `---@type` above a `local` in marked code into the `local`', function()
+        local p, diags = parse.run(
+            stringx.dedent [=[
+            ---@type integer
+            local x = 1
+            ---@clavius begin
+            ---@type integer, boolean
+            local y, z
+            ---@clavius end
+            ]=],
+            1
+        )
+        assert.are.same({}, diags)
+        local top = p.src.nodes[p.root] --[[@as SrcBlock]]
+        local region = p.src.nodes[top.statements[2]] --[[@as SrcClvRegion]]
+        assert.are.same({
+            '(Local [] [(Literal number 1)] [(Binder x)])',
+            '(Local [(ClvType [(ClvTypeName integer) (ClvTypeName boolean)])] [] [(Binder y) (Binder z)])',
+        }, {
+            write.flat(dump.write_src(p.src, top.statements[1], {})),
+            write.flat(dump.write_src(p.src, region.statements[1], {})),
+        })
+    end)
+
+    it('reports a `---@type` above anything but a `local`', function()
+        markers.expect_diags(
+            'parse',
+            [=[
+            ---@clavius begin
+            local i = 1
+            ---@type integer
+            --! E-misplaced-directive
+            i = 2
+            ---@type integer
+            --! E-misplaced-directive
+            local function f() end
+            ---@type integer
+            --! E-misplaced-directive
+            local g = function() end
+            ---@clavius end
+            ]=]
+        )
+    end)
+
+    it('reports a `---@type` above a ghost line, but not one inside a ghost block', function()
+        markers.expect_diags(
+            'parse',
+            [=[
+            ---@clavius begin
+            ---@type integer
+            --! E-misplaced-directive
+            ---@ghost local x = 1
+            --[[@ghost
+                ---@type Nat
+                local y = 1
+            ]]
+            ---@clavius end
+            ]=]
+        )
+    end)
+
     it('reports what it places but does not accept', function()
         markers.expect_diags(
             'parse',
@@ -504,7 +565,7 @@ describe('syntax.splice', function()
             ---@param x
             --! E-syntax
             local function f(x)
-                ---@type integer
+                ---@cast x integer
                 --! E-unsupported-directive
                 local m = x
                 ---@pre m > 0

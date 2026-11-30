@@ -179,6 +179,43 @@ describe('types', function()
         )
     end)
 
+    it('gives the names of a `local` the types of its `---@type`, and checks its values against them', function()
+        local c = markers.expect_diags(
+            'types',
+            [=[
+            ---@clavius begin
+            ---@type integer, boolean
+            local x, p = 1, true
+            ---@type boolean
+            local q = 1 --! E-type-mismatch
+            ---@type integer
+            --! E-misplaced-directive
+            local a, b = 1, 2
+            ---@type integer, integer
+            --! E-misplaced-directive
+            local z = 1
+            ---@type string
+            --! E-unsupported-type
+            local s = 1
+            ---@type Int
+            --! E-type-mismatch
+            local i = 1
+            --[[@proof
+                ---@type Nat
+                local n = 1
+            ]]
+            ---@clavius end
+            ]=]
+        )
+        local found = {}
+        for id, n in ipairs(c.src.nodes) do
+            if n.tag == 'Binder' and c.src.spans[id].file == c.file and n.name:match '^[xpqn]$' then
+                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+            end
+        end
+        assert.are.same({ 'x int53', 'p boolean', 'q boolean', 'n Nat' }, found)
+    end)
+
     it('accepts only booleans as conditions', function()
         markers.expect_diags(
             'types',
