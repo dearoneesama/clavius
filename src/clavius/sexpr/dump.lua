@@ -24,7 +24,7 @@ local write = require 'clavius.sexpr.write'
 --- refer to.
 --- @class CoreProgram
 --- @field core CoreArena
---- @field decls NodeId[] the SortDecl, FunDecl and Axiom nodes
+--- @field decls NodeId[] the SortDecl, RecordDecl, FunDecl and Axiom nodes
 --- @field units NodeId[] the Unit nodes
 --- @field obligations Obligation[] indexed by obligation id
 --- @field assumptions Assumption[] indexed by assumption id
@@ -45,7 +45,7 @@ local write = require 'clavius.sexpr.write'
 
 local M = {}
 
-local DECLARATIONS = { SortDecl = true, FunDecl = true, Axiom = true }
+local DECLARATIONS = { SortDecl = true, RecordDecl = true, FunDecl = true, Axiom = true }
 
 --- @param nodes (SrcNode|CoreNode)[]
 --- @param specs table<string, SexpFieldSpec[]> the fields of each kind
@@ -68,9 +68,8 @@ local function node_sexp(nodes, specs, id, tables)
             items[#items + 1] = node_sexp(nodes, specs, v --[[@as NodeId]], tables)
         elseif f.shape == 'list' then
             local kids = {}
-            for i, kid in
-                ipairs(v --[[@as NodeId[] ]])
-            do
+            local list = v --[[@as NodeId[] ]]
+            for i, kid in ipairs(list) do
                 kids[i] = node_sexp(nodes, specs, kid, tables)
             end
             items[#items + 1] = write.vec(kids)

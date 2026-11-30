@@ -164,6 +164,24 @@ describe('validate', function()
         }, diags(text))
     end)
 
+    it("reports a record's fields and the terms of Field and With nodes", function()
+        local text = [=[
+            (RecordDecl P P$mk [(VarDecl x int) (Havoc y)])
+            (Unit u linear
+              [(VarDecl p P)]
+              [(Assume 1 (Field x (Havoc p)))
+               (Assign p (With x (Exit l) (Int 1)))
+               (Assign p (With x (Var p) (Havoc q)))])
+            (assumption 1 :kind branch :node 0)
+        ]=]
+        assert.are.same({
+            { code = 'E-internal-node', tag = 'Havoc', args = { 'Havoc', 'variable declaration' } },
+            { code = 'E-internal-node', tag = 'Havoc', args = { 'Havoc', 'term' } },
+            { code = 'E-internal-node', tag = 'Exit', args = { 'Exit', 'term' } },
+            { code = 'E-internal-node', tag = 'Havoc', args = { 'Havoc', 'term' } },
+        }, diags(text))
+    end)
+
     it('reports a declaration that is not one', function()
         local c = arena.new_core()
         local unit = arena.add_core(c, { tag = 'Unit', name = 'u', arith = 'linear', vars = {}, body = {} }, arena.span(1, 1, 0))

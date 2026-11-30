@@ -58,6 +58,11 @@ local function check_term(core, id, diags)
         for _, a in ipairs(n.args) do
             check_term(core, a, diags)
         end
+    elseif n.tag == 'Field' then
+        check_term(core, n.record, diags)
+    elseif n.tag == 'With' then
+        check_term(core, n.record, diags)
+        check_term(core, n.value, diags)
     elseif n.tag == 'Forall' or n.tag == 'Exists' then
         check_vars(core, n.vars, diags)
         for _, t in ipairs(n.triggers) do
@@ -319,6 +324,8 @@ function M.run(core, decls, units, obligations, assumptions, source)
         local n = core.nodes[id]
         if n.tag == 'FunDecl' then
             check_vars(core, n.params, diags)
+        elseif n.tag == 'RecordDecl' then
+            check_vars(core, n.fields, diags)
         elseif n.tag == 'Axiom' then
             check_term(core, n.cond, diags)
         elseif n.tag ~= 'SortDecl' then

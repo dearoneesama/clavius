@@ -316,6 +316,11 @@ M.core = {
     SortDecl = {
         { name = 'name', shape = 'str' },
     },
+    RecordDecl = {
+        { name = 'name', shape = 'str' },
+        { name = 'ctor', shape = 'str' },
+        { name = 'fields', shape = 'list' },
+    },
     FunDecl = {
         { name = 'name', shape = 'str' },
         { name = 'params', shape = 'list' },
@@ -395,6 +400,15 @@ M.core = {
     App = {
         { name = 'fn', shape = 'str' },
         { name = 'args', shape = 'list' },
+    },
+    Field = {
+        { name = 'name', shape = 'str' },
+        { name = 'record', shape = 'node' },
+    },
+    With = {
+        { name = 'name', shape = 'str' },
+        { name = 'record', shape = 'node' },
+        { name = 'value', shape = 'node' },
     },
     Forall = {
         { name = 'vars', shape = 'list' },

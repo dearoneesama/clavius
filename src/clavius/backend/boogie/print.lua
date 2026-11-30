@@ -1,4 +1,4 @@
--- Prints core programs as Boogie. The declarations come first, as types, functions and axioms. Each
+-- Prints core programs as Boogie. The declarations come first, as types, datatypes, functions and axioms. Each
 -- unit becomes a procedure with no contract that is checked on its own under a Z3 resource limit, and a
 -- nonlinear one turns on Z3's nonlinear arithmetic for itself. Each `Check` becomes an `assert` labeled
 -- with its obligation id:
@@ -90,13 +90,16 @@ local function term(core, id)
             args[i] = term(core, a)
         end
         return ('%s(%s)'):format(n.fn, table.concat(args, ', '))
+    elseif n.tag == 'Field' then
+        return ('%s->%s'):format(operand(n.record), n.name)
+    elseif n.tag == 'With' then
+        return ('%s->(%s := %s)'):format(operand(n.record), n.name, term(core, n.value))
     elseif n.tag == 'Forall' or n.tag == 'Exists' then
         local triggers = {}
         for i, t in ipairs(n.triggers) do
             local terms = {}
-            for j, kid in
-                ipairs((core.nodes[t] --[[@as CoreTrigger]]).terms)
-            do
+            local trigger = core.nodes[t] --[[@as CoreTrigger]]
+            for j, kid in ipairs(trigger.terms) do
                 terms[j] = term(core, kid)
             end
             triggers[i] = ('{ %s } '):format(table.concat(terms, ', '))
@@ -184,6 +187,8 @@ function M.program(core, decls, units, opts)
         local d = core.nodes[id]
         if d.tag == 'SortDecl' then
             out[#out + 1] = ('type %s;'):format(d.name)
+        elseif d.tag == 'RecordDecl' then
+            out[#out + 1] = ('datatype %s { %s(%s) }'):format(d.name, d.ctor, bindings(core, d.fields))
         elseif d.tag == 'FunDecl' then
             out[#out + 1] = ('function %s(%s): %s;'):format(d.name, bindings(core, d.params), d.sort)
         elseif d.tag == 'Axiom' then

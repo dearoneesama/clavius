@@ -4,17 +4,26 @@
 local OPS = "'+' | '-' | '*' | 'div' | 'mod' | '<' | '<=' | '>' | '>=' | '==' | '!=' | 'and' | 'or' | '=>'"
 
 local DOC = [[
-A declaration is a SortDecl, FunDecl or Axiom node.
+A declaration is a SortDecl, RecordDecl, FunDecl or Axiom node.
 A statement node is an Assign, Havoc, Assume, Check, Branch, Choice, Block or Exit node.
-A term node is a Var, Int, Bool, BinOp, Not, Ite, Let, App, Forall or Exists node.]]
+A term node is a Var, Int, Bool, BinOp, Not, Ite, Let, App, Field, With, Forall or Exists node.]]
 
 --- @type NodeType[]
 local NODES = {
     { tag = 'SortDecl', doc = 'A sort with no values of its own but those of its functions.', fields = { { 'name', 'string' } } },
     {
+        tag = 'RecordDecl',
+        doc = 'A sort whose values are built from its fields. An App of `ctor` builds one.',
+        fields = { { 'name', 'string' }, { 'ctor', 'string' }, { 'fields', 'node[]', 'VarDecl nodes' } },
+    },
+    {
         tag = 'FunDecl',
         doc = 'A function of its parameters. One with no parameters is a constant.',
-        fields = { { 'name', 'string' }, { 'params', 'node[]', 'VarDecl nodes' }, { 'sort', 'string', '`int`, `bool` or the name of a SortDecl' } },
+        fields = {
+            { 'name', 'string' },
+            { 'params', 'node[]', 'VarDecl nodes' },
+            { 'sort', 'string', '`int`, `bool` or the name of a SortDecl or RecordDecl' },
+        },
     },
     { tag = 'Axiom', doc = 'A fact that every unit may assume.', fields = { { 'cond', 'node', 'a term node' } } },
     {
@@ -29,8 +38,8 @@ local NODES = {
     },
     {
         tag = 'VarDecl',
-        doc = "A unit's variable. It starts with an arbitrary value of its sort.",
-        fields = { { 'name', 'string' }, { 'sort', 'string', '`int`, `bool` or the name of a SortDecl' } },
+        doc = "A name and its sort: a unit's variable, which starts with an arbitrary value, a parameter, a bound variable or a field.",
+        fields = { { 'name', 'string' }, { 'sort', 'string', '`int`, `bool` or the name of a SortDecl or RecordDecl' } },
     },
     { tag = 'Assign', doc = '`target := value`.', fields = { { 'target', 'string' }, { 'value', 'node', 'a term node' } } },
     { tag = 'Havoc', doc = 'Gives `target` an arbitrary value of its sort.', fields = { { 'target', 'string' } } },
@@ -80,7 +89,21 @@ local NODES = {
         doc = '`body` with the variable `name` bound to `value`.',
         fields = { { 'name', 'string' }, { 'value', 'node', 'a term node' }, { 'body', 'node', 'a term node' } },
     },
-    { tag = 'App', doc = 'The function of a FunDecl applied to terms.', fields = { { 'fn', 'string' }, { 'args', 'node[]', 'term nodes' } } },
+    {
+        tag = 'App',
+        doc = "The function of a FunDecl, or a RecordDecl's constructor, applied to terms.",
+        fields = { { 'fn', 'string' }, { 'args', 'node[]', 'term nodes' } },
+    },
+    {
+        tag = 'Field',
+        doc = 'The field `name` of a record.',
+        fields = { { 'name', 'string' }, { 'record', 'node', 'a term node' } },
+    },
+    {
+        tag = 'With',
+        doc = 'A record with its field `name` replaced by `value`.',
+        fields = { { 'name', 'string' }, { 'record', 'node', 'a term node' }, { 'value', 'node', 'a term node' } },
+    },
     {
         tag = 'Forall',
         doc = 'A term that holds for every value of its variables. It is used where a Trigger matches.',
