@@ -649,6 +649,15 @@ local function local_types(st, n)
     return out
 end
 
+--- Returns the type that a local takes from a value of type `ty`.
+--- @param st TypesState
+--- @param ty TypeId
+--- @return TypeId
+local function local_type(st, ty)
+    -- a ghost local never exists at runtime, so a range would buy nothing
+    return (st.ghost and typetab.INTEGERS[ty]) and typetab.INT or ty
+end
+
 --- Types a statement of ghost code.
 --- @param st TypesState
 --- @param id NodeId
@@ -677,14 +686,19 @@ function statement(st, id)
             if ty ~= nil and want ~= nil and not fits(want, ty) then
                 mismatch(st, v, want, ty)
             elseif ty ~= nil and declared_types == nil then
-                -- a ghost local never exists at runtime, so a range would buy nothing
-                st.out.types[n.names[i]] = (st.ghost and typetab.INTEGERS[ty]) and typetab.INT or ty
+                st.out.types[n.names[i]] = local_type(st, ty)
             end
         end
     elseif n.tag == 'Set' then
         for i, v in ipairs(n.values) do
             local value = expression(st, v)
-            local target = st.out.types[st.res.decl[n.targets[i]]]
+            local decl = st.res.decl[n.targets[i]]
+            local target = decl and st.out.types[decl]
+            if decl ~= nil and target == nil and value ~= nil then
+                -- a local without a value or a `---@type` takes the type of its first assignment
+                target = local_type(st, value)
+                st.out.types[decl] = target
+            end
             if target ~= nil then
                 st.out.types[n.targets[i]] = target
             end

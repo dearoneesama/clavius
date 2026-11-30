@@ -494,8 +494,7 @@ end
 --- @decrease id
 function statement(b, id, out)
     local n = b.src.nodes[id]
-    local defines = n.tag == 'ClvSpec' or n.tag == 'ClvLemma' or (n.tag == 'Local' and #n.values == 0)
-    if b.res.defined[id] ~= nil or defines then -- luacheck: ignore 542
+    if b.res.defined[id] ~= nil or n.tag == 'ClvSpec' or n.tag == 'ClvLemma' or M.forward(b.res, n) then -- luacheck: ignore 542
         -- a function definition is a unit of its own, and a forward declaration declares only functions
     elseif n.tag == 'ClvProof' or n.tag == 'ClvGhost' or n.tag == 'ClvAssert' or n.tag == 'ClvAssume' then
         local ghost = b.ghost
@@ -520,10 +519,13 @@ function statement(b, id, out)
                 builder.narrow(b, out, b.typeinfo.types[n.names[i]], b.typeinfo.types[v], terms[i], v)
             end
         end
-        -- the names are fresh, so the values can't refer to them
+        -- the names are fresh, so the values can't refer to them. one without a value is read only
+        -- after an assignment, which resolve checks
         for i, name in ipairs(n.names) do
             builder.var(b, builder.name_of(b, name), builder.sort(b.typeinfo.types[name]), name)
-            builder.emit(b, out, { tag = 'Assign', target = builder.name_of(b, name), value = terms[i] }, id)
+            if terms[i] ~= nil then
+                builder.emit(b, out, { tag = 'Assign', target = builder.name_of(b, name), value = terms[i] }, id)
+            end
         end
     elseif n.tag == 'Set' then
         local terms = {}
@@ -689,6 +691,15 @@ local function function_unit(b, binder)
     end
     local arith = nonlinear and 'nonlinear' or 'linear'
     return builder.add(b, { tag = 'Unit', name = builder.name_of(b, binder), arith = arith, vars = b.vars, body = body }, fn_id)
+end
+
+--- Returns whether a statement is a `local` without values that only declares functions defined below
+--- it.
+--- @param res Resolution
+--- @param n SrcNode
+--- @return boolean
+function M.forward(res, n)
+    return n.tag == 'Local' and #n.values == 0 and res.functions[n.names[1]] ~= nil
 end
 
 --- Returns whether a top-level function definition is verified: marked `---@clavius`, or in a region and
@@ -925,7 +936,7 @@ function M.run(src, root, index, res, typeinfo, effects, termination, triggers)
                 local sn = src.nodes[s]
                 local defined = definition_units(b, s, true, units)
                 -- an unverified function and a forward declaration lower to nothing
-                if not defined and res.defined[s] == nil and not (sn.tag == 'Local' and #sn.values == 0) then
+                if not defined and res.defined[s] == nil and not M.forward(res, sn) then
                     others[#others + 1] = s
                 end
             end

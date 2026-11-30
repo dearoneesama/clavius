@@ -89,7 +89,6 @@ describe('resolve', function()
             local outer = 1
             ---@clavius begin
             local x, y = 1 --! E-unsupported-feature
-            local z --! E-unsupported-feature
             x, y = 1 --! E-unsupported-feature
             x, x = 1, 2 --! E-unsupported-feature
             x = outer --! E-unsupported-feature
@@ -217,6 +216,31 @@ describe('resolve', function()
             'sum sum$11',
             'result result$12',
         }, refs(text))
+    end)
+
+    it('takes a `local` without values outside spec code, unless it also declares a function', function()
+        markers.expect_diags(
+            'resolve',
+            [=[
+            ---@clavius begin
+            ---@type integer
+            local x
+            local w
+            ---@type integer, integer
+            local y, z = 1 --! E-unsupported-feature
+            local v, f --! E-unsupported-feature
+            function f() end
+            ---@clavius end
+            --[[@spec
+            ---@return Int
+            local function s()
+                ---@type Int
+                local v --! E-unsupported-feature
+                return 1
+            end
+            ]]
+            ]=]
+        )
     end)
 
     it('rejects calls that functions in this version may not make', function()
@@ -433,9 +457,6 @@ describe('resolve', function()
             ---@param n integer
             function late(n) end
             twice = nil
-            ---@clavius begin
-            local x --! E-unsupported-feature
-            ---@clavius end
             ]=]
         )
     end)

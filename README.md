@@ -136,6 +136,9 @@ program.lua
  resolve ───── resolves symbols and declarations, and checks for unsupported code
     │
     ▼
+ assignment ── checks that every path assigns a local declared without a value before reading it
+    │
+    ▼
  types ─────── typechecking
     │
     ▼

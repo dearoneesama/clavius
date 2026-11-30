@@ -1,6 +1,7 @@
 -- Connects the stages for the command line and the tests. A Lua file goes through the stages in
 -- order, and the run stops after the first stage that reports a diagnostic.
 
+local assignment = require 'clavius.passes.assignment'
 local boogie_print = require 'clavius.backend.boogie.print'
 local boogie_run = require 'clavius.backend.boogie.run'
 local dump = require 'clavius.sexpr.dump'
@@ -130,6 +131,12 @@ end
 
 --- @param c CompilerContext
 --- @return Diag[]
+local function run_assignment(c)
+    return assignment.run(c.src, assert(c.index), assert(c.res))
+end
+
+--- @param c CompilerContext
+--- @return Diag[]
 local function run_types(c)
     local typeinfo, diags = types.run(c.src, c.root, assert(c.res), c.iface, c.typetab)
     c.typeinfo = typeinfo
@@ -181,6 +188,7 @@ local STAGES = {
     { name = 'parse', run = run_parse },
     { name = 'interfaces', run = run_interfaces },
     { name = 'resolve', run = run_resolve },
+    { name = 'assignment', run = run_assignment },
     { name = 'types', run = run_types },
     { name = 'effects', run = run_effects },
     { name = 'termination', run = run_termination },

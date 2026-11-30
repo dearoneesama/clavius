@@ -185,7 +185,9 @@ describe('types', function()
             [=[
             ---@clavius begin
             ---@type integer, boolean
-            local x, p = 1, true
+            local x, p
+            ---@type integer
+            local y = 1
             ---@type boolean
             local q = 1 --! E-type-mismatch
             ---@type integer
@@ -196,13 +198,44 @@ describe('types', function()
             local z = 1
             ---@type string
             --! E-unsupported-type
-            local s = 1
+            local s
             ---@type Int
             --! E-type-mismatch
-            local i = 1
+            local i
             --[[@proof
                 ---@type Nat
                 local n = 1
+            ]]
+            ---@clavius end
+            ]=]
+        )
+        local found = {}
+        for id, n in ipairs(c.src.nodes) do
+            if n.tag == 'Binder' and c.src.spans[id].file == c.file and n.name:match '^[xpyn]$' then
+                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+            end
+        end
+        assert.are.same({ 'x int53', 'p boolean', 'y int53', 'n Nat' }, found)
+    end)
+
+    it('gives a `local` without a value or a `---@type` the type of its first assignment', function()
+        local c = markers.expect_diags(
+            'types',
+            [=[
+            ---@clavius begin
+            local c = 1 < 2
+            local x
+            if c then
+                x = 1
+            else
+                x = true --! E-type-mismatch
+            end
+            local p, q
+            p, q = c, 2
+            q = p --! E-type-mismatch
+            --[[@proof
+                local n
+                n = 1
             ]]
             ---@clavius end
             ]=]
@@ -213,7 +246,7 @@ describe('types', function()
                 found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
             end
         end
-        assert.are.same({ 'x int53', 'p boolean', 'q boolean', 'n Nat' }, found)
+        assert.are.same({ 'x int53', 'p boolean', 'q int53', 'n Int' }, found)
     end)
 
     it('accepts only booleans as conditions', function()

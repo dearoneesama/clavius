@@ -1,10 +1,10 @@
 -- Diagnostic records: a code, a primary node, arguments and related nodes, but no message text.
 
---- The part of a code after `E-` names its family: `syntax`, `misplaced` (an annotation in the wrong
---- place), `unsupported` (a feature Clavius doesn't verify), `banned` (a feature verified code must
---- not use), `type` (legal Lua that the type rules reject), `mode` (code that does what its mode, exec
---- or ghost, rules out), `trigger` (a quantifier the solver can't instantiate) or `internal` (a bug in
---- Clavius).
+--- The part of a code after `E-` names its family: `syntax`, `misplaced` (an annotation in the
+--- wrong place), `unsupported` (a feature Clavius doesn't verify), `banned` (a feature verified
+--- code must not use), `type` (legal Lua that the type rules reject), `mode` (code that does what
+--- its mode, exec or ghost, rules out), `unassigned` (a local read before some path assigns it),
+--- `trigger` (a quantifier the solver can't instantiate) or `internal` (a bug in Clavius).
 --- @alias DiagCode
 --- | 'E-syntax' # the file doesn't parse, or uses unsupported syntax
 --- | 'E-misplaced-directive' # a directive where it can't apply, such as an unpaired `---@clavius end`
@@ -17,6 +17,7 @@
 --- | 'E-banned-call' # a library function that verified code must not use, such as `pcall`
 --- | 'E-type-mismatch' # an operand or value of the wrong type, such as `1 + true`
 --- | 'E-mode' # exec code that uses ghost code, or ghost code that does what proof code can't
+--- | 'E-unassigned' # a read of a local that some path reaches before it assigns the local
 --- | 'E-trigger' # a quantifier with no trigger, or with a trigger it can't use
 --- | 'E-prelude-form' # a prelude function, such as `forall` or `implies` in a form it doesn't take, such as `implies(p)` or not called
 --- | 'E-internal-node' # a core node where its kind doesn't belong, such as a statement among terms

@@ -22,6 +22,7 @@ local TEMPLATES = {
     ['E-banned-goto'] = "`goto` and labels can't be used in verified code",
     ['E-type-mismatch'] = 'expected %s, found %s',
     ['E-mode'] = '%s',
+    ['E-unassigned'] = 'some path reaches this read of `%s` without assigning it',
     ['E-trigger'] = '%s',
     ['E-prelude-form'] = '%s',
     ['E-internal-node'] = '%s where a %s belongs',

@@ -1088,7 +1088,7 @@ function visit(st, id, scope, unit)
         elseif n.tag == 'UnOp' and not support.UNOPS[n.op] then
             report(st, 'E-unsupported-feature', id, { n.op })
             unit = 0
-        elseif n.tag == 'Local' and #n.values ~= #n.names and not st.forward[id] then
+        elseif n.tag == 'Local' and #n.values ~= #n.names and not st.forward[id] and not M.valueless(st, n) then
             report(st, 'E-unsupported-feature', id, { 'local-values' })
         elseif n.tag == 'Function' and not st.top_functions[id] and st.mode ~= 'exec' then
             report(st, 'E-mode', id, { 'ghost-function' })
@@ -1210,6 +1210,24 @@ function visit(st, id, scope, unit)
     for _, kid in ipairs(source_nodes.children(n)) do
         visit(st, kid, child_scope, child_unit)
     end
+end
+
+--- Returns whether a `local` declares locals without values, which code must assign before it reads
+--- them, and no function that it defines below. Spec code has no such locals, since each `local` there
+--- names a value. The assignment pass checks the reads.
+--- @param st ResolveState
+--- @param n SrcLocal
+--- @return boolean
+function M.valueless(st, n)
+    if #n.values > 0 or st.mode == 'spec' then
+        return false
+    end
+    for _, b in ipairs(n.names) do
+        if st.out.functions[b] ~= nil then
+            return false
+        end
+    end
+    return true
 end
 
 --- Returns whether `id` is a number or boolean literal, perhaps negated, as a constant's initializer is.
