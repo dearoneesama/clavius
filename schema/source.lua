@@ -9,7 +9,8 @@ local BINOPS = "'add' | 'sub' | 'mul' | 'div' | 'mod' | 'pow' | 'concat' | 'eq' 
 
 local DOC = [[
 A statement node is a Local, LocalFunction, Set, Call, Block, If, While, Repeat, Fornum, Forin,
-  Return, Break, Goto, Label, ClvSpec, ClvLemma, ClvProof, ClvGhost, ClvAssert or ClvAssume node.
+  Return, Break, Goto, Label, ClvSpec, ClvLemma, ClvProof, ClvGhost, ClvAssert or ClvAssume node. The
+  top level, and its regions, also hold a ClvClass node for each class.
 An expression node is an Id, Literal, Dots, Function, Table, Index, Call, BinOp, UnOp or Paren node.
 A type node is a `ClvType*` node that stands for a whole type, such as ClvTypeName or ClvTypeUnion.
 A directive is a node made from a ---@ annotation, such as ClvPre.]]
@@ -247,13 +248,14 @@ local NODES = {
     { tag = 'ClvType', doc = '`---@type T1, T2`.', fields = { { 'types', 'node[]', 'type nodes' } } },
     {
         tag = 'ClvClass',
-        doc = '`---@class (attrs) Name<T>: Parent, …`.',
+        doc = '`---@class (attrs) Name<T>: Parent, …` and its `---@field` lines. A statement of the root Block or a region, never of a nested block.',
         fields = {
             { 'exact', 'boolean' },
             { 'partial', 'boolean' },
             { 'name', 'string' },
             { 'generics', 'node[]', 'ClvTypeGeneric nodes' },
             { 'parents', 'node[]', 'type nodes' },
+            { 'fields', 'node[]', 'the ClvField nodes of the `---@field` lines below it' },
         },
     },
     {

@@ -50,6 +50,7 @@ local splice = require 'clavius.syntax.splice'
 --- @field statements NodeId[] the top-level statements
 --- @field comments Comment[] short comments in source order
 --- @field regions SpliceRegion[]
+--- @field classes NodeId[] the ClvClass nodes of the top level in source order
 --- @field region_directives table<integer, NodeId[]> each region's directive nodes, by the offset of its `begin`
 --- @field annotations LongAnnotation[] the long comments that start with a tag
 --- @field marks MarkedSpan[] where the marking changes, each after the spans that hold it
@@ -353,9 +354,10 @@ end
 --- @param st ConvertState
 --- @param node LcNode
 --- @param above Directive[]
+--- @param top boolean whether it is a top-level statement
 --- @mut st
 --- @return NodeId
-local function statement(st, node, above)
+local function statement(st, node, above, top)
     local tag = node.tag
     local s = node_span(st, node)
     local fn = defined_function(node)
@@ -370,7 +372,7 @@ local function statement(st, node, above)
     end
     local placed = nil
     if st.cursor then
-        placed = splice.place(st.cursor, above, below, s.start, st.marked)
+        placed = splice.place(st.cursor, above, below, s.start, st.marked, top)
     end
     local directives = (placed and (below == 'loop' or below == 'local')) and placed.directives or {}
     if tag == 'Local' then
@@ -507,7 +509,7 @@ local function one_statement(st, node, top)
     if st.cursor then
         above = splice.take(st.cursor, assert(node.offset), top, st.marked)
     end
-    local id = statement(st, node, above)
+    local id = statement(st, node, above, top)
     if st.cursor then
         -- what the statement holds but its own statements don't take, such as a directive in an expression
         splice.dangle(st.cursor, assert(node.end_offset), st.marked)
@@ -525,7 +527,7 @@ end
 local function assert_node(st, node, gr, top)
     if st.cursor then
         local offset = assert(node.offset)
-        splice.place(st.cursor, splice.take(st.cursor, offset, top, st.marked), 'other', offset, st.marked)
+        splice.place(st.cursor, splice.take(st.cursor, offset, top, st.marked), 'other', offset, st.marked, top)
     end
     local values = node[2]
     if #values > 1 then
@@ -859,6 +861,7 @@ local function convert_parsed(src, text, file, parsed, ghosts, meta)
         statements = statements,
         comments = parsed.short,
         regions = regions,
+        classes = st.cursor.classes,
         region_directives = st.cursor.regions,
         annotations = comments.annotations(parsed.long),
         marks = st.marks,

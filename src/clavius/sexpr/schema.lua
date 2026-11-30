@@ -263,6 +263,7 @@ M.source = {
         { name = 'name', shape = 'str' },
         { name = 'generics', shape = 'list' },
         { name = 'parents', shape = 'list' },
+        { name = 'fields', shape = 'list' },
     },
     ClvField = {
         { name = 'key', shape = 'opt' },

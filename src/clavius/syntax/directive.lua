@@ -365,7 +365,16 @@ local function class(g)
             parents[#parents + 1] = typeexpr.unit(g.src, g.lx)
         until not typeexpr.symbol(g.lx, ',')
     end
-    local node = { tag = 'ClvClass', exact = a.exact == true, partial = a.partial == true, name = n, generics = gs, parents = parents }
+    local node = {
+        tag = 'ClvClass',
+        exact = a.exact == true,
+        partial = a.partial == true,
+        name = n,
+        generics = gs,
+        parents = parents,
+        -- the `---@field` lines are directives of their own, which the caller adds
+        fields = {},
+    }
     return { add(g, node) }
 end
 

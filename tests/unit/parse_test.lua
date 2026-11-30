@@ -553,6 +553,117 @@ describe('syntax.splice', function()
         )
     end)
 
+    it('reads each class at the top level with the fields right below it', function()
+        local p, diags = parse.run(
+            [=[
+            ---@class A
+            ---@field x integer
+            ---@field y boolean
+
+            ---@class B
+            local b = {}
+            local function h()
+                ---@class E
+                ---@field u integer
+                local e = 1
+            end
+            local t = {
+                ---@class F
+                x = 1,
+            }
+            ---@clavius begin
+            local c = 1
+
+            ---@class C
+            ---@field a A
+            ---@clavius end
+            ---@class D
+
+            ---@field z integer
+            ]=],
+            1
+        )
+        assert.are.same({}, diags)
+        local found = {}
+        for _, id in
+            ipairs((p.src.nodes[p.root] --[[@as SrcBlock]]).statements)
+        do
+            found[#found + 1] = write.flat(dump.write_src(p.src, id, {}))
+        end
+        assert.are.same({
+            '(ClvClass false false A [] [] [(ClvField nil x false (ClvTypeName integer)) (ClvField nil y false (ClvTypeName boolean))])',
+            '(ClvClass false false B [] [] [])',
+            '(Local [] [(Table [])] [(Binder b)])',
+            '(LocalFunction (Binder h) (Function [] [] false (Block [(Local [] [(Literal number 1)] [(Binder e)])])))',
+            '(Local [] [(Table [(TableField (Literal string "x") (Literal number 1))])] [(Binder t)])',
+            '(ClvRegion [] [(Local [] [(Literal number 1)] [(Binder c)]) (ClvClass false false C [] [] [(ClvField nil a false (ClvTypeName A))])])',
+            '(ClvClass false false D [] [] [])',
+        }, found)
+    end)
+
+    it('reports classes and fields elsewhere in marked code, and leaves those of unmarked code to LuaLS', function()
+        markers.expect_diags(
+            'parse',
+            [=[
+            ---@clavius begin
+            ---@class A
+            --! E-misplaced-directive
+            ---@field x integer
+            local a = 1
+            ---@field y integer
+            --! E-misplaced-directive
+            local b = 2
+            ---@clavius end
+            ---@clavius
+            local function f()
+                ---@class B
+                --! E-misplaced-directive
+
+                ---@field z integer
+                --! E-misplaced-directive
+                local c = 1
+            end
+            local function g()
+                ---@class C
+
+                ---@field w integer
+                local d = 1
+            end
+            ---@field v integer
+            local e = 1
+            --[[@spec
+            ---@class D
+            --! E-misplaced-directive
+
+            ---@return Int
+            local function s() return 1 end
+            ]]
+            ]=]
+        )
+    end)
+
+    it('leaves out classes of a `---@meta` file', function()
+        local c = markers.expect_diags(
+            'parse',
+            [=[
+            ---@meta host
+            ---@class A
+            ---@field x integer
+
+            ---@extern
+            function host.f() end
+            ]=],
+            true
+        )
+        local root = c.metas[#c.metas].root
+        assert.are.equal(
+            'Set',
+            c.src.nodes[
+                (c.src.nodes[root] --[[@as SrcBlock]]).statements[1]
+            ].tag
+        )
+    end)
+
     it('reports what it places but does not accept', function()
         markers.expect_diags(
             'parse',

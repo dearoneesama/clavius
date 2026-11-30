@@ -104,10 +104,10 @@ describe('syntax.directive', function()
                 '---@class (exact) Pool<T>: Base, { n: int53 }',
                 {
                     '(ClvClass true false Pool [(ClvTypeGeneric T)] '
-                        .. '[(ClvTypeName Base) (ClvTypeTable [(ClvTypeField nil n false (ClvTypeName int53))])])',
+                        .. '[(ClvTypeName Base) (ClvTypeTable [(ClvTypeField nil n false (ClvTypeName int53))])] [])',
                 },
             },
-            { '---@class (partial) Point', { '(ClvClass false true Point [] [])' } },
+            { '---@class (partial) Point', { '(ClvClass false true Point [] [] [])' } },
             { '---@field private items T[] the items', { '(ClvField nil items false (ClvTypeArray (ClvTypeName T)))' } },
             { '---@field next? Node', { '(ClvField nil next true (ClvTypeName Node))' } },
             { '---@field [string] int53', { '(ClvField (ClvTypeName string) nil false (ClvTypeName int53))' } },
