@@ -1,3 +1,4 @@
+-- with: stdlib
 -- Calls of the shipped specs for math.min, math.max and math.abs. The program verifies and runs on
 -- LuaJIT.
 ---@clavius begin

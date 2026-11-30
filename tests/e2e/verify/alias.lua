@@ -1,3 +1,4 @@
+-- with: stdlib
 -- A library alias is called like the function it names, and `floor(a / b)` is still integer division.
 -- The program verifies and runs on LuaJIT.
 local floor = math.floor

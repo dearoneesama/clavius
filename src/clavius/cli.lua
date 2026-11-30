@@ -167,7 +167,7 @@ local function run_lua(args, text, out, err)
         metas[#metas + 1] = { name = path, text = f:read '*a' }
         f:close()
     end
-    local c = driver.run_until(args.after or 'validate', text, 1, metas, args.file)
+    local c = driver.run_until(args.after or 'validate', text, 1, metas, args.file, true)
     if #c.diags > 0 then
         write_diags(err, c)
         return M.EXIT_ERROR

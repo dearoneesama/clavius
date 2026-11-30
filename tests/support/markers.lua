@@ -5,6 +5,8 @@
 --   local x = y + 1 --! E-banned-global
 --   ---@clavius end
 --   --! E-misplaced-directive
+--
+-- A program that runs with the shipped specs says so on its first line: `-- with: stdlib`.
 
 local arena = require 'clavius.ir.arena'
 local driver = require 'clavius.driver'
@@ -86,20 +88,29 @@ function M.failures(c, failed)
     return sorted(out)
 end
 
+--- Returns whether a test source runs with the shipped specs, which it asks for with a first line
+--- `-- with: stdlib`.
+--- @param text string
+--- @return boolean
+function M.with_stdlib(text)
+    return text:match '^%-%-%s*with: stdlib\n' ~= nil
+end
+
 --- Dedents an indented Lua source, runs the stages up to `stage` on it, and checks that the diagnostics
 --- are exactly those its markers name. With `is_meta`, the source is the run's one `---@meta` file, beside
---- an empty Lua file. Returns the compiler context.
+--- an empty Lua file. `load_stdlib` adds the shipped specs to the run. Returns the compiler context.
 --- @param stage string
 --- @param source string
 --- @param is_meta boolean|nil
+--- @param load_stdlib boolean|nil
 --- @return CompilerContext
-function M.expect_diags(stage, source, is_meta)
+function M.expect_diags(stage, source, is_meta, load_stdlib)
     local text = stringx.dedent(source)
     local lua, metas = text, nil
     if is_meta then
         lua, metas = '', { { name = 'meta.lua', text = text } }
     end
-    local c = driver.run_until(stage, lua, 1, metas)
+    local c = driver.run_until(stage, lua, 1, metas, nil, load_stdlib)
     -- the project's `---@meta` files come after the shipped specs
     luassert.are.same(M.read(text), M.diags(c, is_meta and #c.files or c.file))
     return c

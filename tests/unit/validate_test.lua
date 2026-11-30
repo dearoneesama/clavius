@@ -231,7 +231,7 @@ describe('validate', function()
     --- @param relabel integer|nil an obligation whose kind becomes `assert`
     --- @return string[][]
     local function coverage(program, dropped, relabel)
-        local c = driver.run_until('elaborate', program, 1)
+        local c = driver.run_until('elaborate', program, 1, nil, nil, true)
         local prog = assert(c.prog)
         for _, id in ipairs(prog.units) do
             local unit = prog.core.nodes[id] --[[@as CoreUnit]]

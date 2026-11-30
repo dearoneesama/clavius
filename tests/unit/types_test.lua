@@ -54,7 +54,7 @@ describe('types', function()
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             -- the shipped specs follow the file in the run's arena
-            if n.tag == 'Binder' and c.src.spans[id].file == c.file then
+            if n.tag == 'Binder' then
                 found[#found + 1] = ('%s %s'):format(res.names[id], type_text(c, id))
             end
         end
@@ -91,10 +91,9 @@ describe('types', function()
         local binders = {}
         local sums = {}
         for id, n in ipairs(c.src.nodes) do
-            local mine = c.src.spans[id].file == c.file
-            if mine and n.tag == 'Binder' then
+            if n.tag == 'Binder' then
                 binders[#binders + 1] = ('%s %s'):format(n.name, type_text(c, id))
-            elseif mine and n.tag == 'BinOp' and n.op == 'add' then
+            elseif n.tag == 'BinOp' and n.op == 'add' then
                 sums[#sums + 1] = type_text(c, id)
             end
         end
@@ -211,7 +210,7 @@ describe('types', function()
         )
         local found = {}
         for id, n in ipairs(c.src.nodes) do
-            if n.tag == 'Binder' and c.src.spans[id].file == c.file and n.name:match '^[xpyn]$' then
+            if n.tag == 'Binder' and n.name:match '^[xpyn]$' then
                 found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
             end
         end
@@ -242,7 +241,7 @@ describe('types', function()
         )
         local found = {}
         for id, n in ipairs(c.src.nodes) do
-            if n.tag == 'Binder' and c.src.spans[id].file == c.file and n.name:match '^[xpqn]$' then
+            if n.tag == 'Binder' and n.name:match '^[xpqn]$' then
                 found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
             end
         end
@@ -462,7 +461,7 @@ describe('types', function()
         )
         local found = {}
         for id, n in ipairs(c.src.nodes) do
-            if n.tag == 'Call' and c.src.spans[id].file == c.file then
+            if n.tag == 'Call' then
                 found[#found + 1] = type_text(c, id)
             end
         end
@@ -532,7 +531,7 @@ describe('types', function()
         local found = {}
         for id, ty in pairs(assert(c.typeinfo).types) do
             local n = c.src.nodes[id]
-            if (n.tag == 'Binder' or n.tag == 'ClvReturn') and c.src.spans[id].file == c.file then
+            if n.tag == 'Binder' or n.tag == 'ClvReturn' then
                 found[#found + 1] = ('%s %s'):format(n.name, typetab.text(c.typetab, ty))
             end
         end
@@ -665,7 +664,7 @@ describe('types', function()
         local res = assert(c.res)
         local found = {}
         for id, n in ipairs(c.src.nodes) do
-            if (n.tag == 'Binder' or (n.tag == 'BinOp' and n.op == 'add')) and c.src.spans[id].file == c.file then
+            if n.tag == 'Binder' or (n.tag == 'BinOp' and n.op == 'add') then
                 found[#found + 1] = ('%s %s'):format(res.names[id] or n.tag, type_text(c, id))
             end
         end
@@ -717,7 +716,7 @@ describe('types', function()
         local res = assert(c.res)
         local found = {}
         for id, n in ipairs(c.src.nodes) do
-            if n.tag == 'Binder' and c.src.spans[id].file == c.file and res.names[id]:match '^[ibpqjkd]%$' then
+            if n.tag == 'Binder' and res.names[id]:match '^[ibpqjkd]%$' then
                 found[#found + 1] = ('%s %s'):format(res.names[id], type_text(c, id))
             end
         end
@@ -749,7 +748,7 @@ describe('types', function()
         local res = assert(c.res)
         local found = {}
         for id, n in ipairs(c.src.nodes) do
-            if n.tag == 'Binder' and c.src.spans[id].file == c.file then
+            if n.tag == 'Binder' then
                 found[#found + 1] = ('%s %s'):format(res.names[id], type_text(c, id))
             end
         end
@@ -781,7 +780,7 @@ describe('types', function()
         local res = assert(c.res)
         local found = {}
         for id, n in ipairs(c.src.nodes) do
-            if n.tag == 'Binder' and c.src.spans[id].file == c.file and res.names[id]:match '^[xyzw]%$' then
+            if n.tag == 'Binder' and res.names[id]:match '^[xyzw]%$' then
                 found[#found + 1] = ('%s %s'):format(res.names[id]:sub(1, 1), type_text(c, id))
             end
         end
@@ -809,7 +808,7 @@ describe('types', function()
         local res = assert(c.res)
         local found = {}
         for id, n in ipairs(c.src.nodes) do
-            if n.tag == 'Binder' and c.src.spans[id].file == c.file and res.names[id]:match '^[axyuv]%$' then
+            if n.tag == 'Binder' and res.names[id]:match '^[axyuv]%$' then
                 found[#found + 1] = ('%s %s'):format(res.names[id]:sub(1, 1), type_text(c, id))
             end
         end

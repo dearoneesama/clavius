@@ -38,7 +38,7 @@ describe('interfaces', function()
             ---@extern
             host.limit = 10
         ]=]
-        local c = driver.run_until('interfaces', 'local x = 1', 1, { { name = 'host.lua', text = meta } })
+        local c = driver.run_until('interfaces', 'local x = 1', 1, { { name = 'host.lua', text = meta } }, nil, true)
         assert.are.same({}, c.diags)
         local iface = assert(c.iface)
         local fn = assert(iface.functions['host.f'])
@@ -172,7 +172,9 @@ describe('interfaces', function()
             local f = math.max --! E-unsupported-feature
             local e = host.f(1) --! E-banned-global
             ---@clavius end
-            ]=]
+            ]=],
+            nil,
+            true
         )
     end)
 
@@ -187,7 +189,7 @@ describe('interfaces', function()
             ---@clavius end
         ]=]
         local meta = '---@meta\n---@extern\n---@param n integer\nfunction host.f(n) end\n'
-        local c = driver.run_until('types', text, 1, { { name = 'host.lua', text = meta } })
+        local c = driver.run_until('types', text, 1, { { name = 'host.lua', text = meta } }, nil, true)
         assert.are.same({}, c.diags)
         local ops = {}
         for id, op in pairs(assert(c.typeinfo).ops) do
@@ -216,7 +218,7 @@ describe('interfaces', function()
             local x = q(1, 2)
             ---@clavius end
         ]=]
-        local c = driver.run_until('types', text, 1)
+        local c = driver.run_until('types', text, 1, nil, nil, true)
         assert.are.same({}, c.diags)
         local typeinfo = assert(c.typeinfo)
         local found = {}

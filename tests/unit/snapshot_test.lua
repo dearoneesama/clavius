@@ -1,5 +1,6 @@
 local dir = require 'pl.dir'
 local driver = require 'clavius.driver'
+local markers = require 'support.markers'
 local messages = require 'clavius.report.messages'
 local snapshot = require 'support.snapshot'
 local trigger_report = require 'clavius.report.triggers'
@@ -15,7 +16,7 @@ for _, stage in ipairs { 'parse', 'resolve', 'types', 'effects', 'elaborate' } d
             it(input, function()
                 local text = assert(utils.readfile(input, true))
                 -- an elaborated program also goes through validate
-                local c = driver.run_until(stage == 'elaborate' and 'validate' or stage, text, 1)
+                local c = driver.run_until(stage == 'elaborate' and 'validate' or stage, text, 1, nil, nil, markers.with_stdlib(text))
                 assert.are.same({}, messages.diags(c.diags, c.spans, text))
                 snapshot.check((input:gsub('%.lua$', ('.%s.sexp'):format(stage))), driver.dump(c))
             end)
@@ -39,7 +40,7 @@ describe('trust report', function()
             local meta_path = input:gsub('%.lua$', '.meta.lua')
             local meta_text = utils.readfile(meta_path, true)
             local metas = meta_text and { { name = (meta_path:match '[^/]+$'), text = meta_text } } or nil
-            local c = driver.run_until('validate', text, 1, metas, (input:match '[^/]+$'))
+            local c = driver.run_until('validate', text, 1, metas, (input:match '[^/]+$'), markers.with_stdlib(text))
             assert.are.same({}, messages.diags(c.diags, c.spans, text))
             local lines = trust.report(assert(c.prog), c.src, assert(c.index), c.files, c.file)
             snapshot.check((input:gsub('%.lua$', '.trust.txt')), table.concat(lines, '\n') .. '\n')
@@ -54,7 +55,7 @@ describe('trigger report', function()
     for _, input in ipairs(inputs) do
         it(input, function()
             local text = assert(utils.readfile(input, true))
-            local c = driver.run_until('triggers', text, 1)
+            local c = driver.run_until('triggers', text, 1, nil, nil, markers.with_stdlib(text))
             assert.are.same({}, messages.diags(c.diags, c.spans, text))
             local lines = trigger_report.report(c.src, assert(c.res), assert(c.triggers), text, (input:match '[^/]+$'))
             snapshot.check((input:gsub('%.lua$', '.triggers.txt')), table.concat(lines, '\n') .. '\n')

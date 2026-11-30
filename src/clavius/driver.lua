@@ -205,18 +205,20 @@ for i, s in ipairs(STAGES) do
 end
 
 --- Runs the stages on a Lua file up to and including `stage`, or up to the first one that reports a
---- diagnostic. The shipped specs are part of every run, and `metas` adds the project's `---@meta` files.
+--- diagnostic. `load_stdlib` adds the shipped specs, and `metas` the project's `---@meta` files.
 --- @param stage string one of `STAGES`
 --- @param text string
 --- @param file FileId
 --- @param metas MetaSource[]|nil
 --- @param name string|nil the Lua file's name, as messages show it
+--- @param load_stdlib boolean|nil
 --- @return CompilerContext
-function M.run_until(stage, text, file, metas, name)
+function M.run_until(stage, text, file, metas, name, load_stdlib)
     --- @type table<FileId, SourceFile>
     local files = { [file] = { name = name or '', text = text, kind = 'module' } }
     local next_id = file
-    for _, list in ipairs { M.stdlib(), metas or {} } do
+    local stdlib = load_stdlib and M.stdlib() or {}
+    for _, list in ipairs { stdlib, metas or {} } do
         for _, m in ipairs(list) do
             next_id = next_id + 1
             files[next_id] = { name = m.name, text = m.text, kind = list == metas and 'extern' or 'stdlib' }

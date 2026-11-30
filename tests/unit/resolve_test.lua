@@ -11,8 +11,7 @@ local function refs(text)
     local res = assert(c.res)
     local out = {}
     for id, n in ipairs(c.src.nodes) do
-        -- the shipped specs follow the file in the run's arena
-        if n.tag == 'Id' and c.src.spans[id].file == c.file then
+        if n.tag == 'Id' then
             local binder = res.decl[id]
             out[#out + 1] = ('%s %s'):format(n.name, binder and res.names[binder] or 'global')
         end

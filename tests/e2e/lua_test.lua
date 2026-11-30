@@ -6,7 +6,8 @@ local utils = require 'pl.utils'
 
 -- Every Lua program under tests/e2e/ but the *_test.lua and *.meta.lua files. Its markers name exactly
 -- the diagnostics it gets or, when it gets none, the obligations that may fail. A program `foo.lua` with
--- a `foo.meta.lua` next to it is verified with that file as its `--meta` file.
+-- a `foo.meta.lua` next to it is verified with that file as its `--meta` file, and one whose first line
+-- is `-- with: stdlib` with the shipped specs.
 describe('lua programs', function()
     local inputs = {}
     for _, path in ipairs(dir.getallfiles('tests/e2e', '*.lua')) do
@@ -21,7 +22,7 @@ describe('lua programs', function()
             local meta_path = input:gsub('%.lua$', '.meta.lua')
             local meta_text = utils.readfile(meta_path, true)
             local metas = meta_text and { { name = meta_path, text = meta_text } } or nil
-            local c = driver.run_until('validate', text, 1, metas)
+            local c = driver.run_until('validate', text, 1, metas, nil, markers.with_stdlib(text))
             if #c.diags > 0 then
                 assert.are.same(markers.read(text), markers.diags(c, c.file))
                 return
