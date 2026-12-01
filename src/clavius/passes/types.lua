@@ -6,17 +6,25 @@
 
 local arena = require 'clavius.ir.arena'
 local diag = require 'clavius.ir.diag'
+local format = require 'clavius.syntax.format'
 local source_nodes = require 'clavius.ir.source_nodes'
 local support = require 'clavius.ir.support'
 
---- @alias Type 'int53' | 'Int' | 'Nat' | 'boolean'
+--- @alias Type 'int53' | 'Int' | 'Nat' | 'boolean' | 'string'
 
 --- What a node does, when its kind doesn't say. `types` records it, and later passes read it.
 --- - `call`: a call of a local, library or host function;
 --- - `int.floordiv`: `math.floor(a / b)` on `int53` operands;
---- - `int.mod`: `a % b` on `int53` operands, with Lua's floored semantics.
+--- - `int.mod`: `a % b` on `int53` operands, with Lua's floored semantics;
+--- - `str.len`, `str.byte`, `str.sub`: `#s` and the string functions of the same names, in either form;
+--- - `str.concat`: `a .. b` on strings;
+--- - `str.eq`: `==` or `~=` on strings, which compares their bytes;
+--- - `str.char`: `string.char(…)`;
+--- - `str.same`: `tostring(s)` on a string, which is `s`;
+--- - `str.fresh`: a string with no content spec: `s:rep(n)`, `s:upper()`, `s:lower()`, `string.format`,
+---   `tostring` on a number or boolean, and `..` with a number.
 --- @class ResolvedOp
---- @field op 'call' | 'int.floordiv' | 'int.mod'
+--- @field op 'call' | 'int.floordiv' | 'int.mod' | 'str.len' | 'str.byte' | 'str.sub' | 'str.concat' | 'str.eq' | 'str.char' | 'str.same' | 'str.fresh'
 --- @field callee NodeId|nil for a call, the Function node it calls
 --- @field trusted boolean for a call, whether the callee is `---@unsafe` or in a `---@meta` file
 
@@ -93,7 +101,7 @@ end
 --- @mut st
 --- @return boolean
 local function want_int(st, id, ty)
-    if ty == 'boolean' then
+    if ty ~= nil and not INTEGERS[ty] then
         report(st, 'E-type-mismatch', id, { 'int53', ty })
     end
     return ty ~= nil and INTEGERS[ty] == true
@@ -116,7 +124,7 @@ end
 --- @mut st
 --- @return boolean
 local function want_bool(st, id, ty)
-    if ty ~= nil and INTEGERS[ty] then
+    if ty ~= nil and ty ~= 'boolean' then
         report(st, 'E-unsupported-feature', id, { 'truthiness' })
     end
     return ty == 'boolean'
@@ -171,8 +179,8 @@ local function declared(st, id, kind)
     -- `integer` is LuaLS's spelling of `int53`
     if n.tag == 'ClvTypeName' and (n.name == 'int53' or n.name == 'integer') then
         return 'int53'
-    elseif n.tag == 'ClvTypeName' and n.name == 'boolean' then
-        return 'boolean'
+    elseif n.tag == 'ClvTypeName' and (n.name == 'boolean' or n.name == 'string') then
+        return n.name --[[@as Type]]
     elseif n.tag == 'ClvTypeName' and GHOST_TYPES[n.name] and kind ~= 'exec' then
         return n.name --[[@as Type]]
     elseif n.tag == 'ClvTypeName' and GHOST_TYPES[n.name] then
@@ -357,6 +365,25 @@ local function infer(st, id, inf)
     elseif n.tag == 'BinOp' and (n.op == 'eq' or n.op == 'ne') then
         same(inf, infer(st, n.lhs, inf), infer(st, n.rhs, inf))
         return 'boolean'
+    elseif n.tag == 'BinOp' and n.op == 'concat' then
+        infer(st, n.lhs, inf)
+        infer(st, n.rhs, inf)
+        return nil
+    elseif n.tag == 'UnOp' and n.op == 'len' then
+        infer(st, n.arg, inf)
+        return 'int'
+    elseif n.tag == 'Call' and st.res.strings[id] ~= nil then
+        local str = st.res.strings[id]
+        if str.str ~= nil then
+            infer(st, str.str, inf)
+        end
+        for _, a in ipairs(str.args) do
+            local t = infer(st, a, inf)
+            if str.name ~= 'format' then
+                need(inf, t, 'int')
+            end
+        end
+        return (str.name == 'byte' or str.name == 'len') and 'int' or nil
     elseif n.tag == 'BinOp' then
         local want = (support.ARITH[n.op] or ORDER[n.op]) and 'int' or 'boolean'
         need(inf, infer(st, n.lhs, inf), want)
@@ -484,6 +511,130 @@ local function quantifier(st, id)
     return 'boolean'
 end
 
+--- Returns the value of a string literal, looking through parentheses, or nil.
+--- @param st TypesState
+--- @param id NodeId
+--- @return string|nil
+local function literal_string(st, id)
+    local n = st.src.nodes[id]
+    while n.tag == 'Paren' do
+        n = st.src.nodes[n.expr]
+    end
+    if n.tag == 'Literal' and n.kind == 'string' then
+        return n.text
+    end
+    return nil
+end
+
+--- Types the arguments of `string.format(f, …)` against the directives of its literal format `f`, which
+--- must be one LuaJIT accepts, with one argument per directive. Reports and returns false
+--- otherwise.
+--- @param st TypesState
+--- @param id NodeId
+--- @param str StringCall
+--- @mut st
+--- @return boolean
+local function format_args(st, id, str)
+    local text = literal_string(st, assert(str.str))
+    local directives = text and format.parse(text)
+    local tys = {}
+    for i, a in ipairs(str.args) do
+        tys[i] = expression(st, a)
+    end
+    if directives == nil or #directives ~= #str.args then
+        report(st, 'E-unsupported-feature', id, { 'format' })
+        return false
+    end
+    local ok = true
+    for i, d in ipairs(directives) do
+        local a, ty = str.args[i], tys[i]
+        if d.arg == 'float64' then
+            report(st, 'E-unsupported-feature', a, { 'format-float' })
+            ok = false
+        elseif d.arg == 'int53' then
+            ok = want_int(st, a, ty) and ok
+        elseif d.arg == 'string' and ty ~= nil and ty ~= 'string' then
+            report(st, 'E-type-mismatch', a, { 'string', ty })
+            ok = false
+        elseif ty ~= nil and d.arg == 'scalar' and not (ty == 'string' or ty == 'boolean' or INTEGERS[ty]) then
+            report(st, 'E-type-mismatch', a, { 'string', ty })
+            ok = false
+        end
+        ok = ok and ty ~= nil
+    end
+    return ok
+end
+
+--- Types a call of a string function. `#s`, `s:len()` and `s:byte(i)` give an integer and the others a
+--- string. The string must be a `string` and each index or byte an integer. A string function with no
+--- content spec gives a fresh string, which only exec code may make.
+--- @param st TypesState
+--- @param id NodeId
+--- @mut st
+--- @return Type|nil
+local function string_call(st, id)
+    local str = st.res.strings[id]
+    local name = str.name
+    --- @type string
+    local op = 'str.' .. name
+    local ok = true
+    if name == 'tostring' then
+        local x = expression(st, assert(str.str))
+        if x == 'string' then
+            op = 'str.same'
+        elseif x ~= nil and x ~= 'boolean' and not INTEGERS[x] then
+            report(st, 'E-type-mismatch', str.str, { 'a number, string or boolean', x })
+            ok = false
+        else
+            op = 'str.fresh'
+            ok = x ~= nil
+        end
+    elseif name == 'format' then
+        local f = expression(st, assert(str.str))
+        if f == 'string' then
+            ok = format_args(st, id, str)
+        else
+            if f ~= nil then
+                report(st, 'E-type-mismatch', str.str, { 'string', f })
+            end
+            for _, a in ipairs(str.args) do
+                expression(st, a)
+            end
+            ok = false
+        end
+        op = 'str.fresh'
+    else
+        if str.str ~= nil then
+            local s = expression(st, str.str)
+            ok = s == 'string'
+            if s ~= nil and not ok then
+                report(st, 'E-type-mismatch', str.str, { 'string', s })
+            end
+        end
+        for _, a in ipairs(str.args) do
+            ok = want_int(st, a, expression(st, a)) and ok
+        end
+        if support.FRESH_STRINGS[name] then
+            op = 'str.fresh'
+        end
+    end
+    if not ok then
+        return nil
+    elseif op == 'str.fresh' and st.ghost then
+        report(st, 'E-unsupported-feature', id, { 'fresh-string' })
+        return nil
+    end
+    st.out.ops[id] = {
+        op = op --[[@as any]],
+        callee = nil,
+        trusted = false,
+    }
+    if name == 'byte' or name == 'len' then
+        return st.ghost and 'Int' or 'int53'
+    end
+    return 'string'
+end
+
 --- Returns the type of an expression. A type error is reported and gives nil.
 --- @param st TypesState
 --- @param id NodeId
@@ -519,6 +670,8 @@ function expression(st, id)
         else
             ty = st.out.types[constant or decl]
         end
+    elseif n.tag == 'Call' and st.res.strings[id] ~= nil then
+        ty = string_call(st, id)
     elseif n.tag == 'Call' and st.res.floordiv[id] then
         -- math.floor(a / b)
         local q = st.src.nodes[assert(support.floordiv_arg(st.src, n))] --[[@as SrcBinOp]]
@@ -546,6 +699,14 @@ function expression(st, id)
         end
     elseif n.tag == 'Paren' then
         ty = expression(st, n.expr)
+    elseif n.tag == 'UnOp' and n.op == 'len' then
+        local a = expression(st, n.arg)
+        if a == 'string' then
+            ty = st.ghost and 'Int' or 'int53'
+            st.out.ops[id] = { op = 'str.len', callee = nil, trusted = false }
+        elseif a ~= nil then
+            report(st, 'E-unsupported-feature', id, { 'len' })
+        end
     elseif n.tag == 'UnOp' then
         local a = expression(st, n.arg)
         if n.op == 'unm' and want_int(st, n.arg, a) then
@@ -572,6 +733,22 @@ function expression(st, id)
                 report(st, 'E-type-mismatch', n.rhs, { l, r })
             elseif l ~= nil and r ~= nil then
                 ty = 'boolean'
+                if l == 'string' then
+                    st.out.ops[id] = { op = 'str.eq', callee = nil, trusted = false }
+                end
+            end
+        elseif n.op == 'concat' then
+            local text_l = l == 'string' or l == 'int53'
+            local text_r = r == 'string' or r == 'int53'
+            if l == 'string' and r == 'string' then
+                ty = 'string'
+                st.out.ops[id] = { op = 'str.concat', callee = nil, trusted = false }
+            elseif text_l and text_r and not st.ghost then
+                -- a number prints as Lua prints it, so the string has no content spec
+                ty = 'string'
+                st.out.ops[id] = { op = 'str.fresh', callee = nil, trusted = false }
+            elseif l ~= nil and r ~= nil then
+                report(st, 'E-unsupported-feature', id, { st.ghost and 'fresh-string' or 'concat' })
             end
         else
             local ok_l = want_bool(st, n.lhs, l)

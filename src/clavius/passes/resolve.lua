@@ -16,6 +16,7 @@ local support = require 'clavius.ir.support'
 --- @field assigned table<NodeId, boolean> the Binders that an assignment anywhere in the file targets
 --- @field library table<NodeId, NodeId> the `---@meta` Function that each library or host call calls
 --- @field floordiv table<NodeId, boolean> the calls that are `math.floor(a / b)`, integer division
+--- @field strings table<NodeId, StringCall> the calls of a string function, in either form
 --- @field kinds table<NodeId, FunctionKind> the kind of each Function node
 --- @field fuel table<NodeId, NodeId> the spec function's Function that each `---@reveal_with_fuel` names
 --- @field prelude table<NodeId, PreludeName> the prelude function that each call of one in marked code calls
@@ -592,6 +593,37 @@ local function visit_prelude(st, id, name, scope, unit, is_statement)
     end
 end
 
+--- A call of a string function: its name, the string, and the arguments after it.
+--- @class StringCall
+--- @field name 'len' | 'byte' | 'sub' | 'rep' | 'upper' | 'lower' | 'format' | 'char' | 'tostring'
+--- @field str NodeId|nil the string: the receiver of `s:f(…)`, or the first argument of `string.f(s, …)`; for `tostring(x)`, `x`; nil for `string.char`
+--- @field args NodeId[] the arguments after the string
+
+--- Returns the string function that a call calls, in either form, or nil. In `string.f(s, …)`,
+--- `string` must be the global, and so must `tostring`.
+--- @param st ResolveState
+--- @param n SrcCall
+--- @param scope integer
+--- @return StringCall|nil
+local function string_call(st, n, scope)
+    if n.method ~= nil and support.STRING_FUNCTIONS[n.method] then
+        return { name = n.method, str = n.func, args = n.args }
+    elseif n.method ~= nil then
+        return nil
+    end
+    local _, path = global_name(st, n.func, scope)
+    if path == 'string.char' then
+        return { name = 'char', str = nil, args = n.args }
+    elseif path == 'tostring' and #n.args == 1 then
+        return { name = 'tostring', str = n.args[1], args = {} }
+    end
+    local name = path and path:match '^string%.(%a+)$'
+    if name == nil or not support.STRING_FUNCTIONS[name] or #n.args == 0 then
+        return nil
+    end
+    return { name = name, str = n.args[1], args = { unpack(n.args, 2) } }
+end
+
 --- Visits a call. Marked code may call `assert` and `error` as statements, and verified and `---@unsafe`
 --- local functions anywhere but in a contract. Ghost code and contracts call spec functions and lemmas.
 --- @param st ResolveState
@@ -603,6 +635,23 @@ end
 --- @decrease id
 local function visit_call(st, id, scope, unit, is_statement)
     local n = st.src.nodes[id] --[[@as SrcCall]]
+    -- a string function is an operation, so a contract and ghost code may use it too
+    local str = unit ~= 0 and not is_statement and string_call(st, n, scope)
+    if str then
+        local arity = support.STRING_FUNCTIONS[str.name] or { min = 0, max = math.huge }
+        if #str.args < arity.min or #str.args > arity.max then
+            report(st, 'E-unsupported-feature', id, { 'call-args' })
+        else
+            st.out.strings[id] = str
+        end
+        if str.str ~= nil then
+            visit(st, str.str, scope, unit)
+        end
+        for _, a in ipairs(str.args) do
+            visit(st, a, scope, unit)
+        end
+        return
+    end
     local base, path = nil, nil
     if n.method == nil then
         base, path = global_name(st, n.func, scope)
@@ -1325,6 +1374,7 @@ local function new_resolution()
         fuel = {},
         library = {},
         floordiv = {},
+        strings = {},
         prelude = {},
         generalize_claims = {},
         generalize_lemmas = {},

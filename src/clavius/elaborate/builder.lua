@@ -51,8 +51,14 @@ local arena = require 'clavius.ir.arena'
 --- @field ghost boolean whether spec or proof code is being lowered: its arithmetic is exact
 --- @field subst table<NodeId, NodeId> the term that stands for each declaration in the clause being lowered
 --- @field inline table<NodeId, NodeId>|nil while a trigger is being lowered, the value that stands for each `local` of a quantifier's body
+--- @field string_theory boolean whether the string sort, its functions and their axioms are declared
+--- @field string_literals table<string, string> the constant that stands for each string literal declared so far, by its bytes
+--- @field string_count integer the string literals declared so far
 
 local M = {}
+
+--- The core sort of strings.
+M.STRING_SORT = '$Str'
 
 -- int53 is ±2^53 with both bounds included
 local INT53_MIN = '-9007199254740992'
@@ -93,6 +99,9 @@ function M.new(src, index, res, info, effects, termination, triggers)
         ghost = false,
         subst = {},
         inline = nil,
+        string_theory = false,
+        string_literals = {},
+        string_count = 0,
     }
 end
 
@@ -240,6 +249,8 @@ end
 function M.sort(ty)
     if ty == 'boolean' then
         return 'bool'
+    elseif ty == 'string' then
+        return M.STRING_SORT
     end
     return 'int'
 end

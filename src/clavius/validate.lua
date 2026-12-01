@@ -209,6 +209,18 @@ local function needed(source, id)
         keys[2] = { kind = 'mod_range', clause = 0 }
     elseif n.tag == 'BinOp' and support.ARITH[n.op] and not ghost then
         keys[1] = { kind = 'range', clause = 0 }
+    elseif n.tag == 'Call' and op ~= nil and (op.op == 'str.byte' or op.op == 'str.sub') then
+        if not ghost then
+            keys[1] = { kind = 'index', clause = 0 }
+        end
+    elseif n.tag == 'Call' and op ~= nil and op.op == 'str.char' then
+        if
+            not ghost and #(n --[[@as SrcCall]]).args > 0
+        then
+            keys[1] = { kind = 'char', clause = 0 }
+        end
+    elseif n.tag == 'Call' and op ~= nil and op.op:sub(1, 4) == 'str.' then -- luacheck: ignore 542
+        -- the other string functions check nothing
     elseif n.tag == 'Call' and op ~= nil and op.op == 'int.floordiv' then
         if not ghost then
             keys[1] = { kind = 'div_zero', clause = 0 }

@@ -112,8 +112,11 @@ local PHRASES = {
     -- operators
     div = 'the `/` operator, other than in `math.floor(a / b)`,',
     pow = 'the `^` operator',
-    concat = 'the `..` operator',
-    len = 'the `#` operator',
+    concat = 'the `..` operator on anything but strings and integers',
+    len = 'the `#` operator on anything but a string',
+    ['format'] = '`string.format` with a format that is not a literal LuaJIT accepts, with one argument per directive',
+    ['format-float'] = 'a float directive of `string.format`, which takes a `float64`,',
+    ['fresh-string'] = 'a string with no content spec, such as `s:rep(n)`, `tostring(n)` or `..` with a number, in spec or proof code',
     -- forms
     ['local-values'] = 'a `local` whose names and values differ in number',
     ['assign-values'] = 'an assignment whose targets and values differ in number',
@@ -211,6 +214,8 @@ local FAILURES = {
     div_zero = 'the divisor of `%s` may be 0',
     mod_range = '`%s` may be computed inexactly, since the dividend minus the remainder may leave ±2^53',
     nat = '%s may be negative where a `Nat` is expected',
+    index = '`%s` may index outside its string',
+    char = 'an argument of `%s` may be outside 0..255',
 }
 
 --- What a failing obligation that the counter of a numeric `for` needs means. It has no clause.

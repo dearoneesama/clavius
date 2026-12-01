@@ -141,7 +141,6 @@ describe('types', function()
             local c = 1ULL --! E-unsupported-type
             local d = 1i --! E-unsupported-type
             local e = 9007199254740993 --! E-unsupported-type
-            local f = 'text' --! E-unsupported-type
             local g = nil --! E-unsupported-type
             local h = -0x20000000000001 --! E-unsupported-type
             ---@clavius end
@@ -166,6 +165,35 @@ describe('types', function()
             local g = p == (x > 1)
             x = e
             p = f
+            ---@clavius end
+            ]=]
+        )
+    end)
+
+    it('types strings and the operations on them', function()
+        markers.expect_diags(
+            'types',
+            [=[
+            ---@clavius begin
+            local s, x, p = 'text', 1, true
+            local a = #s + s:byte(1) + string.byte(s, -1) + s:len()
+            local b = s:sub(2) .. string.sub(s, 1, 2) .. 'x'
+            local c = s == b and s ~= 'y'
+            local d = s < b --! E-type-mismatch E-type-mismatch
+            local e = s + 1 --! E-type-mismatch
+            local f = s == x --! E-type-mismatch
+            local g = x:byte(1) --! E-type-mismatch
+            local h = s:byte(p) --! E-type-mismatch
+            local i = #x --! E-unsupported-feature
+            local j = s .. p --! E-unsupported-feature
+            if s then end --! E-unsupported-feature
+            local k = s:rep(x) .. s:upper() .. tostring(x) .. ('%d'):format(x) .. string.char(x, 65) .. s .. x
+            local l = string.format('%s', s, x) --! E-unsupported-feature
+            local m = string.format('%g', x) --! E-unsupported-feature
+            local n = tostring(nil) --! E-unsupported-type
+            local q = (42):format('%d', x) --! E-type-mismatch
+            ---@ghost local o = s .. 1
+            --! E-unsupported-feature
             ---@clavius end
             ]=]
         )
@@ -247,7 +275,7 @@ describe('types', function()
             'types',
             [=[
             ---@clavius
-            ---@param s string
+            ---@param s string[]
             --! E-unsupported-type
             ---@return Seq<int53>
             --! E-unsupported-type
