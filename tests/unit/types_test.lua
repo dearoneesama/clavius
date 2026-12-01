@@ -879,6 +879,35 @@ describe('types', function()
         )
     end)
 
+    it("uses the classes of the run's `---@meta` files, ahead of the file's own", function()
+        markers.expect_diags(
+            'types',
+            [=[
+            ---@class V
+            --! E-misplaced-directive
+            ---@field y integer
+
+            ---@clavius begin
+            ---@param v V
+            ---@param u U
+            local function f(v, u) end
+            ---@clavius end
+            ]=],
+            [=[
+            ---@meta host
+            ---@class V
+            ---@field x integer
+
+            ---@class U
+            ---@field x integer
+
+            ---@class U
+            --! E-misplaced-directive
+            ---@field y integer
+            ]=]
+        )
+    end)
+
     it('types a call through a library alias as a call of the function', function()
         local text = [=[
             local floor = math.floor

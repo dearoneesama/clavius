@@ -642,7 +642,7 @@ describe('syntax.splice', function()
         )
     end)
 
-    it('leaves out classes of a `---@meta` file, even right above a function', function()
+    it('reads the classes that stand alone in a `---@meta` file, and leaves the others', function()
         local c = markers.expect_diags(
             'parse',
             '',
@@ -651,20 +651,28 @@ describe('syntax.splice', function()
             ---@class A
             ---@field x integer
 
-            ---@extern
-            function host.f() end
+            ---@class Host
+            host = {}
+
+            ---@field z integer
 
             ---@class B
             ---@field y integer
             ---@extern
             function host.g() end
+
+            ---@field w integer
+            ---@extern
+            function host.h() end
             ]=]
         )
         local root = c.src.nodes[c.metas[#c.metas].root] --[[@as SrcBlock]]
-        assert.are.same({ 'Set', 'Set' }, {
-            c.src.nodes[root.statements[1]].tag,
-            c.src.nodes[root.statements[2]].tag,
-        })
+        local tags = {}
+        for i, id in ipairs(root.statements) do
+            local n = c.src.nodes[id]
+            tags[i] = n.tag == 'ClvClass' and ('ClvClass ' .. n.name) or n.tag
+        end
+        assert.are.same({ 'ClvClass A', 'Set', 'Set', 'Set' }, tags)
     end)
 
     it('reports what it places but does not accept', function()

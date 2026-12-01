@@ -1,7 +1,8 @@
 -- A verified function that takes a table trusts its callers outside verification to pass one of the
 -- shape of its class, and verified code trusts a trusted function's tables, those it returns and those
--- it writes, to have that shape too. Each is listed with `tables`, even where the class's fields
--- promise nothing else, and the last section says what the shape is.
+-- it writes, to have that shape too. A trusted function that is lent a table, as `peek` and
+-- `host.length` are, is trusted to write none and keep none. Each is listed with `tables`, even where
+-- the class's fields promise nothing else, and the last section says what is trusted.
 
 ---@class trust.tables.Flags
 ---@field on boolean
@@ -37,6 +38,26 @@ end
 ---@param n integer
 ---@return integer
 local function id(n)
+    return n
+end
+
+---@unsafe
+---@param f trust.tables.Flags
+---@return boolean
+local function peek(f)
+    return f.on
+end
+
+---@return integer
+local function drive()
+    local v = host.spawn()
+    host.nudge(v)
+    local n = host.length(v)
+    ---@type trust.tables.Flags
+    local f = { on = true }
+    if peek(f) then
+        n = 0
+    end
     return n
 end
 ---@clavius end

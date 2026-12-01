@@ -218,4 +218,30 @@ describe('ownership', function()
             ---@clavius end
         ]=])
     end)
+
+    it("takes a place as a host function's `---@mut` argument", function()
+        markers.expect_diags(
+            'ownership',
+            [=[
+            ---@clavius begin
+            ---@param v V
+            ---@mut v
+            local function f(v)
+                host.nudge(v)
+                host.nudge({ x = 1 }) --! E-ownership
+            end
+            ---@clavius end
+            ]=],
+            [=[
+            ---@meta host
+            ---@class V
+            ---@field x integer
+
+            ---@extern
+            ---@param v V
+            ---@mut v
+            function host.nudge(v) end
+            ]=]
+        )
+    end)
 end)

@@ -89,6 +89,77 @@ describe('interfaces', function()
         )
     end)
 
+    it('reads the classes of a `---@meta` file, and lets its host functions take `---@mut` tables', function()
+        markers.expect_diags(
+            'interfaces',
+            'local x = 1',
+            [=[
+            ---@meta host
+            ---@class V
+            ---@field x integer
+
+            ---@extern
+            ---@param v V
+            ---@mut v
+            ---@post v.x == old(v).x + 1
+            function host.nudge(v) end
+            ]=]
+        )
+    end)
+
+    it('rejects a `---@mut` on a host function that names no table parameter', function()
+        markers.expect_diags(
+            'interfaces',
+            'local x = 1',
+            [=[
+            ---@meta
+            ---@extern
+            ---@param n integer
+            ---@mut w
+            --! E-misplaced-directive
+            function host.f(n) end
+            ]=]
+        )
+        markers.expect_diags(
+            'interfaces',
+            'local x = 1',
+            [=[
+            ---@meta
+            ---@extern
+            ---@param n integer
+            ---@mut n
+            --! E-misplaced-directive
+            function host.g(n) end
+            ]=]
+        )
+    end)
+
+    it('reports a class that a `---@meta` file repeats, where one of its functions uses the class', function()
+        markers.expect_diags(
+            'interfaces',
+            'local x = 1',
+            [=[
+            ---@meta host
+            ---@class V
+            ---@field x integer
+
+            ---@class V
+            --! E-misplaced-directive
+            ---@field y integer
+
+            ---@class W
+            ---@field x integer
+
+            ---@class W
+            ---@field x integer
+
+            ---@extern
+            ---@param v V
+            function host.f(v) end
+            ]=]
+        )
+    end)
+
     it("types a spec's signature and contract", function()
         markers.expect_diags(
             'interfaces',

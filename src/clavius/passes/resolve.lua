@@ -555,7 +555,7 @@ local function visit_prelude(st, id, name, scope, unit, is_statement)
         local first = n.args[1] and st.src.nodes[n.args[1]]
         local params = argument_params(st, n, scope)
         local wrong = nil
-        if st.meta_kind ~= nil then
+        if st.meta_kind ~= nil and name ~= 'old' then
             wrong = { 'E-prelude-form', 'prelude-meta' }
         elseif name == 'old' and not st.old_place then
             wrong = { 'E-mode', 'old-place' }
@@ -1496,8 +1496,11 @@ function M.run(src, root, iface)
         for id = 1, #src.nodes do
             st.out.decl[id] = iface.res.decl[id]
             st.out.names[id] = iface.res.names[id]
+            st.out.mut[id] = iface.res.mut[id]
+            st.out.prelude[id] = iface.res.prelude[id]
         end
     end
+
     local top = src.nodes[root] --[[@as SrcBlock]]
     for _, id in ipairs(top.statements) do
         st.top_statements[id] = true

@@ -99,6 +99,7 @@ M.META_DIRECTIVES = {
     ClvPost = true,
     ClvParam = true,
     ClvReturn = true,
+    ClvMut = true,
     ClvExtern = true,
     ClvNoCallback = true,
     ClvMayRaise = true,

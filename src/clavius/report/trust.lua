@@ -26,15 +26,17 @@
 --     tables
 --       the tables that the functions marked `tables` take from callers outside verification, or return
 --       or write when they are trusted, hold their classes' fields and no other keys, have no metatable,
---       and share no table with another place
+--       and share no table with another place. A trusted function writes only the tables it takes as
+--       `---@mut`, and keeps none of the tables it is passed
 -- means:
 --
 -- - `bump`, defined on line 8, is `---@unsafe`. Its body isn't verified, yet verified code that calls it
 --   relies on its `---@post`s and its value's type.
 -- - `host.log` is a host function that a `---@meta` file declares. Verified code relies on its contract
 --   and its flags.
--- - `load` returns a table, or writes one it takes as `---@mut`. Verified code that calls it relies on
---   that table having the shape of its class, as the last section says.
+-- - `load` is passed a table, returns one or writes one it takes as `---@mut`. Verified code that calls
+--   it relies on that table having the shape of its class, and on `load` writing no other table and
+--   keeping none, as the last section says.
 -- - `inc` is verified, assuming its parameters' types and its `---@pre`s on entry. A verified caller
 --   proves those at each call, but a caller in unmarked code doesn't, so they are trusted to hold there.
 -- - `move` takes a table, which a caller in unmarked code is trusted to pass in the shape of its
@@ -215,7 +217,8 @@ function M.report(prog, src, index, files, main)
         out[#out + 1] = '  tables'
         out[#out + 1] = '    the tables that the functions marked `tables` take from callers outside verification, or return'
         out[#out + 1] = "    or write when they are trusted, hold their classes' fields and no other keys, have no metatable,"
-        out[#out + 1] = '    and share no table with another place'
+        out[#out + 1] = '    and share no table with another place. A trusted function writes only the tables it takes as'
+        out[#out + 1] = '    `---@mut`, and keeps none of the tables it is passed'
     end
     return out
 end

@@ -420,13 +420,21 @@ function M.call(b, id, out)
     end
     --- @type table<NodeId, NodeId>
     local olds = {}
+    local lends = false
     for _, p in ipairs(fn.params) do
         if b.res.mut[p] then
             local new, assumes = havoc_value(b, out, b.typeinfo.types[p], trusted, id, decl)
             assumed = assumed or assumes
             olds[p] = subst[p]
             subst[p] = new
+        else
+            lends = lends or typetab.is_struct(b.tt, b.typeinfo.types[p])
         end
+    end
+    if trusted and lends then
+        -- a trusted callee writes no table that it is lent, and keeps none
+        builder.assume(b, out, 'boundary', builder.add(b, { tag = 'Bool', value = true }, id), id, decl)
+        assumed = true
     end
     local outer = b.olds
     b.olds = olds

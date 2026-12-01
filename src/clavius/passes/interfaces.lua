@@ -1,5 +1,6 @@
 -- The interfaces stage: resolves and types the `---@meta` files of a run into the Interface that its Lua
--- modules call. A `---@meta` file holds the trusted specs of library or host functions.
+-- modules call. A `---@meta` file holds the trusted specs of library or host functions, and the classes
+-- of the tables they take and give.
 
 local arena = require 'clavius.ir.arena'
 local diag = require 'clavius.ir.diag'
@@ -22,6 +23,7 @@ local types = require 'clavius.passes.types'
 --- @field kinds table<NodeId, MetaKind> the kind of file that declares each Function
 --- @field res Resolution the resolution of the `---@meta` files: their parameters and contracts
 --- @field typeinfo TypeInfo the types of their parameters, values and contract clauses
+--- @field classes NodeId[] the ClvClass nodes that they declare, in order
 
 local M = {}
 
@@ -105,11 +107,16 @@ function M.run(src, metas, tt)
     if #res_diags > 0 then
         return nil, res_diags
     end
-    local typeinfo, type_diags = types.meta(src, res, fns, tt)
+    --- @type NodeId[]
+    local classes = {}
+    for _, m in ipairs(metas) do
+        types.add_classes(src, m.root, classes)
+    end
+    local typeinfo, type_diags = types.meta(src, res, fns, classes, tt)
     if #type_diags > 0 then
         return nil, type_diags
     end
-    return { functions = functions, kinds = kinds, res = res, typeinfo = typeinfo }, {}
+    return { functions = functions, kinds = kinds, res = res, typeinfo = typeinfo, classes = classes }, {}
 end
 
 return M

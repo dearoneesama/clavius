@@ -1037,17 +1037,51 @@ local function new_state(src, res, tt)
     }
 end
 
+--- Adds the ClvClass nodes of a file, at its top level and in its regions, to `classes` in order.
+--- @param src SrcArena
+--- @param root NodeId the file's root Block
+--- @param classes NodeId[]
+--- @mut classes
+function M.add_classes(src, root, classes)
+    local top = src.nodes[root] --[[@as SrcBlock]]
+    for _, id in ipairs(top.statements) do
+        local n = src.nodes[id]
+        for _, s in ipairs(n.tag == 'ClvRegion' and n.statements or { id }) do
+            if src.nodes[s].tag == 'ClvClass' then
+                classes[#classes + 1] = s
+            end
+        end
+    end
+end
+
+--- Groups the ClvClass nodes by class name, in order, so that the first of each group is the declaration
+--- and the others repeat it.
+--- @param src SrcArena
+--- @param classes NodeId[]
+--- @return table<string, NodeId[]>
+local function group_classes(src, classes)
+    local out = {}
+    for _, id in ipairs(classes) do
+        local name = (src.nodes[id] --[[@as SrcClvClass]]).name
+        out[name] = out[name] or {}
+        table.insert(out[name], id)
+    end
+    return out
+end
+
 --- Types the functions that the resolved `---@meta` files of a run declare: their signatures and
 --- contracts. Their types go into the run's type table.
 --- @param src SrcArena
 --- @param res Resolution
 --- @param fns NodeId[] the Function nodes
+--- @param classes NodeId[] the ClvClass nodes that the files declare
 --- @param tt TypeTab
 --- @mut tt
 --- @return TypeInfo typeinfo
 --- @return Diag[] diags
-function M.meta(src, res, fns, tt)
+function M.meta(src, res, fns, classes, tt)
     local st = new_state(src, res, tt)
+    st.classes = group_classes(src, classes)
     -- a library or host function is an exec function with no body to type
     for _, id in ipairs(fns) do
         signature(st, src.nodes[id] --[[@as SrcFunction]], 'exec')
@@ -1082,17 +1116,15 @@ function M.run(src, root, res, iface, tt)
             st.out.ops[id] = iface.typeinfo.ops[id]
         end
     end
-    local top = src.nodes[root] --[[@as SrcBlock]]
-    for _, id in ipairs(top.statements) do
-        local n = src.nodes[id]
-        for _, s in ipairs(n.tag == 'ClvRegion' and n.statements or { id }) do
-            local class = src.nodes[s]
-            if class.tag == 'ClvClass' then
-                st.classes[class.name] = st.classes[class.name] or {}
-                table.insert(st.classes[class.name], s)
-            end
-        end
+    -- the `---@meta` files' classes come first, so the file's own one of the same name is the repeat
+    local classes = {}
+    for i, id in ipairs(iface and iface.classes or {}) do
+        classes[i] = id
     end
+    M.add_classes(src, root, classes)
+    st.classes = group_classes(src, classes)
+
+    local top = src.nodes[root] --[[@as SrcBlock]]
     --- @type TypesFunction[]
     local fns = {}
     defined(st, top.statements, false, fns)

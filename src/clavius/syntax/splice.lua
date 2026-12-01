@@ -272,8 +272,8 @@ end
 --- Takes the classes out of `list`, each a `---@class` with the `---@field`s right below it, and returns
 --- the other directives. A class at the top level is read, unless it sits right above a statement in
 --- marked code, where LuaLS would give the statement its type. Any other class, and a field with no
---- class above it, is reported in marked code and is LuaLS's elsewhere. A `---@meta` file's classes
---- are LuaLS's.
+--- class above it, is reported in marked code and is LuaLS's elsewhere. A `---@meta` file reports none:
+--- it reads each class that stands alone at its top level, and leaves the others to LuaLS.
 --- @param cur SpliceCursor
 --- @param list Directive[]
 --- @param active boolean whether `list` is read: in marked code, or above a marked function
@@ -283,14 +283,8 @@ end
 --- @return Directive[]
 local function take_out_classes(cur, list, active, top, above)
     local rest = {}
-    if cur.meta then
-        for _, d in ipairs(list) do
-            if d.tag ~= 'class' and d.tag ~= 'field' then
-                rest[#rest + 1] = d
-            end
-        end
-        return rest
-    end
+    -- a `---@meta` file's annotations are LuaLS's, so what Clavius can't read there isn't an error
+    local reports = active and not cur.meta
     local i = 1
     while i <= #list do
         local d = list[i]
@@ -301,14 +295,15 @@ local function take_out_classes(cur, list, active, top, above)
             end
             -- the top level of a spec or lemma block is ghost code, which declares only functions
             local outside = top and comments.ghost_at(cur.ghosts, d.span.start) == nil
-            if active and outside and above then
+            if reports and outside and above then
                 report(cur, 'E-misplaced-directive', d, { 'class-above-statement' })
-            elseif active and not outside then
+            elseif reports and not outside then
                 report(cur, 'E-misplaced-directive', d, { 'class-not-top-level' })
-            elseif outside then
+            elseif outside and not (cur.meta and above) then
+                -- in a `---@meta` file, one right above a statement, such as `host = {}`, types the statement
                 read_class(cur, list, i, last)
             end
-        elseif d.tag == 'field' and active then
+        elseif d.tag == 'field' and reports then
             report(cur, 'E-misplaced-directive', d, { 'field-without-class' })
         elseif d.tag ~= 'field' then
             rest[#rest + 1] = d
