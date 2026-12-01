@@ -24,7 +24,7 @@ describe('lua programs', function()
             local metas = meta_text and { { name = meta_path, text = meta_text } } or nil
             local c = driver.run_until('validate', text, 1, metas, nil, markers.with_stdlib(text))
             if #c.diags > 0 then
-                assert.are.same(markers.read(text), markers.diags(c, c.file))
+                markers.match_diags(c)
                 return
             end
             local failed, err = driver.verify_core(assert(c.prog))

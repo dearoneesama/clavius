@@ -60,18 +60,27 @@ function M.read(text)
     return sorted(out)
 end
 
---- Returns the diagnostics in a compiler context as markers on the lines of `file`. One in another
---- file is on line 0, which no marker names.
+--- Checks that the diagnostics in each file of a run are exactly those that the file's markers name. A
+--- file with no markers, such as a shipped spec, gets none.
 --- @param c CompilerContext
---- @param file FileId
---- @return Marker[]
-function M.diags(c, file)
-    local out = {}
-    for i, d in ipairs(c.diags) do
-        local span = d.span or c.spans[d.node]
-        out[i] = { line = span.file == file and line_of(c.files[file].text, span.start) or 0, name = d.code }
+function M.match_diags(c)
+    --- @type Marker[][]
+    local want = {}
+    --- @type Marker[][]
+    local found = {}
+    for id, f in ipairs(c.files) do
+        want[id] = M.read(f.text)
+        found[id] = {}
     end
-    return sorted(out)
+    for _, d in ipairs(c.diags) do
+        local span = d.span or c.spans[d.node]
+        local list = found[span.file]
+        list[#list + 1] = { line = line_of(c.files[span.file].text, span.start), name = d.code }
+    end
+    for id, list in ipairs(found) do
+        found[id] = sorted(list)
+    end
+    luassert.are.same(want, found)
 end
 
 --- Returns failing obligations as markers.
@@ -96,23 +105,19 @@ function M.with_stdlib(text)
     return text:match '^%-%-%s*with: stdlib\n' ~= nil
 end
 
---- Dedents an indented Lua source, runs the stages up to `stage` on it, and checks that the diagnostics
---- are exactly those its markers name. With `is_meta`, the source is the run's one `---@meta` file, beside
---- an empty Lua file. `load_stdlib` adds the shipped specs to the run. Returns the compiler context.
+--- Dedents a Lua source and an optional `---@meta` file, runs the stages up to `stage` on them, and checks
+--- that the run gets to `stage` and that each file gets exactly the diagnostics its markers name.
+--- `load_stdlib` adds the shipped specs to the run. Returns the compiler context.
 --- @param stage string
 --- @param source string
---- @param is_meta boolean|nil
+--- @param meta string|nil
 --- @param load_stdlib boolean|nil
 --- @return CompilerContext
-function M.expect_diags(stage, source, is_meta, load_stdlib)
-    local text = stringx.dedent(source)
-    local lua, metas = text, nil
-    if is_meta then
-        lua, metas = '', { { name = 'meta.lua', text = text } }
-    end
-    local c = driver.run_until(stage, lua, 1, metas, nil, load_stdlib)
-    -- the project's `---@meta` files come after the shipped specs
-    luassert.are.same(M.read(text), M.diags(c, is_meta and #c.files or c.file))
+function M.expect_diags(stage, source, meta, load_stdlib)
+    local metas = meta and { { name = 'meta.lua', text = stringx.dedent(meta) } } or nil
+    local c = driver.run_until(stage, stringx.dedent(source), 1, metas, nil, load_stdlib)
+    luassert.are.equal(stage, c.stage)
+    M.match_diags(c)
     return c
 end
 

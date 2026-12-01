@@ -5,9 +5,9 @@ Trust report: report.lua
     ready       report.lua:24
 
   @extern functions
-    host.scale  report.meta.lua:10  @no_callback
-    host.log    report.meta.lua:15  @may_raise
-    frame       report.meta.lua:19
+    host.scale  report.meta.lua:12  @no_callback
+    host.log    report.meta.lua:17  @may_raise
+    frame       report.meta.lua:21
 
   callers outside verification
     max         report.lua:32

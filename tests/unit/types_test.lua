@@ -878,4 +878,58 @@ describe('types', function()
             ]=]
         )
     end)
+
+    it('types a call through a library alias as a call of the function', function()
+        local text = [=[
+            local floor = math.floor
+            local m = math.min
+            ---@clavius begin
+            local a = floor(7 / 2)
+            local b = m(a, 1)
+            ---@clavius end
+        ]=]
+        local c = driver.run_until('types', text, 1, nil, nil, true)
+        assert.are.same({}, c.diags)
+        local ops = {}
+        for id, op in pairs(assert(c.typeinfo).ops) do
+            local s = c.src.spans[id]
+            ops[#ops + 1] = ('%s %s'):format(text:sub(s.start, s.finish), op.op)
+        end
+        table.sort(ops)
+        assert.are.same({ 'floor(7 / 2) int.floordiv', 'm(a, 1) call' }, ops)
+    end)
+
+    it('records the resolved operation of each call, integer division and `%`', function()
+        local text = [=[
+            ---@clavius
+            ---@param a integer
+            ---@param b integer
+            ---@pre b ~= 0
+            ---@post result == math.floor(a / b)
+            ---@return integer
+            local function q(a, b)
+                return math.floor((a) / b) + a % b + math.abs(a) * 0
+            end
+            ---@clavius begin
+            local x = q(1, 2)
+            ---@clavius end
+        ]=]
+        local c = driver.run_until('types', text, 1, nil, nil, true)
+        assert.are.same({}, c.diags)
+        local typeinfo = assert(c.typeinfo)
+        local found = {}
+        for id, op in pairs(typeinfo.ops) do
+            local s = c.src.spans[id]
+            local callee = op.callee and c.src.spans[op.callee].file or 0
+            found[#found + 1] = ('%s %s %s %s'):format(text:sub(s.start, s.finish), op.op, callee, tostring(op.trusted))
+        end
+        table.sort(found)
+        assert.are.same({
+            'a % b int.mod 0 false',
+            'math.abs(a) call 2 true',
+            'math.floor((a) / b) int.floordiv 0 false',
+            'math.floor(a / b) int.floordiv 0 false',
+            'q(1, 2) call 1 false',
+        }, found)
+    end)
 end)

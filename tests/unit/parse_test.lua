@@ -645,6 +645,7 @@ describe('syntax.splice', function()
     it('leaves out classes of a `---@meta` file, even right above a function', function()
         local c = markers.expect_diags(
             'parse',
+            '',
             [=[
             ---@meta host
             ---@class A
@@ -657,8 +658,7 @@ describe('syntax.splice', function()
             ---@field y integer
             ---@extern
             function host.g() end
-            ]=],
-            true
+            ]=]
         )
         local root = c.src.nodes[c.metas[#c.metas].root] --[[@as SrcBlock]]
         assert.are.same({ 'Set', 'Set' }, {
@@ -936,6 +936,7 @@ describe('syntax.luacheck ghost code', function()
     it('reports all ghost code in a `---@meta` file, spec blocks apart from the rest', function()
         local c = markers.expect_diags(
             'parse',
+            '',
             [=[
             ---@meta
             --[[@spec --! E-misplaced-directive
@@ -948,8 +949,7 @@ describe('syntax.luacheck ghost code', function()
             ---@ghost local g = 0 --! E-misplaced-directive
             --[[@proof assert(true) ]] --! E-misplaced-directive
             function host.f() end
-            ]=],
-            true
+            ]=]
         )
         local keys = {}
         for i, d in ipairs(c.diags) do

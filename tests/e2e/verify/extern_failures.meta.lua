@@ -1,5 +1,7 @@
 ---@meta host
 
+host = {}
+
 ---@extern
 ---@param hp integer
 ---@param dmg integer

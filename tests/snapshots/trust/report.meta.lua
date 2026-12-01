@@ -2,6 +2,8 @@
 
 -- Host functions that report.lua calls.
 
+host = {}
+
 ---@extern
 ---@no_callback
 ---@param n integer

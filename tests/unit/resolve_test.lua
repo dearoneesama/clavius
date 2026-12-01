@@ -928,7 +928,8 @@ describe('resolve', function()
 
     it("rejects prelude calls in a `---@meta` file's contracts", function()
         markers.expect_diags(
-            'resolve',
+            'interfaces',
+            '',
             [=[
             ---@meta
             ---@extern
@@ -936,8 +937,7 @@ describe('resolve', function()
             ---@pre implies(n > 0, n > -1) --! E-prelude-form
             ---@post exists(function(i) return i == n end) --! E-prelude-form
             function host.f(n) end
-            ]=],
-            true
+            ]=]
         )
     end)
 
@@ -1116,6 +1116,48 @@ describe('resolve', function()
             ---@proof generalize(function(i) assert(f(i) == i) end) generalize(l)
             ---@clavius end
             ]=]
+        )
+    end)
+
+    it('lets marked code call what the run declares, with as many arguments as parameters', function()
+        markers.expect_diags(
+            'resolve',
+            [=[
+            ---@clavius begin
+            local a = math.min(1, 2)
+            local b = math.min(1) --! E-unsupported-feature
+            local c = math.floor(a) --! E-unsupported-call
+            local d = math.sqrt(4) --! E-unsupported-call
+            local f = math.max --! E-unsupported-feature
+            local e = host.f(1) --! E-banned-global
+            ---@clavius end
+            ]=],
+            nil,
+            true
+        )
+    end)
+
+    it('rejects a call through a host function alias, and a host function used as a value', function()
+        local meta = '---@meta\n---@extern\n---@param n integer\nfunction host.f(n) end\n'
+        markers.expect_diags(
+            'resolve',
+            [=[
+            local h = host.f
+            ---@clavius begin
+            local b = h(1) --! E-unsupported-feature
+            ---@clavius end
+            ]=],
+            meta
+        )
+        -- a declared host function used as a value, rather than the global it belongs to
+        markers.expect_diags(
+            'resolve',
+            [=[
+            ---@clavius begin
+            local b = host.f --! E-unsupported-feature
+            ---@clavius end
+            ]=],
+            meta
         )
     end)
 end)

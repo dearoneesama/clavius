@@ -2,6 +2,8 @@
 
 -- Host functions that a game engine provides, declared for extern.lua.
 
+host = {}
+
 ---@extern
 ---@no_callback
 ---@param hp integer
