@@ -57,7 +57,7 @@ Clavius is being developed, so this table may change over time and may not refle
 |Strings|-|
 |Arrays|-|
 |Maps|-|
-|Structures|-|
+|Structures|Partial|
 |Function types|-|
 |LuaLS Unions, enums and casts|-|
 |LuaLS Generics|-|
@@ -70,7 +70,7 @@ Clavius is being developed, so this table may change over time and may not refle
 |Host functions (`---@meta`, `---@extern`)|Yes|
 |Multiple files and modules|-|
 |OOP and classes|-|
-|Clavius ownership modes|-|
+|Ownership modes|Partial|
 |Quantifiers (`forall`, `exists`, `implies`, `choose` and `generalize`) with automatic and marked (`trigger`) triggers|Yes|
 |Ghost code (`---@ghost`, `---@proof`, `---@assert` and `---@assume`) |Yes|
 |Ghost functions (`--[[@spec` and `--[[@lemma`)|Yes|
@@ -152,6 +152,9 @@ program.lua
     │          loops have a termination measure
     ▼
  triggers ──── picks the terms that tell the solver when to use each quantifier
+    │
+    ▼
+ coretypes ─── declares a record for each class
     │
     ▼
  elaborate ─── converts the Clavius AST into Core IL: an intermediate
