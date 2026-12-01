@@ -57,6 +57,7 @@ local typetab = require 'clavius.ir.typetab'
 --- @field ghost boolean whether spec or proof code is being lowered: its arithmetic is exact
 --- @field subst table<NodeId, NodeId> the term that stands for each declaration in the clause being lowered
 --- @field olds table<NodeId, NodeId> what `old` gives for each `---@mut` parameter
+--- @field writes table<NodeId, boolean> the source nodes with a call in them that writes a `---@mut` argument
 --- @field inline table<NodeId, NodeId>|nil while a trigger is being lowered, the value that stands for each `local` of a quantifier's body
 
 local M = {}
@@ -78,6 +79,18 @@ function M.new(src, index, res, typeinfo, tt, own, effects, termination, trigger
     local decls = {}
     for i, d in ipairs(declared) do
         decls[i] = d
+    end
+    local writes = {}
+    for _, id in ipairs(index.by_tag.Call or {}) do
+        local op = typeinfo.ops[id]
+        local callee = op and op.callee and src.nodes[op.callee] --[[@as SrcFunction]]
+        if callee and arena.has_directive(src, callee, 'ClvMut') then
+            local up = id
+            while up ~= 0 do
+                writes[up] = true
+                up = index.parent[up]
+            end
+        end
     end
     return {
         src = src,
@@ -107,6 +120,7 @@ function M.new(src, index, res, typeinfo, tt, own, effects, termination, trigger
         ghost = false,
         subst = {},
         olds = {},
+        writes = writes,
         inline = nil,
     }
 end

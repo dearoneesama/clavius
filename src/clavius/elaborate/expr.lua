@@ -275,6 +275,31 @@ function M.choose(b, id, out)
     builder.assume(b, out, 'witness', cond, call)
 end
 
+--- Returns `t`, the term of the expression `ids[i]`, or a copy of it in a temporary when a later
+--- expression of `ids` calls a function that writes a `---@mut` argument. A term reads the caller's
+--- places where it is used, so that call could change what `t` reads, though Lua has read it already.
+---
+--- e.g. `q.x + g(q)` when `g` is `mut q`: `g`'s write effect happens first. if `q` is not copied before,
+--- then `q.x` would see the new value when evaluating `+`.
+--- @param b Builder
+--- @param ids NodeId[] expressions in the order Lua evaluates them
+--- @param i integer
+--- @param t NodeId
+--- @param out NodeId[]
+--- @mut b
+--- @mut out
+--- @return NodeId term
+function M.settle(b, ids, i, t, out)
+    for j = i + 1, #ids do
+        if b.writes[ids[j]] then
+            local name = builder.temp(b, coretypes.sort(b.tt, b.typeinfo.types[ids[i]]), ids[i])
+            builder.emit(b, out, { tag = 'Assign', target = name, value = t }, ids[i])
+            return builder.add(b, { tag = 'Var', name = name }, ids[i])
+        end
+    end
+    return t
+end
+
 --- Lowers the arguments of a call to `fn`, and in ghost code checks that each fits its parameter's type.
 --- Returns the term for each parameter.
 --- @param b Builder
@@ -288,7 +313,7 @@ local function arguments(b, n, fn, out)
     --- @type table<NodeId, NodeId>
     local subst = {}
     for i, a in ipairs(n.args) do
-        local t = M.lower(b, a, out)
+        local t = M.settle(b, n.args, i, M.lower(b, a, out), out)
         if b.ghost then
             builder.narrow(b, out, b.typeinfo.types[fn.params[i]], b.typeinfo.types[a], t, a)
         end
@@ -468,7 +493,7 @@ end
 local function floordiv(b, id, out)
     local n = b.src.nodes[id] --[[@as SrcCall]]
     local q = b.src.nodes[assert(support.floordiv_arg(b.src, n))] --[[@as SrcBinOp]]
-    local l = M.lower(b, q.lhs, out)
+    local l = M.settle(b, { q.lhs, q.rhs }, 1, M.lower(b, q.lhs, out), out)
     local r = M.lower(b, q.rhs, out)
     if not b.spec and not b.ghost then
         check_divisor(b, out, r, id)
@@ -491,7 +516,7 @@ end
 --- @decrease id
 --- @return NodeId term
 local function mod(b, id, n, out)
-    local l = M.lower(b, n.lhs, out)
+    local l = M.settle(b, { n.lhs, n.rhs }, 1, M.lower(b, n.lhs, out), out)
     local r = M.lower(b, n.rhs, out)
     local r_euclid, differs = euclidean(b, l, r, id)
     local r_fixed = builder.add(b, { tag = 'BinOp', op = '+', lhs = r_euclid, rhs = r }, id)
@@ -602,7 +627,7 @@ function M.lower(b, id, out)
     elseif n.tag == 'BinOp' and op ~= nil and op.op == 'int.mod' then
         return mod(b, id, n, out)
     elseif n.tag == 'BinOp' then
-        local l = M.lower(b, n.lhs, out)
+        local l = M.settle(b, { n.lhs, n.rhs }, 1, M.lower(b, n.lhs, out), out)
         local r = M.lower(b, n.rhs, out)
         local t = builder.add(b, { tag = 'BinOp', op = OPS[n.op], lhs = l, rhs = r }, id)
         if support.ARITH[n.op] and not b.spec and not b.ghost then
@@ -629,10 +654,14 @@ function constructor(b, id, out)
     local ty = b.typeinfo.types[id]
     --- @type table<string, NodeId>
     local values = {}
-    for _, f in ipairs(n.fields) do
+    local ids = {}
+    for i, f in ipairs(n.fields) do
+        ids[i] = (b.src.nodes[f] --[[@as SrcTableField]]).value
+    end
+    for i, f in ipairs(n.fields) do
         local tf = b.src.nodes[f] --[[@as SrcTableField]]
         local key = b.src.nodes[assert(tf.key)] --[[@as SrcLiteral]]
-        local value = M.lower(b, tf.value, out)
+        local value = M.settle(b, ids, i, M.lower(b, tf.value, out), out)
         if b.ghost then
             local field = assert(typetab.field(b.tt, ty, key.text))
             builder.narrow(b, out, field.type, b.typeinfo.types[tf.value], value, tf.value)

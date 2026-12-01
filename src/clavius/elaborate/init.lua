@@ -526,7 +526,7 @@ function statement(b, id, out)
     elseif n.tag == 'Local' then
         local terms = {}
         for i, v in ipairs(n.values) do
-            terms[i] = expr.lower(b, v, out)
+            terms[i] = expr.settle(b, n.values, i, expr.lower(b, v, out), out)
             if b.ghost then
                 builder.narrow(b, out, b.typeinfo.types[n.names[i]], b.typeinfo.types[v], terms[i], v)
             end
@@ -542,7 +542,7 @@ function statement(b, id, out)
     elseif n.tag == 'Set' then
         local terms = {}
         for i, v in ipairs(n.values) do
-            terms[i] = expr.lower(b, v, out)
+            terms[i] = expr.settle(b, n.values, i, expr.lower(b, v, out), out)
             if b.ghost then
                 builder.narrow(b, out, b.typeinfo.types[n.targets[i]], b.typeinfo.types[v], terms[i], v)
             end
