@@ -145,7 +145,7 @@ program.lua
  ownership ─── checks that each table has one owner, and is written only through
     │          mutable parameters
     ▼
- effects ───── finds locals each loop writes, which its encoding havocs
+ effects ───── finds locals and fields each loop writes, which its encoding havocs
     │
     ▼
  termination ─ finds recursion cycles, and checks that they and every applicable

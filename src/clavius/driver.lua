@@ -42,6 +42,7 @@ local write = require 'clavius.sexpr.write'
 --- @field iface Interface|nil
 --- @field res Resolution|nil
 --- @field typeinfo TypeInfo|nil
+--- @field ownership Ownership|nil
 --- @field effects Effects|nil
 --- @field termination Termination|nil
 --- @field triggers Triggers|nil
@@ -147,13 +148,15 @@ end
 --- @param c CompilerContext
 --- @return Diag[]
 local function run_ownership(c)
-    return ownership.run(c.src, assert(c.index), assert(c.res), assert(c.typeinfo), c.typetab)
+    local result, diags = ownership.run(c.src, assert(c.index), assert(c.res), assert(c.typeinfo), c.typetab)
+    c.ownership = result
+    return diags
 end
 
 --- @param c CompilerContext
 --- @return Diag[]
 local function run_effects(c)
-    c.effects = effects.run(c.src, assert(c.res), assert(c.index))
+    c.effects = effects.run(c.src, assert(c.ownership), assert(c.index))
     return {}
 end
 
@@ -304,12 +307,16 @@ function M.dump(c)
         tables.names = names
     end
     if c.res and c.effects then
-        -- a loop is written with the names of the locals it writes
+        -- a loop is written with the places it writes, such as `p$1.pos.x`
         local writes = {}
         for id, list in pairs(c.effects.writes) do
             writes[id] = {}
             for i, w in ipairs(list) do
-                writes[id][i] = c.res.names[w.root]
+                local parts = { c.res.names[w.root] }
+                for _, step in ipairs(w.steps) do
+                    parts[#parts + 1] = step
+                end
+                writes[id][i] = table.concat(parts, '.')
             end
         end
         tables.writes = writes

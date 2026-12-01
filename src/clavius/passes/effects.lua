@@ -1,26 +1,26 @@
 -- The effects pass: what each loop in marked code writes. A loop's encoding havocs exactly these places
--- at its head, and keeps every fact about the others.
+-- at its head, and keeps every fact about the others. A place is a local or a field below one, so a
+-- loop that writes `p.x` keeps what it knew of `p.y`. A call writes the places of its `---@mut`
+-- arguments.
 --
 --   local x, z = 0, 0
---   while a do          -- writes x
+--   while a do          -- writes x, p.x and p
 --       local y = 0
---       while b do      -- writes x and y
+--       while b do      -- writes x, y and p
 --           if c then
 --               x = 1
 --           end
 --           y = 2
+--           bump(p)     -- writes p, since bump's parameter is `---@mut`
 --       end
+--       p.x = 1
 --   end
 --
 -- Neither loop writes z. The outer loop doesn't write y either, since each of its iterations declares
--- a fresh one.
-
---- A place that code writes: a local.
---- @class Write
---- @field root NodeId the Binder of the local
+-- a fresh one. Both write p, which holds p.x, and the outer loop lists both.
 
 --- @class Effects
---- @field writes table<NodeId, Write[]> what each loop in marked code writes of the locals declared outside it, by first write
+--- @field writes table<NodeId, FieldPath[]> what each loop in marked code writes of the locals declared outside it: what assignments write, then calls
 
 local M = {}
 
@@ -41,51 +41,60 @@ local function ancestors(idx, id)
     return out
 end
 
---- Records `root` as a write of each loop around the assignment `id` that `root` is declared outside of.
---- One declared inside a loop starts afresh in each iteration.
+--- Records the place `w` as a write of each loop around the node `id` that its local is declared outside
+--- of. One declared inside a loop starts afresh in each iteration.
 --- @param src SrcArena
 --- @param idx NodeIndex
---- @param id NodeId the assignment
---- @param root NodeId the Binder of the local it assigns
+--- @param id NodeId the assignment or call
+--- @param w FieldPath
 --- @param out Effects
---- @param seen table<NodeId, table<NodeId, boolean>> loop -> root -> already recorded
+--- @param seen table<NodeId, table<string, boolean>> loop -> place -> already recorded
 --- @mut out
 --- @mut seen
-local function record(src, idx, id, root, out, seen)
-    local around = ancestors(idx, root)
-    -- p: start from the assignment's parent and walk outwards
+local function record(src, idx, id, w, out, seen)
+    local around = ancestors(idx, w.root)
+    local key = ('%d.%s'):format(w.root, table.concat(w.steps, '.'))
+    -- p: start from the node's parent and walk outwards
     local p = idx.parent[id]
     while p ~= 0 and not around[p] do
         -- not around[p] = loop p is not around the local's original declaration => loop writes to it
         if LOOPS[src.nodes[p].tag] then
             seen[p] = seen[p] or {}
             out.writes[p] = out.writes[p] or {}
-            if not seen[p][root] then
-                seen[p][root] = true
-                out.writes[p][#out.writes[p] + 1] = { root = root }
+            if not seen[p][key] then
+                seen[p][key] = true
+                out.writes[p][#out.writes[p] + 1] = w
             end
         end
         p = idx.parent[p]
     end
 end
 
---- Finds the places that the loops in marked code write.
+--- Finds the places that the loops in marked code write: the targets of assignments, and the arguments
+--- of `---@mut` parameters.
 --- @param src SrcArena
---- @param res Resolution
+--- @param own Ownership
 --- @param idx NodeIndex
 --- @return Effects
-function M.run(src, res, idx)
+function M.run(src, own, idx)
     --- @type Effects
     local out = { writes = {} }
-    --- @type table<NodeId, table<NodeId, boolean>>
+    --- @type table<NodeId, table<string, boolean>>
     local seen = {}
     for _, id in ipairs(idx.by_tag.Set or {}) do
         local n = src.nodes[id] --[[@as SrcSet]]
         for _, t in ipairs(n.targets) do
-            -- the Binder that local was declared by; nil for a global
-            local root = res.decl[t]
-            if idx.unit[id] ~= 0 and root ~= nil then
-                record(src, idx, id, root, out, seen)
+            -- nil for a global, and in unmarked code
+            if own.paths[t] ~= nil then
+                record(src, idx, id, own.paths[t], out, seen)
+            end
+        end
+    end
+    for _, id in ipairs(idx.by_tag.Call or {}) do
+        local n = src.nodes[id] --[[@as SrcCall]]
+        for _, a in ipairs(n.args) do
+            if own.paths[a] ~= nil then
+                record(src, idx, id, own.paths[a], out, seen)
             end
         end
     end

@@ -30,12 +30,16 @@ local typetab = require 'clavius.ir.typetab'
 --- @field param boolean whether the path starts at a parameter
 --- @field mut boolean whether that parameter is `---@mut`
 
+--- @class Ownership
+--- @field paths table<NodeId, FieldPath> the place that each assignment target in marked code names, and each argument of a `---@mut` parameter in exec code
+
 --- @class OwnershipState
 --- @field src SrcArena
 --- @field idx NodeIndex
 --- @field res Resolution
 --- @field typeinfo TypeInfo
 --- @field tt TypeTab
+--- @field out Ownership
 --- @field diags Diag[]
 
 local M = {}
@@ -220,6 +224,8 @@ local function check_call(st, id)
             report(st, 'E-ownership', a, 'mut-arg')
         elseif mut and v.param and not v.mut then
             report(st, 'E-ownership', a, 'borrowed-write')
+        elseif mut then
+            st.out.paths[a] = v.path
         end
     end
 
@@ -234,17 +240,24 @@ local function check_call(st, id)
     end
 end
 
---- Checks the table rules in exec code.
+--- Checks the table rules in exec code, and finds the places that marked code writes.
 --- @param src SrcArena
 --- @param idx NodeIndex
 --- @param res Resolution
 --- @param typeinfo TypeInfo
 --- @param tt TypeTab
+--- @return Ownership out
 --- @return Diag[] diags
 function M.run(src, idx, res, typeinfo, tt)
     --- @type OwnershipState
-    local st = { src = src, idx = idx, res = res, typeinfo = typeinfo, tt = tt, diags = {} }
+    local st = { src = src, idx = idx, res = res, typeinfo = typeinfo, tt = tt, out = { paths = {} }, diags = {} }
     for _, id in ipairs(idx.by_tag.Set or {}) do
+        local n = src.nodes[id] --[[@as SrcSet]]
+        if idx.unit[id] ~= 0 then
+            for _, t in ipairs(n.targets) do
+                st.out.paths[t] = M.path_of(st, t)
+            end
+        end
         if is_exec(st, id) and res.defined[id] == nil then
             check_set(st, id)
         end
@@ -278,7 +291,7 @@ function M.run(src, idx, res, typeinfo, tt)
             report(st, 'E-unsupported-feature', id, 'table-eq')
         end
     end
-    return st.diags
+    return st.out, st.diags
 end
 
 return M
