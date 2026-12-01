@@ -9,6 +9,7 @@ local effects = require 'clavius.passes.effects'
 local elaborate = require 'clavius.elaborate'
 local index = require 'clavius.ir.index'
 local interfaces = require 'clavius.passes.interfaces'
+local ownership = require 'clavius.passes.ownership'
 local parse = require 'clavius.syntax.parse'
 local resolve = require 'clavius.passes.resolve'
 local termination = require 'clavius.passes.termination'
@@ -145,6 +146,12 @@ end
 
 --- @param c CompilerContext
 --- @return Diag[]
+local function run_ownership(c)
+    return ownership.run(c.src, assert(c.index), assert(c.res), assert(c.typeinfo), c.typetab)
+end
+
+--- @param c CompilerContext
+--- @return Diag[]
 local function run_effects(c)
     c.effects = effects.run(c.src, assert(c.res), assert(c.index))
     return {}
@@ -190,6 +197,7 @@ local STAGES = {
     { name = 'resolve', run = run_resolve },
     { name = 'assignment', run = run_assignment },
     { name = 'types', run = run_types },
+    { name = 'ownership', run = run_ownership },
     { name = 'effects', run = run_effects },
     { name = 'termination', run = run_termination },
     { name = 'triggers', run = run_triggers },

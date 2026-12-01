@@ -81,9 +81,10 @@ end
 --- @param code DiagCode
 --- @param id NodeId
 --- @param args string[]
+--- @param related NodeId[]|nil the other nodes it points at
 --- @mut st
-local function report(st, code, id, args)
-    st.diags[#st.diags + 1] = diag.at_node(code, id, args)
+local function report(st, code, id, args, related)
+    st.diags[#st.diags + 1] = diag.at_node(code, id, args, related)
 end
 
 --- Requires `id`, whose type is `ty`, to be an integer.
@@ -195,7 +196,7 @@ local function class_type(st, name, at)
     local n = st.src.nodes[id] --[[@as SrcClvClass]]
     local ok = true
     for i = 2, #decls do
-        report(st, 'E-misplaced-directive', decls[i], { 'repeated-class' })
+        report(st, 'E-misplaced-directive', decls[i], { 'repeated-class' }, { id })
         ok = false
     end
     if #n.generics > 0 then
@@ -210,7 +211,8 @@ local function class_type(st, name, at)
     end
     --- @type TypeField[]
     local fields = {}
-    local seen = {}
+    --- @type table<string, NodeId>
+    local seen = {} -- field name -> its first ClvField
     for _, f in ipairs(n.fields) do
         local fn = st.src.nodes[f] --[[@as SrcClvField]]
         if fn.key ~= nil then
@@ -223,10 +225,10 @@ local function class_type(st, name, at)
             report(st, 'E-unsupported-feature', f, { 'field-name-chars' })
             ok = false
         elseif seen[fn.name] then
-            report(st, 'E-misplaced-directive', f, { 'repeated-field' })
+            report(st, 'E-misplaced-directive', f, { 'repeated-field' }, { seen[fn.name] })
             ok = false
         else
-            seen[fn.name] = true
+            seen[fn.name] = f
             local ty = declared(st, fn.type, 'exec')
             if ty == nil then
                 ok = false
@@ -606,7 +608,8 @@ local function constructor(st, id, want)
     local n = st.src.nodes[id] --[[@as SrcTable]]
     local class = typetab.text(st.tt, want)
     local ok = true
-    local given = {}
+    --- @type table<string, NodeId>
+    local given = {} -- field name -> the TableField that gives it
     for _, f in ipairs(n.fields) do
         local tf = st.src.nodes[f] --[[@as SrcTableField]]
         local name = tf.key and field_name(st, tf.key)
@@ -618,9 +621,9 @@ local function constructor(st, id, want)
         elseif field == nil then
             report(st, 'E-type-mismatch', tf.key, { ('a field of %s'):format(class), ('`%s`'):format(name) })
         elseif given[name] then
-            report(st, 'E-unsupported-feature', f, { 'repeated-key' })
+            report(st, 'E-unsupported-feature', f, { 'repeated-key' }, { given[name] })
         else
-            given[name] = true
+            given[name] = f
             local ty = expression(st, tf.value, field.type)
             if ty ~= nil and not fits(field.type, ty) then
                 mismatch(st, tf.value, field.type, ty)

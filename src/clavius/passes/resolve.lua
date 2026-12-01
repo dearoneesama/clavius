@@ -77,9 +77,10 @@ local M = {}
 --- @param code DiagCode
 --- @param id NodeId
 --- @param args string[]
+--- @param related NodeId[]|nil the other nodes it points at
 --- @mut st
-local function report(st, code, id, args)
-    st.diags[#st.diags + 1] = diag.at_node(code, id, args)
+local function report(st, code, id, args, related)
+    st.diags[#st.diags + 1] = diag.at_node(code, id, args, related)
 end
 
 --- @param st ResolveState
@@ -850,7 +851,8 @@ local function visit_function_directives(st, id, scope)
         ] = true
     end
     local typed, returns, clauses = {}, {}, {}
-    local muts = {}
+    --- @type table<string, NodeId>
+    local muts = {} -- parameter name -> its first `---@mut`
     local unsafe = arena.has_directive(st.src, fn, 'ClvUnsafe')
     if st.meta_kind == 'extern' and not arena.has_directive(st.src, fn, 'ClvExtern') then
         report(st, 'E-misplaced-directive', id, { 'missing-extern' })
@@ -875,15 +877,15 @@ local function visit_function_directives(st, id, scope)
         elseif dn.tag == 'ClvParam' and not params[dn.name] then
             report(st, 'E-misplaced-directive', d, { 'no-such-param' })
         elseif dn.tag == 'ClvParam' and typed[dn.name] then
-            report(st, 'E-misplaced-directive', d, { 'repeated-param' })
+            report(st, 'E-misplaced-directive', d, { 'repeated-param' }, { typed[dn.name] })
         elseif dn.tag == 'ClvParam' then
-            typed[dn.name] = true
+            typed[dn.name] = d
         elseif dn.tag == 'ClvMut' and not params[dn.name] then
             report(st, 'E-misplaced-directive', d, { 'no-such-param' })
         elseif dn.tag == 'ClvMut' and muts[dn.name] then
-            report(st, 'E-misplaced-directive', d, { 'repeated-mut' })
+            report(st, 'E-misplaced-directive', d, { 'repeated-mut' }, { muts[dn.name] })
         elseif dn.tag == 'ClvMut' then
-            muts[dn.name] = true
+            muts[dn.name] = d
         elseif dn.tag == 'ClvReturn' then
             returns[#returns + 1] = d
         elseif dn.tag == 'ClvPre' or dn.tag == 'ClvPost' then

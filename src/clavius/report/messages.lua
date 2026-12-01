@@ -23,6 +23,7 @@ local TEMPLATES = {
     ['E-type-mismatch'] = 'expected %s, found %s',
     ['E-mode'] = '%s',
     ['E-unassigned'] = 'some path reaches this read of `%s` without assigning it',
+    ['E-ownership'] = '%s',
     ['E-trigger'] = '%s',
     ['E-prelude-form'] = '%s',
     ['E-internal-node'] = '%s where a %s belongs',
@@ -44,6 +45,7 @@ local KEYED = {
     ['E-misplaced-directive'] = true,
     ['E-unsupported-feature'] = true,
     ['E-mode'] = true,
+    ['E-ownership'] = true,
     ['E-trigger'] = true,
     ['E-prelude-form'] = true,
 }
@@ -144,6 +146,10 @@ local PHRASES = {
     ['return-outside-function'] = '`return` outside a function',
     ['multiple-returns'] = 'more than one return value',
     ['clause-table'] = 'a table constructor in a contract, a loop annotation or a measure',
+    ['table-alias'] = "a table local that takes another local's table, a parameter's or a field's",
+    ['table-store'] = "a table local's or field's table stored in another table",
+    ['table-multiple'] = 'a table in an assignment or `local` of several names',
+    ['table-eq'] = '`==` and `~=` on tables in exec code',
     ['write-target'] = 'an assignment to a field of anything but a local or a field of one',
     ['field-multiple'] = 'a field among several assignment targets',
     ['untyped-table'] = 'a table constructor with no class to take from a `---@type`, a parameter, a field or a return',
@@ -204,6 +210,13 @@ local PHRASES = {
         .. 'as in `forall(function(i) return p(i) end)`',
     ['prelude-statement'] = 'an `exists`, `implies`, `trigger` or `choose` call should be used as a value: as a statement it does nothing',
     ['old-place'] = '`old(p)` should be in a `---@post` or a loop invariant',
+    -- ownership
+    ['borrowed-write'] = 'a write through a parameter without `---@mut`, which the caller lends read-only',
+    ['borrowed-store'] = 'a parameter, or a table in one, stored in another table, while the caller still owns it',
+    ['borrowed-return'] = 'a parameter, or a table in one, returned while the caller still owns it',
+    ['param-assign'] = "a table parameter assigned another table, which would leave the caller's table as it was",
+    ['mut-arg'] = 'a `---@mut` parameter should take a local, a `---@mut` parameter or a field of one, which the call writes',
+    ['call-overlap'] = 'this argument shares a table with another argument of the same call, and one of the two is `---@mut`',
     ['old-args'] = '`old` should take one `---@mut` parameter: `old(p)`, with its fields written `old(p).f`',
     ['forall-statement'] = 'a `forall` call should be used as a value: as a statement it does nothing, '
         .. 'and `generalize(function(n) … assert(claim) end)` proves a `forall`',
@@ -266,7 +279,8 @@ local function position(text, offset)
     return ('%d:%d'):format(line, col)
 end
 
---- Formats a diagnostic as `line:col: code: message`.
+--- Formats a diagnostic as `line:col: code: message`, with `(see line:col)` after it for its related
+--- nodes.
 --- @param d Diag
 --- @param spans Span[] belong to the arena that the node is in
 --- @param text string the file that the spans point into
@@ -278,7 +292,15 @@ function M.diag(d, spans, text)
     for i, a in ipairs(d.args) do
         args[i] = KEYED[d.code] and PHRASES[a] or a
     end
-    return ('%s: %s: %s'):format(position(text, span.start), d.code, template:format(unpack(args)))
+    local out = ('%s: %s: %s'):format(position(text, span.start), d.code, template:format(unpack(args)))
+    if #d.related > 0 then
+        local at = {}
+        for i, r in ipairs(d.related) do
+            at[i] = position(text, spans[r].start)
+        end
+        out = ('%s (see %s)'):format(out, table.concat(at, ', '))
+    end
+    return out
 end
 
 --- Formats the failing obligation `id` as `line:col: kind: message [O17]`. The clause it quotes may sit in

@@ -199,6 +199,14 @@ describe('report.messages', function()
         }, messages.diags(diags, {}, text))
     end)
 
+    it('points at the related nodes after the message', function()
+        local d = diag.at_node('E-ownership', 1, { 'call-overlap' }, { 2, 3 })
+        local spans = { arena.span(1, 1, 1), arena.span(1, 3, 3), arena.span(1, 7, 7) }
+        local expected = '1:1: E-ownership: this argument shares a table with another argument of the same call, '
+            .. 'and one of the two is `---@mut` (see 1:3, 2:2)'
+        assert.are.equal(expected, messages.diag(d, spans, 'f(a,\nab)'))
+    end)
+
     it('prints names from the program as they are', function()
         local d = diag.at_span('E-banned-global', arena.span(1, 1, 1), { 'call' })
         assert.are.equal("1:1: E-banned-global: the global `call` can't be used in verified code", messages.diag(d, {}, 'x'))

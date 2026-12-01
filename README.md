@@ -130,24 +130,26 @@ program.lua
  parse ─────── parses annotated source code into a Clavius AST using luacheck
     │
     ▼
- interfaces ── resolves and types the `---@meta` specs of library and host functions
+ interfaces ── resolves and types meta specs of library and host functions
     │
     ▼
  resolve ───── resolves symbols and declarations, and checks for unsupported code
     │
     ▼
- assignment ── checks that every path assigns a local declared without a value before reading it
+ assignment ── checks that every path assigns a local declared without a value
+    │          before reading it
+    ▼
+ types ─────── fill in type information for expressions and declarations
     │
     ▼
- types ─────── typechecking
-    │
+ ownership ─── checks that each table has one owner, and is written only through
+    │          mutable parameters
     ▼
  effects ───── finds locals each loop writes, which its encoding havocs
     │
     ▼
- termination ─ finds recursion cycles, and checks that they and every applicable loops have a
-    │          termination measure
-    │
+ termination ─ finds recursion cycles, and checks that they and every applicable
+    │          loops have a termination measure
     ▼
  triggers ──── picks the terms that tell the solver when to use each quantifier
     │

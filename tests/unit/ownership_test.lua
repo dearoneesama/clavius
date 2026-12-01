@@ -1,0 +1,221 @@
+local markers = require 'support.markers'
+
+-- the start of each case's one region, with the classes that the cases share
+local CLASSES = [=[
+    ---@class Q
+    ---@field on boolean
+
+    ---@class P
+    ---@field x integer
+    ---@field q Q
+    ---@field r Q
+
+]=]
+
+describe('ownership', function()
+    it('writes a table only through a local or a `---@mut` parameter', function()
+        markers.expect_diags('ownership', CLASSES .. [=[
+            ---@clavius begin
+            ---@param a P
+            ---@param b P
+            ---@mut a
+            local function f(a, b)
+                a.x = 1
+                a.q.on = true
+                b.x = 1 --! E-ownership
+                b.q.on = true --! E-ownership
+                ---@type P
+                local c = { x = 1, q = { on = true }, r = { on = true } }
+                c.q.on = false
+            end
+            ---@clavius end
+        ]=])
+    end)
+
+    it('never replaces a table parameter, and gives a table local only a fresh table', function()
+        markers.expect_diags('ownership', CLASSES .. [=[
+            ---@clavius begin
+            ---@return P
+            local function make()
+                return { x = 1, q = { on = true }, r = { on = true } }
+            end
+
+            ---@param a P
+            ---@param n integer
+            ---@mut a
+            local function f(a, n)
+                a = make() --! E-ownership
+                n = 2
+                local c = make()
+                c = make()
+                c = { x = 1, q = { on = true }, r = { on = true } }
+                local d = c --! E-unsupported-feature
+                local e = a --! E-unsupported-feature
+                local g = a.q --! E-unsupported-feature
+                d = c --! E-unsupported-feature
+                local x = a.q.on
+            end
+            ---@clavius end
+        ]=])
+    end)
+
+    it('stores only fresh tables, and never a parameter or a table in one', function()
+        markers.expect_diags('ownership', CLASSES .. [=[
+            ---@clavius begin
+            ---@param a P
+            ---@param q Q
+            ---@mut a
+            local function f(a, q)
+                a.q = { on = true }
+                a.q = q --! E-ownership
+                a.q = a.q --! E-ownership
+                ---@type Q
+                local r = { on = false }
+                a.q = r --! E-unsupported-feature
+                ---@type P
+                local c = { x = 1, q = q, r = { on = true } } --! E-ownership
+                ---@type P
+                local d = { x = 1, q = r, r = { on = true } } --! E-unsupported-feature
+                ---@type P
+                local e = { x = 1, q = d.q, r = { on = true } } --! E-unsupported-feature
+            end
+            ---@clavius end
+        ]=])
+    end)
+
+    it('returns no parameter or table in one', function()
+        markers.expect_diags('ownership', CLASSES .. [=[
+            ---@clavius begin
+            ---@param a P
+            ---@param n integer
+            ---@return Q
+            local function f(a, n)
+                if n > 0 then
+                    return a.q --! E-ownership
+                end
+                ---@type P
+                local c = { x = 1, q = { on = true }, r = { on = true } }
+                if n > 1 then
+                    return c.q
+                end
+                return { on = true }
+            end
+
+            ---@param a P
+            ---@return P
+            local function g(a)
+                return a --! E-ownership
+            end
+
+            ---@param a P
+            ---@return integer
+            local function h(a)
+                return a.x
+            end
+            ---@clavius end
+        ]=])
+    end)
+
+    it('takes a place that the caller may write as each `---@mut` argument', function()
+        markers.expect_diags('ownership', CLASSES .. [=[
+            ---@clavius begin
+            ---@param q Q
+            ---@mut q
+            local function flip(q)
+                q.on = not q.on
+            end
+
+            ---@return Q
+            local function make()
+                return { on = true }
+            end
+
+            ---@param a P
+            ---@param b P
+            ---@mut a
+            local function f(a, b)
+                flip(a.q)
+                flip((a.q))
+                flip(b.q) --! E-ownership
+                ---@type Q
+                local c = { on = true }
+                flip(c)
+                flip({ on = true }) --! E-ownership
+                flip(make()) --! E-ownership
+            end
+            ---@clavius end
+        ]=])
+    end)
+
+    it('lets no argument share a table with a `---@mut` one', function()
+        markers.expect_diags('ownership', CLASSES .. [=[
+            ---@clavius begin
+            ---@param a P
+            ---@param q Q
+            ---@param n integer
+            ---@mut a
+            local function step(a, q, n) end
+
+            ---@param q Q
+            ---@param r Q
+            ---@mut q
+            ---@mut r
+            local function both(q, r) end
+
+            ---@param q Q
+            ---@param a P
+            ---@mut a
+            local function back(q, a) end
+
+            ---@param a P
+            ---@param q Q
+            local function look(a, q) end
+
+            ---@param a P
+            ---@param b P
+            ---@mut a
+            ---@mut b
+            local function f(a, b)
+                step(a, b.q, a.x)
+                step(a, a.q, 1) --! E-ownership
+                back(a.q, a) --! E-ownership
+                look(a, a.q)
+                both(a.q, b.q)
+                both(a.q, a.r)
+                both(a.q, a.q) --! E-ownership
+                both((a.q), a.q) --! E-ownership
+                ---@type P
+                local c = { x = 1, q = { on = true }, r = { on = true } }
+                step(c, c.q, 1) --! E-ownership
+                step(c, a.q, c.x)
+            end
+            ---@clavius end
+        ]=])
+    end)
+
+    it('rejects tables in assignments of several names, and `==` on tables, in exec code only', function()
+        markers.expect_diags('ownership', CLASSES .. [=[
+            ---@clavius begin
+            ---@return Q
+            local function make()
+                return { on = true }
+            end
+
+            ---@param a P
+            ---@param b P
+            ---@post a == b or a ~= b
+            local function f(a, b)
+                local c, d = make(), make() --! E-unsupported-feature
+                ---@type Q
+                local e = make()
+                local g = 1
+                e, g = make(), 2 --! E-unsupported-feature
+                local h = a == b --! E-unsupported-feature
+                h = a ~= b --! E-unsupported-feature
+                local i = a.x == b.x
+                ---@assert a == b
+            end
+            ---@clavius end
+        ]=])
+    end)
+end)
