@@ -3,7 +3,9 @@
 
 local arena = require 'clavius.ir.arena'
 local builder = require 'clavius.elaborate.builder'
+local coretypes = require 'clavius.coretypes'
 local expr = require 'clavius.elaborate.expr'
+local typetab = require 'clavius.ir.typetab'
 
 local M = {}
 
@@ -64,9 +66,10 @@ local function check_invariants(b, out, kind, id)
     end
 end
 
---- Starts an iteration at a loop's head, which stands for every iteration. The locals that the loop
---- writes become arbitrary but for their types and the invariants. Returns the variables that hold the
---- values of the measure's expressions at the head, or nil when the loop has no `---@decrease`.
+--- Starts an iteration at a loop's head, which stands for every iteration. The places that the loop
+--- writes, locals and fields, become arbitrary but for their types and the invariants. Returns the
+--- variables that hold the values of the measure's expressions at the head, or nil when the loop has no
+--- `---@decrease`.
 --- @param b Builder
 --- @param out NodeId[]
 --- @param id NodeId the loop
@@ -77,11 +80,18 @@ local function loop_head(b, out, id)
     local loop = b.src.nodes[id] --[[@as SrcWhile|SrcRepeat|SrcFornum]]
     for _, w in ipairs(b.effects.writes[id] or {}) do
         local name = builder.name_of(b, w.root)
-        builder.emit(b, out, { tag = 'Havoc', target = name }, id)
-        local ty = b.typeinfo.types[w.root]
-        if builder.has_type_fact(ty) then
-            local value = builder.add(b, { tag = 'Var', name = name }, id)
-            builder.assume(b, out, 'type_fact', assert(builder.type_fact(b, ty, value, id)), id)
+        local ty = builder.path_type(b, w)
+        if #w.steps > 0 then
+            -- a field: an arbitrary value goes into it, and the rest of the local stays
+            name = builder.temp(b, coretypes.sort(b.tt, ty), id)
+            builder.emit(b, out, { tag = 'Havoc', target = name }, id)
+            builder.assign(b, out, w, builder.add(b, { tag = 'Var', name = name }, id), id)
+        else
+            builder.emit(b, out, { tag = 'Havoc', target = name }, id)
+        end
+        local fact = builder.type_fact(b, ty, builder.add(b, { tag = 'Var', name = name }, id), id)
+        if fact ~= nil then
+            builder.assume(b, out, 'type_fact', fact, id)
         end
     end
     for _, inv in ipairs(arena.directives(b.src, loop, 'ClvInvariant')) do
@@ -429,7 +439,7 @@ local function generalize_body(b, id, out)
     local fn = b.src.nodes[n.args[1]] --[[@as SrcFunction]]
     for _, p in ipairs(fn.params) do
         local name = builder.name_of(b, p)
-        builder.var(b, name, builder.sort(b.typeinfo.types[p]), p)
+        builder.var(b, name, coretypes.sort(b.tt, b.typeinfo.types[p]), p)
         builder.emit(b, out, { tag = 'Havoc', target = name }, p)
     end
     local block = b.src.nodes[fn.body] --[[@as SrcBlock]]
@@ -454,7 +464,7 @@ local function generalize_lemma(b, id, out)
     local fn = b.src.nodes[b.res.generalize_lemmas[id]] --[[@as SrcFunction]]
     local vars = {}
     for i, p in ipairs(fn.params) do
-        vars[i] = builder.add(b, { tag = 'VarDecl', name = builder.name_of(b, p), sort = builder.sort(b.typeinfo.types[p]) }, p)
+        vars[i] = builder.add(b, { tag = 'VarDecl', name = builder.name_of(b, p), sort = coretypes.sort(b.tt, b.typeinfo.types[p]) }, p)
     end
     local body = nil
     for _, d in ipairs(arena.directives(b.src, fn, 'ClvPost')) do
@@ -524,7 +534,7 @@ function statement(b, id, out)
         -- the names are fresh, so the values can't refer to them. one without a value is read only
         -- after an assignment, which resolve checks
         for i, name in ipairs(n.names) do
-            builder.var(b, builder.name_of(b, name), builder.sort(b.typeinfo.types[name]), name)
+            builder.var(b, builder.name_of(b, name), coretypes.sort(b.tt, b.typeinfo.types[name]), name)
             if terms[i] ~= nil then
                 builder.emit(b, out, { tag = 'Assign', target = builder.name_of(b, name), value = terms[i] }, id)
             end
@@ -534,17 +544,18 @@ function statement(b, id, out)
         for i, v in ipairs(n.values) do
             terms[i] = expr.lower(b, v, out)
             if b.ghost then
-                builder.narrow(b, out, b.typeinfo.types[b.res.decl[n.targets[i]]], b.typeinfo.types[v], terms[i], v)
+                builder.narrow(b, out, b.typeinfo.types[n.targets[i]], b.typeinfo.types[v], terms[i], v)
             end
         end
         if #n.targets == 1 then
-            builder.emit(b, out, { tag = 'Assign', target = builder.name_of(b, n.targets[1]), value = terms[1] }, id)
+            -- a field's value goes into the local that holds it
+            builder.assign(b, out, assert(b.own.paths[n.targets[1]]), terms[1], id)
             return
         end
         -- every value is evaluated before the first assignment
         local temps = {}
         for i, v in ipairs(n.values) do
-            temps[i] = builder.temp(b, builder.sort(b.typeinfo.types[v]), v)
+            temps[i] = builder.temp(b, coretypes.sort(b.tt, b.typeinfo.types[v]), v)
             builder.emit(b, out, { tag = 'Assign', target = temps[i], value = terms[i] }, v)
         end
         for i, t in ipairs(n.targets) do
@@ -649,26 +660,39 @@ local function function_unit(b, binder)
     local decl = kind == 'exec' and fn_id or nil
     for _, p in ipairs(fn.params) do
         local ty = b.typeinfo.types[p]
-        builder.var(b, builder.name_of(b, p), builder.sort(ty), p)
-        if builder.has_type_fact(ty) then
-            local value = builder.add(b, { tag = 'Var', name = builder.name_of(b, p) }, p)
-            builder.assume(b, body, entry_kind, assert(builder.type_fact(b, ty, value, p)), p, decl)
+        builder.var(b, builder.name_of(b, p), coretypes.sort(b.tt, ty), p)
+        local value = builder.add(b, { tag = 'Var', name = builder.name_of(b, p) }, p)
+        local fact = builder.type_fact(b, ty, value, p)
+        if kind == 'exec' and typetab.is_struct(b.tt, ty) then
+            -- what a table from outside verification is: a tree of its class's fields, and nothing else
+            builder.assume(b, body, 'boundary', fact or builder.add(b, { tag = 'Bool', value = true }, p), p, decl)
+        elseif fact ~= nil then
+            builder.assume(b, body, entry_kind, fact, p, decl)
         end
     end
     local result = arena.directives(b.src, fn, 'ClvReturn')[1]
     if result ~= nil and kind ~= 'spec' then
-        builder.var(b, builder.name_of(b, result), builder.sort(b.typeinfo.types[result]), result)
+        builder.var(b, builder.name_of(b, result), coretypes.sort(b.tt, b.typeinfo.types[result]), result)
     end
     --- @type table<NodeId, NodeId>
     local entry = {}
+    -- `old(p)` is the value of a `---@mut` parameter on entry
+    --- @type table<NodeId, NodeId>
+    local olds = {}
     for _, p in ipairs(fn.params) do
-        if b.res.assigned[p] then
-            local t = builder.temp(b, builder.sort(b.typeinfo.types[p]), p)
+        if b.res.assigned[p] or b.res.mut[p] then
+            local t = builder.temp(b, coretypes.sort(b.tt, b.typeinfo.types[p]), p)
             local value = builder.add(b, { tag = 'Var', name = builder.name_of(b, p) }, p)
             builder.emit(b, body, { tag = 'Assign', target = t, value = value }, p)
-            entry[p] = builder.add(b, { tag = 'Var', name = t }, p)
+            local snapshot = builder.add(b, { tag = 'Var', name = t }, p)
+            if b.res.assigned[p] then -- only scalar param is allowed to be assigned
+                entry[p] = snapshot
+            else -- it is mut table
+                olds[p] = snapshot
+            end
         end
     end
+    b.olds = olds
     for _, pre in ipairs(arena.directives(b.src, fn, 'ClvPre')) do
         local cond = (b.src.nodes[pre] --[[@as SrcClvPre]]).cond
         builder.assume(b, body, entry_kind, expr.clause(b, cond, {}), pre, decl)
@@ -685,7 +709,7 @@ local function function_unit(b, binder)
         -- add post conds for the implicit return
         check_posts(b, inner, fn_id)
     end
-    b.fn, b.ghost, b.fuel = nil, false, {}
+    b.fn, b.ghost, b.fuel, b.olds = nil, false, {}, {}
     builder.emit(b, body, { tag = 'Block', label = 'body', body = inner }, fn_id)
     local nonlinear = false
     for _, n in ipairs(around) do
@@ -745,7 +769,7 @@ local function bound(b, spec)
     local params = {}
     for _, p in ipairs(fn.params) do
         local name = builder.name_of(b, p)
-        vars[#vars + 1] = builder.add(b, { tag = 'VarDecl', name = name, sort = builder.sort(b.typeinfo.types[p]) }, p)
+        vars[#vars + 1] = builder.add(b, { tag = 'VarDecl', name = name, sort = coretypes.sort(b.tt, b.typeinfo.types[p]) }, p)
         params[#params + 1] = builder.add(b, { tag = 'Var', name = name }, p)
     end
     return vars, params
@@ -794,7 +818,7 @@ local function declare_spec(b, binder)
     local spec = { id = fn_id, name = name, guard = ('$ok$%s'):format(name), recursive = b.termination.cycle[fn_id] ~= nil }
     local vars = bound(b, spec)
     local result = arena.directives(b.src, fn, 'ClvReturn')[1]
-    local sort = builder.sort(b.typeinfo.types[result])
+    local sort = coretypes.sort(b.tt, b.typeinfo.types[result])
     -- spec's declaration
     b.decls[#b.decls + 1] = builder.add(b, { tag = 'FunDecl', name = name, params = vars, sort = sort }, fn_id)
     -- it's guard constant
@@ -899,18 +923,24 @@ end
 
 --- Lowers the marked code of a typed file in source order. Each verified function's, lemma's and spec
 --- function's unit is named like its Binder, and the units of the regions' other statements `main$1`,
---- `main$2` and so on. The declarations come first: the Funs and axioms of the spec functions.
+--- `main$2` and so on. The declarations come first: those of the run's types, then the Funs and axioms of
+--- the spec functions.
 --- @param src SrcArena
 --- @param root NodeId
 --- @param index NodeIndex
 --- @param res Resolution
 --- @param typeinfo TypeInfo
+--- @param tt TypeTab
+--- @param own Ownership
 --- @param effects Effects
 --- @param termination Termination
 --- @param triggers Triggers
+--- @param core CoreArena the run's core arena, with the declarations of its types
+--- @param declared NodeId[] those declarations, which come first
+--- @mut core
 --- @return CoreProgram
-function M.run(src, root, index, res, typeinfo, effects, termination, triggers)
-    local b = builder.new(src, index, res, typeinfo, effects, termination, triggers)
+function M.run(src, root, index, res, typeinfo, tt, own, effects, termination, triggers, core, declared)
+    local b = builder.new(src, index, res, typeinfo, tt, own, effects, termination, triggers, core, declared)
     local fueled = false
     for _, block in ipairs(blocks(src, root)) do
         for _, s in ipairs(block.tag == 'ClvSpec' and block.statements or {}) do

@@ -38,6 +38,10 @@ M.INT = 2
 M.NAT = 3
 M.BOOLEAN = 4
 
+--- The largest `int53`. The type's range is ±2^53 with both bounds included.
+M.INT53_MAX = '9007199254740992'
+M.INT53_MAX_HEX = '20000000000000'
+
 --- The integer types.
 --- @type table<TypeId, boolean>
 M.INTEGERS = { [M.INT53] = true, [M.INT] = true, [M.NAT] = true }

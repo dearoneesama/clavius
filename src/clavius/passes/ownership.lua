@@ -15,7 +15,6 @@
 --
 --   f(s, s.q)         -- rejected when `s.q` is a table: `f` writes `s`, which holds it
 
-local arena = require 'clavius.ir.arena'
 local diag = require 'clavius.ir.diag'
 local typetab = require 'clavius.ir.typetab'
 
@@ -103,14 +102,7 @@ local function param_mode(st, binder)
     if fn.tag ~= 'Function' then
         return false, false
     end
-    local name = (st.src.nodes[binder] --[[@as SrcBinder]]).name
-    for _, d in ipairs(arena.directives(st.src, fn, 'ClvMut')) do
-        local m = st.src.nodes[d] --[[@as SrcClvMut]]
-        if m.name == name then
-            return true, true
-        end
-    end
-    return true, false
+    return true, st.res.mut[binder] == true
 end
 
 --- Returns what a table value is: fresh, or at a path, and whether that path starts at a parameter.

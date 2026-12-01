@@ -19,7 +19,9 @@
 --- | 'mod_range' # `a - a % b` stays within ±2^53, so LuaJIT computes `a % b` exactly
 --- | 'nat' # a value that ghost code passes or returns as a `Nat` is non-negative
 
---- Why an assumption may be made. Nothing proves a `trusted` or `assumed` one, so the trust report lists each.
+--- Why an assumption may be made. Nothing proves a `trusted`, `boundary` or `assumed` one, so the trust report
+--- lists each. A table's shape is its class's fields, no other keys and no metatable, and no table shared
+--- with another place.
 ---
 --- Why 'precondition' is a justification for lemma not exec functions: unmarked code may call an exec
 --- function, so nothing checks what it assumes on entry and that is `trusted`, but only proof code calls
@@ -29,6 +31,7 @@
 --- | 'branch' # the condition of the branch being taken
 --- | 'callee_post' # a verified callee's `---@post`, proved where the callee returns or, at a recursive call, by induction on the measure
 --- | 'trusted' # what a trusted callee promises, or what a verified function assumes on entry about outside callers
+--- | 'boundary' # the shape of a table from outside callers or a trusted callee
 --- | 'assumed' # the condition of an `---@assume` line, or of an `assume` call in proof code
 --- | 'invariant' # a loop invariant at the loop's head, checked on entry and after each iteration
 --- | 'back_edge' # `false` at the end of an iteration that iterates again
@@ -75,6 +78,7 @@ M.JUSTIFICATIONS = {
     branch = true,
     callee_post = true,
     trusted = true,
+    boundary = true,
     assumed = true,
     invariant = true,
     back_edge = true,

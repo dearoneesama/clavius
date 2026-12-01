@@ -31,7 +31,7 @@ for _, path in ipairs({
     'src/clavius/ir/**',
     'src/clavius/passes/**',
     'src/clavius/elaborate/**',
-    'src/clavius/declare.lua',
+    'src/clavius/coretypes.lua',
     'src/clavius/validate.lua',
 }) do
     files[path] = { not_globals = UNVERIFIABLE }

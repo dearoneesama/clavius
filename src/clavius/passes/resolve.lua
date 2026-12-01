@@ -14,6 +14,7 @@ local support = require 'clavius.ir.support'
 --- @field defined table<NodeId, NodeId> the Binder that each top-level function definition defines
 --- @field constants table<NodeId, NodeId> the initializer of each constant: a top-level local whose initializer is a number or boolean literal, and which is never assigned
 --- @field assigned table<NodeId, boolean> the Binders that an assignment anywhere in the file targets
+--- @field mut table<NodeId, boolean> the Binders of `---@mut` parameters
 --- @field library table<NodeId, NodeId> the `---@meta` Function that each library or host call calls
 --- @field floordiv table<NodeId, boolean> the calls that are `math.floor(a / b)`, integer division
 --- @field kinds table<NodeId, FunctionKind> the kind of each Function node
@@ -54,7 +55,6 @@ local support = require 'clavius.ir.support'
 --- @field fn NodeId|nil the Binder of the function definition whose body is being visited, or the Function of a quantifier's body
 --- @field in_clause boolean whether a contract clause is being visited
 --- @field old_place boolean whether a `---@post` or a loop invariant is being visited, where `old` may be
---- @field mut_params table<NodeId, boolean> the Binders of the `---@mut` parameters of the function being visited
 --- @field mode ResolveMode
 --- @field ghost table<NodeId, boolean> the declarations in ghost code, which exec code can't see
 --- @field proof_loops integer|nil the loops opened in the proof code being visited in exec code, or nil outside it
@@ -559,7 +559,7 @@ local function visit_prelude(st, id, name, scope, unit, is_statement)
             wrong = { 'E-prelude-form', 'prelude-meta' }
         elseif name == 'old' and not st.old_place then
             wrong = { 'E-mode', 'old-place' }
-        elseif name == 'old' and not (#n.args == 1 and st.mut_params[mut_named(st, n.args[1], scope) or 0]) then
+        elseif name == 'old' and not (#n.args == 1 and st.out.mut[mut_named(st, n.args[1], scope) or 0]) then
             wrong = { 'E-prelude-form', 'old-args' }
         elseif st.mode == 'exec' and not st.in_clause then
             wrong = { 'E-mode', 'spec-call' }
@@ -915,7 +915,7 @@ local function visit_function_directives(st, id, scope)
     for _, p in ipairs(fn.params) do
         local name = (st.src.nodes[p] --[[@as SrcBinder]]).name
         if muts[name] then
-            st.mut_params[p] = true
+            st.out.mut[p] = true
         end
     end
     for _, d in ipairs(clauses) do
@@ -995,8 +995,6 @@ local function visit_function(st, id, scope, unit, binder)
     local root = (unit ~= 0 or unsafe or st.meta_functions[id]) and id or 0
     local outer_fn, outer_mode = st.fn, st.mode
     local outer_proof_loops = st.proof_loops
-    local outer_muts = st.mut_params
-    st.mut_params = {}
     st.mode = kind == 'spec' and 'spec' or (kind == 'lemma' and 'proof' or 'exec')
     local s = open(st, scope)
     for _, p in ipairs(fn.params) do
@@ -1015,7 +1013,6 @@ local function visit_function(st, id, scope, unit, binder)
     visit(st, fn.body, s, body_unit)
     st.fn, st.mode = outer_fn, outer_mode
     st.proof_loops = outer_proof_loops
-    st.mut_params = outer_muts
 end
 
 --- Counts a loop that the code being visited enters (`step` 1) or leaves (`step` -1) when it is
@@ -1407,6 +1404,7 @@ local function new_resolution()
         defined = {},
         constants = {},
         assigned = {},
+        mut = {},
         kinds = {},
         fuel = {},
         library = {},
@@ -1441,7 +1439,6 @@ local function new_state(src, iface, meta_kind, out)
         fn = nil,
         in_clause = false,
         old_place = false,
-        mut_params = {},
         mode = 'exec',
         ghost = {},
         proof_loops = nil,

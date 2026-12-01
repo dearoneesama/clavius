@@ -2,6 +2,7 @@
 -- comes from, and every `Check` gets an obligation that points at that source node.
 
 local arena = require 'clavius.ir.arena'
+local coretypes = require 'clavius.coretypes'
 local typetab = require 'clavius.ir.typetab'
 
 --- The function whose unit is being built.
@@ -26,16 +27,20 @@ local typetab = require 'clavius.ir.typetab'
 --- @field fn NodeId the Function node
 --- @field fuel string the bound fuel variable
 
+--- The state of elaborate. `old(p)` is the value that the `---@mut` parameter `p` had on entry. While a call
+--- lowers its callee's clauses, it is the argument's value before the call.
 --- @class Builder
 --- @field src SrcArena
 --- @field index NodeIndex
 --- @field res Resolution
 --- @field typeinfo TypeInfo
+--- @field tt TypeTab
+--- @field own Ownership
 --- @field effects Effects
 --- @field termination Termination
 --- @field triggers Triggers
 --- @field core CoreArena
---- @field decls NodeId[] the SortDecl, FunDecl and Axiom nodes
+--- @field decls NodeId[] the SortDecl, RecordDecl, FunDecl and Axiom nodes
 --- @field obligations Obligation[]
 --- @field assumptions Assumption[]
 --- @field specs BuilderSpec[] the spec functions in source order
@@ -51,33 +56,41 @@ local typetab = require 'clavius.ir.typetab'
 --- @field spec boolean whether a contract clause is being lowered: its arithmetic is exact and has no checks
 --- @field ghost boolean whether spec or proof code is being lowered: its arithmetic is exact
 --- @field subst table<NodeId, NodeId> the term that stands for each declaration in the clause being lowered
+--- @field olds table<NodeId, NodeId> what `old` gives for each `---@mut` parameter
 --- @field inline table<NodeId, NodeId>|nil while a trigger is being lowered, the value that stands for each `local` of a quantifier's body
 
 local M = {}
 
--- int53 is ±2^53 with both bounds included
-local INT53_MIN = '-9007199254740992'
-local INT53_MAX = '9007199254740992'
-
+--- Returns a builder that goes on from the declarations of the run's types.
 --- @param src SrcArena
 --- @param index NodeIndex
 --- @param res Resolution
 --- @param typeinfo TypeInfo
+--- @param tt TypeTab
+--- @param own Ownership
 --- @param effects Effects
 --- @param termination Termination
 --- @param triggers Triggers
+--- @param core CoreArena the run's core arena, with the declarations of its types
+--- @param declared NodeId[] those declarations
 --- @return Builder
-function M.new(src, index, res, typeinfo, effects, termination, triggers)
+function M.new(src, index, res, typeinfo, tt, own, effects, termination, triggers, core, declared)
+    local decls = {}
+    for i, d in ipairs(declared) do
+        decls[i] = d
+    end
     return {
         src = src,
         index = index,
         res = res,
         typeinfo = typeinfo,
+        tt = tt,
+        own = own,
         effects = effects,
         termination = termination,
         triggers = triggers,
-        core = arena.new_core(),
-        decls = {},
+        core = core,
+        decls = decls,
         obligations = {},
         assumptions = {},
         specs = {},
@@ -93,6 +106,7 @@ function M.new(src, index, res, typeinfo, effects, termination, triggers)
         spec = false,
         ghost = false,
         subst = {},
+        olds = {},
         inline = nil,
     }
 end
@@ -196,9 +210,7 @@ end
 --- @mut b
 --- @return NodeId
 function M.is_int53(b, t, origin)
-    local lo = M.add(b, { tag = 'BinOp', op = '<=', lhs = M.add(b, { tag = 'Int', text = INT53_MIN }, origin), rhs = t }, origin)
-    local hi = M.add(b, { tag = 'BinOp', op = '<=', lhs = t, rhs = M.add(b, { tag = 'Int', text = INT53_MAX }, origin) }, origin)
-    return M.add(b, { tag = 'BinOp', op = 'and', lhs = lo, rhs = hi }, origin)
+    return coretypes.is_int53(b.core, t, b.src.spans[origin])
 end
 
 --- Returns the term that says the measure `after` is below `before` in the lexicographic order: at
@@ -235,27 +247,7 @@ function M.decreases(b, before, after, origin)
     return assert(cond, 'builder: a measure with no expression')
 end
 
---- Returns the core sort of a type.
---- @param ty TypeId
---- @return string
-function M.sort(ty)
-    if ty == typetab.BOOLEAN then
-        return 'bool'
-    end
-    assert(typetab.INTEGERS[ty], 'builder: a type with no sort')
-    return 'int'
-end
-
---- Returns whether a value of type `ty` satisfies a fact that not every value of its sort does, which
---- `type_fact` gives.
---- @param ty TypeId|nil
---- @return boolean
-function M.has_type_fact(ty)
-    return ty == typetab.INT53 or ty == typetab.NAT
-end
-
---- Returns the fact that a value of type `ty` satisfies, or nil when every value of its sort does: an
---- `int53` is within ±2^53 and a `Nat` is non-negative.
+--- Returns the fact that a value of type `ty` satisfies or nil.
 --- @param b Builder
 --- @param ty TypeId|nil
 --- @param t NodeId
@@ -263,12 +255,58 @@ end
 --- @mut b
 --- @return NodeId|nil
 function M.type_fact(b, ty, t, origin)
-    if ty == typetab.INT53 then
-        return M.is_int53(b, t, origin)
-    elseif ty == typetab.NAT then
-        return M.add(b, { tag = 'BinOp', op = '<=', lhs = M.add(b, { tag = 'Int', text = '0' }, origin), rhs = t }, origin)
+    return coretypes.fact(b.core, b.tt, ty, t, b.src.spans[origin])
+end
+
+--- Returns the type of the place at the end of a path.
+--- @param b Builder
+--- @param path FieldPath
+--- @return TypeId
+function M.path_type(b, path)
+    local ty = b.typeinfo.types[path.root]
+    for _, step in ipairs(path.steps) do
+        ty = assert(typetab.field(b.tt, ty, step)).type
     end
-    return nil
+    return ty
+end
+
+--- Returns the value `record`, of the class type `ty`, with the place that `steps[i]` onwards name
+--- replaced by `value`.
+--- @param b Builder
+--- @param record NodeId
+--- @param ty TypeId
+--- @param steps string[]
+--- @param i integer
+--- @param value NodeId
+--- @param origin NodeId
+--- @mut b
+--- @decrease #steps - i
+--- @return NodeId
+function M.update(b, record, ty, steps, i, value, origin)
+    local field = coretypes.field(b.tt, ty, steps[i])
+    if i < #steps then
+        local inner = M.add(b, { tag = 'Field', name = field, record = record }, origin)
+        local inner_ty = assert(typetab.field(b.tt, ty, steps[i])).type
+        value = M.update(b, inner, inner_ty, steps, i + 1, value, origin)
+    end
+    return M.add(b, { tag = 'With', name = field, record = record, value = value }, origin)
+end
+
+--- Assigns `value` to the place that a path names: its local, or a field below it.
+--- @param b Builder
+--- @param out NodeId[]
+--- @param path FieldPath
+--- @param value NodeId
+--- @param origin NodeId
+--- @mut b
+--- @mut out
+function M.assign(b, out, path, value, origin)
+    local name = M.name_of(b, path.root)
+    if #path.steps > 0 then
+        local root = M.add(b, { tag = 'Var', name = name }, origin)
+        value = M.update(b, root, b.typeinfo.types[path.root], path.steps, 1, value, origin)
+    end
+    M.emit(b, out, { tag = 'Assign', target = name, value = value }, origin)
 end
 
 --- Checks, in ghost code, that `t` fits where a value of the narrower type `to` is expected: a `Nat` is

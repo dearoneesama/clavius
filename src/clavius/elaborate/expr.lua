@@ -7,7 +7,9 @@
 
 local arena = require 'clavius.ir.arena'
 local builder = require 'clavius.elaborate.builder'
+local coretypes = require 'clavius.coretypes'
 local support = require 'clavius.ir.support'
+local typetab = require 'clavius.ir.typetab'
 
 local M = {}
 
@@ -172,7 +174,7 @@ local function named_quantifier(b, id, fn_id)
     local vars, terms = {}, {}
     for i, p in ipairs(fn.params) do
         local name = builder.name_of(b, p)
-        vars[i] = builder.add(b, { tag = 'VarDecl', name = name, sort = builder.sort(b.typeinfo.types[p]) }, p)
+        vars[i] = builder.add(b, { tag = 'VarDecl', name = name, sort = coretypes.sort(b.tt, b.typeinfo.types[p]) }, p)
         terms[i] = builder.add(b, { tag = 'Var', name = name }, p)
     end
     local call = apply(b, fn_id, terms, id)
@@ -204,7 +206,7 @@ function M.quantifier(b, id)
     local fn = b.src.nodes[n.args[1]] --[[@as SrcFunction]]
     local vars = {}
     for i, p in ipairs(fn.params) do
-        vars[i] = builder.add(b, { tag = 'VarDecl', name = builder.name_of(b, p), sort = builder.sort(b.typeinfo.types[p]) }, p)
+        vars[i] = builder.add(b, { tag = 'VarDecl', name = builder.name_of(b, p), sort = coretypes.sort(b.tt, b.typeinfo.types[p]) }, p)
     end
     local inline = b.inline
     local body
@@ -245,7 +247,7 @@ function M.choose(b, id, out)
     local target = n.tag == 'Local' and n.names[1] or n.targets[1]
     local name = builder.name_of(b, target)
     if n.tag == 'Local' then
-        builder.var(b, name, builder.sort(b.typeinfo.types[target]), target)
+        builder.var(b, name, coretypes.sort(b.tt, b.typeinfo.types[target]), target)
     end
     builder.emit(b, out, { tag = 'Havoc', target = name }, id)
     local w = builder.add(b, { tag = 'Var', name = name }, id)
@@ -327,12 +329,41 @@ local function check_decrease(b, id, fn_id, subst, out)
     return true
 end
 
+--- Havocs a value that a call gives, its result or a `---@mut` argument, and assumes its type's fact.
+--- A trusted callee promises that fact, and of a table also its shape. Returns the value's term and
+--- whether anything was assumed.
+--- @param b Builder
+--- @param out NodeId[]
+--- @param ty TypeId
+--- @param trusted boolean
+--- @param id NodeId the call
+--- @param decl NodeId|nil the trusted callee
+--- @mut b
+--- @mut out
+--- @return NodeId value
+--- @return boolean assumed
+local function havoc_value(b, out, ty, trusted, id, decl)
+    local t = builder.temp(b, coretypes.sort(b.tt, ty), id)
+    builder.emit(b, out, { tag = 'Havoc', target = t }, id)
+    local value = builder.add(b, { tag = 'Var', name = t }, id)
+    local fact = builder.type_fact(b, ty, value, id)
+    if trusted and typetab.is_struct(b.tt, ty) then
+        builder.assume(b, out, 'boundary', fact or builder.add(b, { tag = 'Bool', value = true }, id), id, decl)
+        return value, true
+    elseif fact ~= nil then
+        builder.assume(b, out, trusted and 'trusted' or 'type_fact', fact, id, decl)
+        return value, true
+    end
+    return value, false
+end
+
 --- Lowers a call of a local, library or host function. The arguments are evaluated and each `---@pre`
 --- checked on them. A call that stays in its caller's cycle of recursive calls also checks that the
---- callee's measure at the arguments is below the caller's on entry. The value, if any, is then
---- arbitrary but for its type and the callee's `---@post`s, which are assumed: proved in a verified
---- callee or lemma, and trusted in any other. Returns the value's term, or nil when the callee has no
---- `---@return`.
+--- callee's measure at the arguments is below the caller's on entry. The value, if any, and each
+--- `---@mut` argument are then arbitrary but for their types and the callee's `---@post`s, which are
+--- assumed: proved in a verified callee or lemma, and trusted in any other. A `---@post` sees the
+--- arguments as they were before the call, except that each `---@mut` parameter is its new value and
+--- `old` of it the one before. Returns the value's term, or nil when the callee has no `---@return`.
 --- @param b Builder
 --- @param id NodeId
 --- @param out NodeId[]
@@ -357,22 +388,36 @@ function M.call(b, id, out)
     local assumed = false
     local r = arena.directives(b.src, fn, 'ClvReturn')[1]
     if r ~= nil then
-        local ty = b.typeinfo.types[r]
-        local t = builder.temp(b, builder.sort(ty), id)
-        builder.emit(b, out, { tag = 'Havoc', target = t }, id)
-        value = builder.add(b, { tag = 'Var', name = t }, id)
-        local fact = builder.type_fact(b, ty, value, id)
-        if fact ~= nil then
-            builder.assume(b, out, trusted and 'trusted' or 'type_fact', fact, id, decl)
-            assumed = true
-        end
+        local assumes
+        value, assumes = havoc_value(b, out, b.typeinfo.types[r], trusted, id, decl)
+        assumed = assumed or assumes
         subst[r] = value
     end
+    --- @type table<NodeId, NodeId>
+    local olds = {}
+    for _, p in ipairs(fn.params) do
+        if b.res.mut[p] then
+            local new, assumes = havoc_value(b, out, b.typeinfo.types[p], trusted, id, decl)
+            assumed = assumed or assumes
+            olds[p] = subst[p]
+            subst[p] = new
+        end
+    end
+    local outer = b.olds
+    b.olds = olds
     local posts = arena.directives(b.src, fn, 'ClvPost')
     for _, post in ipairs(posts) do
         local cond = (b.src.nodes[post] --[[@as SrcClvPost]]).cond
         builder.assume(b, out, trusted and 'trusted' or 'callee_post', M.clause(b, cond, subst), id, decl)
         assumed = true
+    end
+    b.olds = outer
+    -- the arguments' terms read the caller's places, so the posts come before the writes to them
+    for i, a in ipairs(n.args) do
+        local p = fn.params[i]
+        if b.res.mut[p] then
+            builder.assign(b, out, assert(b.own.paths[a]), subst[p], id)
+        end
     end
     -- this lists a trusted callee in the trust report even when the call assumes nothing of it
     if trusted and not assumed then
@@ -488,6 +533,9 @@ function M.spec_call(b, id, out)
     return app
 end
 
+--- Forward declaration.
+local constructor
+
 --- Lowers an expression to a term and adds the statements it needs to `out`.
 --- @param b Builder
 --- @param id NodeId
@@ -516,6 +564,8 @@ function M.lower(b, id, out)
         return builder.add(b, { tag = 'Var', name = builder.name_of(b, id) }, id)
     elseif n.tag == 'Call' and b.res.prelude[id] == 'trigger' then
         return M.lower(b, n.args[1], out)
+    elseif n.tag == 'Call' and b.res.prelude[id] == 'old' then
+        return assert(b.olds[b.res.decl[n.args[1]]], 'elaborate: `old` of a parameter with no snapshot')
     elseif n.tag == 'Call' and b.res.prelude[id] == 'implies' then
         return short_circuit(b, id, '=>', n.args[1], n.args[2], out)
     elseif n.tag == 'Call' and b.res.prelude[id] ~= nil then
@@ -529,6 +579,12 @@ function M.lower(b, id, out)
         return assert(M.call(b, id, out))
     elseif n.tag == 'Paren' then
         return M.lower(b, n.expr, out)
+    elseif n.tag == 'Index' then
+        local key = b.src.nodes[n.key] --[[@as SrcLiteral]]
+        local field = coretypes.field(b.tt, b.typeinfo.types[n.obj], key.text)
+        return builder.add(b, { tag = 'Field', name = field, record = M.lower(b, n.obj, out) }, id)
+    elseif n.tag == 'Table' then
+        return constructor(b, id, out)
     elseif n.tag == 'UnOp' and n.op == 'not' then
         return builder.add(b, { tag = 'Not', arg = M.lower(b, n.arg, out) }, id)
     elseif n.tag == 'UnOp' then
@@ -555,6 +611,40 @@ function M.lower(b, id, out)
         return t
     end
     error(('elaborate: unhandled expression %s'):format(n.tag))
+end
+
+--- Lowers a table constructor to its class's constructor applied to its fields' values, in the order
+--- the class declares them. The values are lowered in the order they are written, which is the order
+--- Lua evaluates them in. Ghost code checks that each value fits its field, as its arithmetic is exact:
+--- lemmas and spec functions take a table's fact on trust, so every table must satisfy it.
+--- @param b Builder
+--- @param id NodeId
+--- @param out NodeId[]
+--- @mut b
+--- @mut out
+--- @decrease id
+--- @return NodeId term
+function constructor(b, id, out)
+    local n = b.src.nodes[id] --[[@as SrcTable]]
+    local ty = b.typeinfo.types[id]
+    --- @type table<string, NodeId>
+    local values = {}
+    for _, f in ipairs(n.fields) do
+        local tf = b.src.nodes[f] --[[@as SrcTableField]]
+        local key = b.src.nodes[assert(tf.key)] --[[@as SrcLiteral]]
+        local value = M.lower(b, tf.value, out)
+        if b.ghost then
+            local field = assert(typetab.field(b.tt, ty, key.text))
+            builder.narrow(b, out, field.type, b.typeinfo.types[tf.value], value, tf.value)
+        end
+        values[key.text] = value
+    end
+    local args = {}
+    local desc = b.tt.types[ty] --[[@as TypeStruct]]
+    for i, field in ipairs(desc.fields) do
+        args[i] = assert(values[field.name])
+    end
+    return builder.add(b, { tag = 'App', fn = coretypes.ctor(b.tt, ty), args = args }, id)
 end
 
 return M

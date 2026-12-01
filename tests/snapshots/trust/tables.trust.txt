@@ -1,0 +1,15 @@
+Trust report: tables.lua
+
+  @unsafe functions
+    load   tables.lua:16  tables
+    reset  tables.lua:21  tables
+
+  callers outside verification
+    step   tables.lua:25  tables
+    on     tables.lua:33  tables
+    id     tables.lua:39
+
+  tables
+    the tables that the functions marked `tables` take from callers outside verification, or return
+    or write when they are trusted, hold their classes' fields and no other keys, have no metatable,
+    and share no table with another place

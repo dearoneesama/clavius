@@ -5,12 +5,14 @@
 --
 --     @unsafe functions
 --       bump      prog.lua:8
+--       load      prog.lua:10  tables
 --
 --     @extern functions
 --       host.log  game.meta.lua:12  @no_callback
 --
 --     callers outside verification
 --       inc       prog.lua:15
+--       move      prog.lua:22  tables
 --
 --     assumptions
 --       n > 0     prog.lua:30
@@ -20,14 +22,23 @@
 --
 --     stdlib unchanged
 --       nothing outside verification replaces a library function
+--
+--     tables
+--       the tables that the functions marked `tables` take from callers outside verification, or return
+--       or write when they are trusted, hold their classes' fields and no other keys, have no metatable,
+--       and share no table with another place
 -- means:
 --
 -- - `bump`, defined on line 8, is `---@unsafe`. Its body isn't verified, yet verified code that calls it
 --   relies on its `---@post`s and its value's type.
 -- - `host.log` is a host function that a `---@meta` file declares. Verified code relies on its contract
 --   and its flags.
+-- - `load` returns a table, or writes one it takes as `---@mut`. Verified code that calls it relies on
+--   that table having the shape of its class, as the last section says.
 -- - `inc` is verified, assuming its parameters' types and its `---@pre`s on entry. A verified caller
 --   proves those at each call, but a caller in unmarked code doesn't, so they are trusted to hold there.
+-- - `move` takes a table, which a caller in unmarked code is trusted to pass in the shape of its
+--   class: its fields and nothing else, no metatable, and no table in two places.
 -- - The `---@assume n > 0` on line 30 is a fact that nothing proves.
 -- - `math.min`'s shipped spec is trusted, as written by the Clavius version named.
 -- - Verified code that calls a library function, `math.floor(a / b)` included, relies on nothing outside
@@ -107,10 +118,19 @@ function M.report(prog, src, index, files, main)
         end
     end
     local seen, fns, assumes = {}, {}, {}
+    -- the functions whose tables cross the boundary
+    local tables = {}
     for _, a in ipairs(prog.assumptions) do
         if a.kind == 'trusted' and a.decl ~= nil and not seen[a.decl] then
             seen[a.decl] = true
             fns[#fns + 1] = a.decl
+        elseif a.kind == 'boundary' then
+            local decl = assert(a.decl)
+            tables[decl] = true
+            if not seen[decl] then
+                seen[decl] = true
+                fns[#fns + 1] = decl
+            end
         elseif a.kind == 'assumed' and not seen[a.node] then
             seen[a.node] = true
             assumes[#assumes + 1] = a.node
@@ -144,6 +164,9 @@ function M.report(prog, src, index, files, main)
             if support.TRUST_FLAGS[tag] then
                 flags[#flags + 1] = '@' .. support.DIRECTIVE_TAGS[tag]
             end
+        end
+        if tables[id] then
+            flags[#flags + 1] = 'tables'
         end
         local entry = {
             name = name_of(src, index, id),
@@ -186,6 +209,13 @@ function M.report(prog, src, index, files, main)
         out[#out + 1] = ''
         out[#out + 1] = '  stdlib unchanged'
         out[#out + 1] = '    nothing outside verification replaces a library function'
+    end
+    if next(tables) ~= nil then
+        out[#out + 1] = ''
+        out[#out + 1] = '  tables'
+        out[#out + 1] = '    the tables that the functions marked `tables` take from callers outside verification, or return'
+        out[#out + 1] = "    or write when they are trusted, hold their classes' fields and no other keys, have no metatable,"
+        out[#out + 1] = '    and share no table with another place'
     end
     return out
 end

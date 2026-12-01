@@ -40,10 +40,6 @@ local typetab = require 'clavius.ir.typetab'
 
 local M = {}
 
--- the largest int53, in decimal and in hexadecimal digits
-local INT53_MAX = '9007199254740992'
-local INT53_MAX_HEX = '20000000000000'
-
 local ORDER = { lt = true, le = true, gt = true, ge = true }
 
 --- Returns the type that a number literal's spelling gives it: `int53` for a decimal or hexadecimal
@@ -61,10 +57,10 @@ function M.number_type(text)
         return 'int64'
     end
     local digits = t:match '^0x(%x+)$'
-    local limit = INT53_MAX_HEX
+    local limit = typetab.INT53_MAX_HEX
     if digits == nil then
         digits = t:match '^(%d+)$'
-        limit = INT53_MAX
+        limit = typetab.INT53_MAX
     end
     if digits == nil then
         return 'float64'

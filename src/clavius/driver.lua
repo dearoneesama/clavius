@@ -4,6 +4,7 @@
 local assignment = require 'clavius.passes.assignment'
 local boogie_print = require 'clavius.backend.boogie.print'
 local boogie_run = require 'clavius.backend.boogie.run'
+local coretypes = require 'clavius.coretypes'
 local dump = require 'clavius.sexpr.dump'
 local effects = require 'clavius.passes.effects'
 local elaborate = require 'clavius.elaborate'
@@ -38,6 +39,7 @@ local write = require 'clavius.sexpr.write'
 --- @field root NodeId
 --- @field metas MetaRoot[] the parsed `---@meta` files
 --- @field typetab TypeTab the run's types
+--- @field core CoreArena the core program's nodes: the declarations of the run's types, then the units
 --- @field index NodeIndex|nil
 --- @field iface Interface|nil
 --- @field res Resolution|nil
@@ -46,6 +48,7 @@ local write = require 'clavius.sexpr.write'
 --- @field effects Effects|nil
 --- @field termination Termination|nil
 --- @field triggers Triggers|nil
+--- @field declared NodeId[]|nil the RecordDecl, FunDecl and Axiom nodes of the run's types
 --- @field prog CoreProgram|nil
 --- @field stage string the last stage that ran
 --- @field diags Diag[] the diagnostics of that stage
@@ -178,9 +181,28 @@ end
 
 --- @param c CompilerContext
 --- @return Diag[]
+local function run_coretypes(c)
+    c.declared = coretypes.run(c.src, c.typetab, c.core)
+    return {}
+end
+
+--- @param c CompilerContext
+--- @return Diag[]
 local function run_elaborate(c)
-    c.prog =
-        elaborate.run(c.src, c.root, assert(c.index), assert(c.res), assert(c.typeinfo), assert(c.effects), assert(c.termination), assert(c.triggers))
+    c.prog = elaborate.run(
+        c.src,
+        c.root,
+        assert(c.index),
+        assert(c.res),
+        assert(c.typeinfo),
+        c.typetab,
+        assert(c.ownership),
+        assert(c.effects),
+        assert(c.termination),
+        assert(c.triggers),
+        c.core,
+        assert(c.declared)
+    )
     return {}
 end
 
@@ -204,6 +226,7 @@ local STAGES = {
     { name = 'effects', run = run_effects },
     { name = 'termination', run = run_termination },
     { name = 'triggers', run = run_triggers },
+    { name = 'coretypes', run = run_coretypes },
     { name = 'elaborate', run = run_elaborate },
     { name = 'validate', run = run_validate },
 }
@@ -243,6 +266,7 @@ function M.run_until(stage, text, file, metas, name, load_stdlib)
         root = 0,
         metas = {},
         typetab = typetab.new(),
+        core = { nodes = {}, spans = {} },
         stage = '',
         diags = {},
         spans = {},
