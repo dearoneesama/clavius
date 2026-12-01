@@ -47,6 +47,7 @@ M.BINOPS = {
     sub = true,
     mul = true,
     mod = true,
+    concat = true,
     eq = true,
     ne = true,
     lt = true,
@@ -59,7 +60,7 @@ M.BINOPS = {
 
 --- Unary operators that marked code may use.
 --- @type table<string, boolean>
-M.UNOPS = { unm = true, ['not'] = true }
+M.UNOPS = { unm = true, ['not'] = true, len = true }
 
 --- The arithmetic binary operators, which take and give integers.
 --- @type table<string, boolean>
@@ -79,12 +80,32 @@ M.SPEC_STATEMENTS = { If = true, Local = true, Return = true, Block = true }
 
 --- Types that marked code may use.
 --- @type table<string, boolean>
-M.TYPES = { int53 = true, boolean = true }
+M.TYPES = { int53 = true, boolean = true, string = true }
 
 --- Library functions that marked code may call and that Clavius encodes itself rather than by a spec, and
 --- `assume`, which only proof code may call.
 --- @type table<string, boolean>
 M.CALLS = { assert = true, assume = true, error = true }
+
+--- The string functions that marked code may call, in either form, `s:f(…)` or `string.f(s, …)`, by
+--- name: how many arguments each takes after the string, at least and at most. Each call is one
+--- operation. `string.char`, which takes no string, has only its function form, and
+--- `tostring(x)` is one too.
+--- @type table<string, { min: integer, max: integer }>
+M.STRING_FUNCTIONS = {
+    len = { min = 0, max = 0 },
+    byte = { min = 0, max = 1 },
+    sub = { min = 1, max = 2 },
+    rep = { min = 1, max = 1 },
+    upper = { min = 0, max = 0 },
+    lower = { min = 0, max = 0 },
+    format = { min = 0, max = math.huge },
+}
+
+--- The string functions whose results have no content spec: a fresh string, of which only its type is
+--- known. Only exec code may call them, since spec code has no fresh values.
+--- @type table<string, boolean>
+M.FRESH_STRINGS = { rep = true, upper = true, lower = true, format = true }
 
 --- The library function whose call `math.floor(a / b)` is integer division rather than a call.
 M.FLOORDIV = 'math.floor'

@@ -1,3 +1,3 @@
 ---@clavius begin
-local x = 4 .. 2 --! E-unsupported-feature
+local x = true .. 'x' --! E-unsupported-feature
 ---@clavius end

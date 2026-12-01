@@ -134,7 +134,7 @@ describe('interfaces', function()
                 ---@extern
                 ---@param n integer
                 ---@pre n + true
-                ---@param s string
+                ---@param s string[]
                 function host.f(n, s) end
                 ]=]
             )

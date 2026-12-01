@@ -69,7 +69,11 @@ local function union(into, from)
     end
 end
 
---- Returns whether the node `id` is a call of a spec function.
+-- the string operations, which are functions of the core as spec functions are
+local STRING_OPS = { ['str.len'] = true, ['str.byte'] = true, ['str.sub'] = true }
+
+--- Returns whether the node `id` is a call of a spec function, or a string operation: `#s`, `s:len()`,
+--- `s:byte(i)` or `s:sub(i, j)`.
 --- @param src SrcArena
 --- @param res Resolution
 --- @param info TypeInfo
@@ -77,6 +81,9 @@ end
 --- @return boolean
 local function spec_call(src, res, info, id)
     local op = info.ops[id]
+    if op ~= nil and STRING_OPS[op.op] then
+        return true
+    end
     return src.nodes[id].tag == 'Call' and op ~= nil and res.kinds[op.callee] == 'spec'
 end
 
@@ -128,9 +135,13 @@ local function term(st, id)
         t.ok = false
         return t
     end
-    local keys = { is_call and st.res.names[st.res.decl[n.func]] or n.op }
-    for _, kid in ipairs(source_nodes.children(n)) do
-        if kid ~= n.func then
+    local op = st.info.ops[id]
+    local str = st.res.strings[id]
+    local keys = { (op and STRING_OPS[op.op]) and op.op or is_call and st.res.names[st.res.decl[n.func]] or n.op }
+    -- a string call's operands are its string and arguments, in either form
+    local kids = str and { str.str, unpack(str.args) } or source_nodes.children(n)
+    for _, kid in ipairs(kids) do
+        if kid ~= n.func or str ~= nil then
             local k = term(st, kid)
             keys[#keys + 1] = k.key
             t.ok = t.ok and k.ok

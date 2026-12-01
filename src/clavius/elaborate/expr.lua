@@ -7,6 +7,7 @@
 
 local arena = require 'clavius.ir.arena'
 local builder = require 'clavius.elaborate.builder'
+local strings = require 'clavius.elaborate.strings'
 local support = require 'clavius.ir.support'
 
 local M = {}
@@ -362,6 +363,9 @@ function M.call(b, id, out)
         builder.emit(b, out, { tag = 'Havoc', target = t }, id)
         value = builder.add(b, { tag = 'Var', name = t }, id)
         local fact = builder.type_fact(b, ty, value, id)
+        if ty == 'string' and b.res.kinds[fn_id] == 'exec' then
+            fact = strings.length_bound(b, value, id)
+        end
         if fact ~= nil then
             builder.assume(b, out, trusted and 'trusted' or 'type_fact', fact, id, decl)
             assumed = true
@@ -501,6 +505,8 @@ function M.lower(b, id, out)
     local op = b.info.ops[id]
     if n.tag == 'Literal' and n.kind == 'number' then
         return builder.add(b, { tag = 'Int', text = M.int_text(n.text) }, id)
+    elseif n.tag == 'Literal' and n.kind == 'string' then
+        return strings.literal(b, n.text, id)
     elseif n.tag == 'Literal' then
         return builder.add(b, { tag = 'Bool', value = n.kind == 'true' }, id)
     elseif n.tag == 'Id' then
@@ -520,6 +526,8 @@ function M.lower(b, id, out)
         return short_circuit(b, id, '=>', n.args[1], n.args[2], out)
     elseif n.tag == 'Call' and b.res.prelude[id] ~= nil then
         return M.quantifier(b, id)
+    elseif n.tag == 'Call' and b.res.strings[id] ~= nil then
+        return strings.call(b, id, out, M.lower)
     elseif n.tag == 'Call' and op.op == 'int.floordiv' then
         return floordiv(b, id, out)
     elseif n.tag == 'Call' and b.spec_of[op.callee] ~= nil then
@@ -529,6 +537,8 @@ function M.lower(b, id, out)
         return assert(M.call(b, id, out))
     elseif n.tag == 'Paren' then
         return M.lower(b, n.expr, out)
+    elseif n.tag == 'UnOp' and n.op == 'len' then
+        return strings.len(b, M.lower(b, n.arg, out), out, id)
     elseif n.tag == 'UnOp' and n.op == 'not' then
         return builder.add(b, { tag = 'Not', arg = M.lower(b, n.arg, out) }, id)
     elseif n.tag == 'UnOp' then
@@ -545,6 +555,17 @@ function M.lower(b, id, out)
         return short_circuit(b, id, connective, n.lhs, n.rhs, out)
     elseif n.tag == 'BinOp' and op ~= nil and op.op == 'int.mod' then
         return mod(b, id, n, out)
+    elseif n.tag == 'BinOp' and op ~= nil and op.op == 'str.concat' then
+        local l = M.lower(b, n.lhs, out)
+        return strings.concat(b, l, M.lower(b, n.rhs, out), out, id)
+    elseif n.tag == 'BinOp' and op ~= nil and op.op == 'str.fresh' then
+        M.lower(b, n.lhs, out)
+        M.lower(b, n.rhs, out)
+        return strings.fresh(b, out, id)
+    elseif n.tag == 'BinOp' and op ~= nil and op.op == 'str.eq' then
+        local l = M.lower(b, n.lhs, out)
+        local eq = strings.eq(b, l, M.lower(b, n.rhs, out), id)
+        return n.op == 'eq' and eq or builder.add(b, { tag = 'Not', arg = eq }, id)
     elseif n.tag == 'BinOp' then
         local l = M.lower(b, n.lhs, out)
         local r = M.lower(b, n.rhs, out)

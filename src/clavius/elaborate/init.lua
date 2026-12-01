@@ -3,6 +3,7 @@
 
 local arena = require 'clavius.ir.arena'
 local builder = require 'clavius.elaborate.builder'
+local strings = require 'clavius.elaborate.strings'
 local expr = require 'clavius.elaborate.expr'
 
 local M = {}
@@ -646,6 +647,10 @@ local function function_unit(b, binder)
         if builder.has_type_fact(ty) then
             local value = builder.add(b, { tag = 'Var', name = builder.name_of(b, p) }, p)
             builder.assume(b, body, entry_kind, assert(builder.type_fact(b, ty, value, p)), p, decl)
+        elseif ty == 'string' and kind == 'exec' then
+            -- an exec string's length is within the platform bound; a ghost one's needn't be
+            local value = builder.add(b, { tag = 'Var', name = builder.name_of(b, p) }, p)
+            builder.assume(b, body, entry_kind, strings.length_bound(b, value, p), p, decl)
         end
     end
     local result = arena.directives(b.src, fn, 'ClvReturn')[1]
@@ -895,6 +900,13 @@ end
 --- @return CoreProgram
 function M.run(src, root, index, res, info, effects, termination, triggers)
     local b = builder.new(src, index, res, info, effects, termination, triggers)
+    -- a string anywhere needs the string sort, even where no operation on it does
+    for id = 1, #src.nodes do
+        if info.types[id] == 'string' then
+            strings.declare(b, id)
+            break
+        end
+    end
     local fueled = false
     for _, block in ipairs(blocks(src, root)) do
         for _, s in ipairs(block.tag == 'ClvSpec' and block.statements or {}) do

@@ -1,4 +1,4 @@
 ---@clavius
----@param s string
+---@param s string[]
 --! E-unsupported-type
 local function f(s) end

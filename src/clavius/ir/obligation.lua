@@ -18,6 +18,8 @@
 --- | 'div_zero' # the divisor of `%` or of `math.floor(a / b)` isn't 0
 --- | 'mod_range' # `a - a % b` stays within ±2^53, so LuaJIT computes `a % b` exactly
 --- | 'nat' # a value that ghost code passes or returns as a `Nat` is non-negative
+--- | 'char' # each argument of `string.char` is in 0..255
+--- | 'index' # the index of `s:byte(i)` is in `1..#s`, and the range of `s:sub(i, j)` in `1 <= i <= j + 1 <= #s + 1`
 
 --- Why an assumption may be made. Nothing proves a `trusted` or `assumed` one, so the trust report lists each.
 ---
@@ -66,6 +68,8 @@ M.OBLIGATION_KINDS = {
     div_zero = true,
     mod_range = true,
     nat = true,
+    index = true,
+    char = true,
 }
 
 --- The justifications an `Assume` may have as a set.
