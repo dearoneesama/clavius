@@ -642,7 +642,7 @@ describe('syntax.splice', function()
         )
     end)
 
-    it('leaves out classes of a `---@meta` file', function()
+    it('leaves out classes of a `---@meta` file, even right above a function', function()
         local c = markers.expect_diags(
             'parse',
             [=[
@@ -652,16 +652,19 @@ describe('syntax.splice', function()
 
             ---@extern
             function host.f() end
+
+            ---@class B
+            ---@field y integer
+            ---@extern
+            function host.g() end
             ]=],
             true
         )
-        local root = c.metas[#c.metas].root
-        assert.are.equal(
-            'Set',
-            c.src.nodes[
-                (c.src.nodes[root] --[[@as SrcBlock]]).statements[1]
-            ].tag
-        )
+        local root = c.src.nodes[c.metas[#c.metas].root] --[[@as SrcBlock]]
+        assert.are.same({ 'Set', 'Set' }, {
+            c.src.nodes[root.statements[1]].tag,
+            c.src.nodes[root.statements[2]].tag,
+        })
     end)
 
     it('reports what it places but does not accept', function()

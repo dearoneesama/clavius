@@ -282,10 +282,15 @@ end
 --- @mut cur
 --- @return Directive[]
 local function take_out_classes(cur, list, active, top, above)
-    if cur.meta then
-        return list
-    end
     local rest = {}
+    if cur.meta then
+        for _, d in ipairs(list) do
+            if d.tag ~= 'class' and d.tag ~= 'field' then
+                rest[#rest + 1] = d
+            end
+        end
+        return rest
+    end
     local i = 1
     while i <= #list do
         local d = list[i]
