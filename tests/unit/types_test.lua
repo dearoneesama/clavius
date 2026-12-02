@@ -61,6 +61,29 @@ describe('types', function()
         assert.are.same({ 'x$1 int53', 'p$2 boolean', 'y$3 int53' }, found)
     end)
 
+    it('types a read of a constant as its literal would be typed there', function()
+        local c = driver.run_until(
+            'types',
+            [=[
+            local N, B = 2, true
+            ---@clavius begin
+            local x = N
+            local p = B
+            ---@ghost local g = N
+            ---@clavius end
+            ]=],
+            1
+        )
+        assert.are.same({}, c.diags)
+        local reads = {}
+        for id, n in ipairs(c.src.nodes) do
+            if n.tag == 'Id' then
+                reads[#reads + 1] = ('%s %s'):format(n.name, type_text(c, id))
+            end
+        end
+        assert.are.same({ 'N int53', 'B boolean', 'N Int' }, reads)
+    end)
+
     it('types ghost locals and the arithmetic of ghost code and clauses as Int', function()
         local c = driver.run_until(
             'types',

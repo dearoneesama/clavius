@@ -12,7 +12,6 @@ local support = require 'clavius.ir.support'
 --- @field names table<NodeId, string> the unique name of each Binder and ClvReturn
 --- @field functions table<NodeId, NodeId> the Function node of each function definition's Binder
 --- @field defined table<NodeId, NodeId> the Binder that each top-level function definition defines
---- @field constants table<NodeId, NodeId> the initializer of each constant: a top-level local whose initializer is a number or boolean literal, and which is never assigned
 --- @field assigned table<NodeId, boolean> the Binders that an assignment anywhere in the file targets
 --- @field mut table<NodeId, boolean> the Binders of `---@mut` parameters
 --- @field library table<NodeId, NodeId> the `---@meta` Function that each library or host call calls
@@ -22,6 +21,7 @@ local support = require 'clavius.ir.support'
 --- @field prelude table<NodeId, PreludeName> the prelude function that each call of one in marked code calls
 --- @field generalize_claims table<NodeId, NodeId> the claim of each `generalize`: the condition of the `assert` that ends its body
 --- @field generalize_lemmas table<NodeId, NodeId> the lemma that each `generalize` by name generalizes, by the call
+--- @field outer_reads PendingUse[] the reads in marked code of a local from outside its unit, which only a constant may be
 
 --- A spec function that Clavius provides.
 --- @alias PreludeName 'forall' | 'exists' | 'implies' | 'trigger' | 'choose' | 'generalize' | 'old'
@@ -62,7 +62,6 @@ local support = require 'clavius.ir.support'
 --- @field generalize_depth integer the `generalize` bodies around the code being visited
 --- @field generalize_depth_of table<NodeId, integer> the `generalize_depth` where each declaration was made
 --- @field generalize_initializer_of table<NodeId, NodeId> the initializer of each `local` in the body of a `generalize`
---- @field outer_reads PendingUse[]
 --- @field calls PendingUse[]
 --- @field iface Interface|nil what the run's `---@meta` files declare
 --- @field meta_kind MetaKind|nil the kind of `---@meta` file being resolved, or nil for a Lua module
@@ -189,7 +188,7 @@ local function use(st, id, scope, unit)
         elseif unit ~= 0 and st.out.functions[b] then
             report(st, 'E-unsupported-feature', id, { 'function-name' })
         elseif unit ~= 0 and st.unit_of[b] ~= unit then
-            st.outer_reads[#st.outer_reads + 1] = { id = id, binder = b }
+            st.out.outer_reads[#st.out.outer_reads + 1] = { id = id, binder = b }
         end
     elseif unit ~= 0 then
         report_global(st, id, n.name, n.name)
@@ -1292,19 +1291,6 @@ function M.valueless(st, n)
     return true
 end
 
---- Returns whether `id` is a number or boolean literal, perhaps negated, as a constant's initializer is.
---- @param src SrcArena
---- @param id NodeId
---- @return boolean
-local function is_literal(src, id)
-    local n = src.nodes[id]
-    if n.tag == 'UnOp' and n.op == 'unm' then
-        n = src.nodes[n.arg]
-        return n.tag == 'Literal' and n.kind == 'number'
-    end
-    return n.tag == 'Literal' and (n.kind == 'number' or n.kind == 'true' or n.kind == 'false')
-end
-
 --- Returns the top-level statements of a file: those of the root Block and of its regions.
 --- @param src SrcArena
 --- @param root NodeId
@@ -1402,7 +1388,7 @@ local function new_resolution()
         names = {},
         functions = {},
         defined = {},
-        constants = {},
+        outer_reads = {},
         assigned = {},
         mut = {},
         kinds = {},
@@ -1446,7 +1432,6 @@ local function new_state(src, iface, meta_kind, out)
         generalize_depth = 0,
         generalize_depth_of = {},
         generalize_initializer_of = {},
-        outer_reads = {},
         calls = {},
         iface = iface,
         meta_kind = meta_kind,
@@ -1507,30 +1492,7 @@ function M.run(src, root, iface)
     end
     local statements = top_level(src, root)
     find_definitions(st, statements, 'exec')
-    -- the Binders of top-level locals with a literal initializer, and the initializers
-    local candidates, values = {}, {}
-    for _, id in ipairs(statements) do
-        local n = src.nodes[id]
-        if n.tag == 'Local' then
-            for i, b in ipairs(n.names) do
-                if n.values[i] ~= nil and is_literal(src, n.values[i]) then
-                    candidates[#candidates + 1] = b
-                    values[#values + 1] = n.values[i]
-                end
-            end
-        end
-    end
     visit(st, root, 0, 0)
-    for i, b in ipairs(candidates) do
-        if not st.out.assigned[b] then
-            st.out.constants[b] = values[i]
-        end
-    end
-    for _, r in ipairs(st.outer_reads) do
-        if st.out.constants[r.binder] == nil then
-            report(st, 'E-unsupported-feature', r.id, { 'outer-local' })
-        end
-    end
     for _, c in ipairs(st.calls) do
         local fn_id = st.out.functions[c.binder]
         local fn = src.nodes[fn_id] --[[@as SrcFunction]]

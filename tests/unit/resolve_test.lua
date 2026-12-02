@@ -83,13 +83,10 @@ describe('resolve', function()
         markers.expect_diags(
             'resolve',
             [=[
-            local outer = 1
             ---@clavius begin
             local x, y = 1 --! E-unsupported-feature
             x, y = 1 --! E-unsupported-feature
             x, x = 1, 2 --! E-unsupported-feature
-            x = outer --! E-unsupported-feature
-            outer = 1 --! E-unsupported-feature
             local a = assert --! E-unsupported-feature
             local b = assert(x) --! E-unsupported-feature
             assert() --! E-unsupported-feature
@@ -133,42 +130,6 @@ describe('resolve', function()
             ---@clavius end
             ]=]
         )
-    end)
-
-    it('rejects a local from another region', function()
-        markers.expect_diags(
-            'resolve',
-            [=[
-            ---@clavius begin
-            local x = 1 + 1
-            ---@clavius end
-            ---@clavius begin
-            local y = x --! E-unsupported-feature
-            ---@clavius end
-            ]=]
-        )
-    end)
-
-    it('lets marked code read constants: top-level literals that are never assigned', function()
-        local c = markers.expect_diags(
-            'resolve',
-            [=[
-            local MAX, NEG, FLAG = 10, -5, true
-            local CHANGED = 1
-            CHANGED = 2
-            ---@clavius begin
-            local a = MAX + NEG
-            local b = FLAG
-            local d = CHANGED --! E-unsupported-feature
-            ---@clavius end
-            ]=]
-        )
-        local found = {}
-        for b, value in pairs(assert(c.res).constants) do
-            found[#found + 1] = ('%s %s'):format(c.src.nodes[b].name, c.src.nodes[value].tag)
-        end
-        table.sort(found)
-        assert.are.same({ 'FLAG Literal', 'MAX Literal', 'NEG UnOp' }, found)
     end)
 
     it('resolves a contract over the parameters, and the value in a `---@post`', function()

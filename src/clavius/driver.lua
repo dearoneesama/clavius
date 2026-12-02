@@ -4,6 +4,7 @@
 local assignment = require 'clavius.passes.assignment'
 local boogie_print = require 'clavius.backend.boogie.print'
 local boogie_run = require 'clavius.backend.boogie.run'
+local constexprs = require 'clavius.passes.constexprs'
 local coretypes = require 'clavius.coretypes'
 local dump = require 'clavius.sexpr.dump'
 local effects = require 'clavius.passes.effects'
@@ -43,6 +44,7 @@ local write = require 'clavius.sexpr.write'
 --- @field index NodeIndex|nil
 --- @field iface Interface|nil
 --- @field res Resolution|nil
+--- @field consts Constexprs|nil
 --- @field typeinfo TypeInfo|nil
 --- @field ownership Ownership|nil
 --- @field effects Effects|nil
@@ -136,14 +138,22 @@ end
 
 --- @param c CompilerContext
 --- @return Diag[]
+local function run_constexprs(c)
+    local result, diags = constexprs.run(c.src, c.root, assert(c.res))
+    c.consts = result
+    return diags
+end
+
+--- @param c CompilerContext
+--- @return Diag[]
 local function run_assignment(c)
-    return assignment.run(c.src, assert(c.index), assert(c.res))
+    return assignment.run(c.src, assert(c.index), assert(c.res), assert(c.consts))
 end
 
 --- @param c CompilerContext
 --- @return Diag[]
 local function run_types(c)
-    local typeinfo, diags = types.run(c.src, c.root, assert(c.res), c.iface, c.typetab)
+    local typeinfo, diags = types.run(c.src, c.root, assert(c.res), assert(c.consts), c.iface, c.typetab)
     c.typeinfo = typeinfo
     return diags
 end
@@ -194,6 +204,7 @@ local function run_elaborate(c)
         c.root,
         assert(c.index),
         assert(c.res),
+        assert(c.consts),
         assert(c.typeinfo),
         c.typetab,
         assert(c.ownership),
@@ -220,6 +231,7 @@ local STAGES = {
     { name = 'parse', run = run_parse },
     { name = 'interfaces', run = run_interfaces },
     { name = 'resolve', run = run_resolve },
+    { name = 'constexprs', run = run_constexprs },
     { name = 'assignment', run = run_assignment },
     { name = 'types', run = run_types },
     { name = 'ownership', run = run_ownership },

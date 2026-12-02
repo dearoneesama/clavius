@@ -32,7 +32,7 @@ local typetab = require 'clavius.ir.typetab'
 --- @field out TypeInfo
 --- @field diags Diag[]
 --- @field result NodeId|nil the ClvReturn of the function whose body is being typed
---- @field typed table<NodeId, boolean> the expressions typed so far
+--- @field consts Constexprs|nil the constants' values, which a `---@meta` file has none of
 --- @field ghost boolean whether spec or proof code is being typed
 --- @field classes table<string, NodeId[]> the ClvClass nodes of each class name
 --- @field class_types table<NodeId, TypeId|false> the type of each class resolved so far, or false for one reported
@@ -649,7 +649,6 @@ end
 --- @return TypeId|nil
 function expression(st, id, want)
     local n = st.src.nodes[id]
-    st.typed[id] = true
     --- @type TypeId|nil
     local ty = nil
     if n.tag == 'Literal' then
@@ -666,15 +665,14 @@ function expression(st, id, want)
         end
     elseif n.tag == 'Id' then
         local decl = st.res.decl[id]
-        local constant = st.res.constants[decl]
-        -- a constant's initializer is typed once, so its error is reported once, and as exec code
-        if constant ~= nil and not st.typed[constant] then
-            local ghost = st.ghost
-            st.ghost = false
-            ty = expression(st, constant)
-            st.ghost = ghost
+        local value = st.consts and st.consts.values[decl]
+        if type(value) == 'boolean' then
+            ty = typetab.BOOLEAN
+        elseif value ~= nil then
+            -- typed as its literal would be here
+            ty = st.ghost and typetab.INT or typetab.INT53
         else
-            ty = st.out.types[constant or decl]
+            ty = st.out.types[decl]
         end
     elseif n.tag == 'Call' and st.res.floordiv[id] then
         -- math.floor(a / b)
@@ -1029,7 +1027,7 @@ local function new_state(src, res, tt)
         out = { types = {}, ops = {} },
         diags = {},
         result = nil,
-        typed = {},
+        consts = nil,
         ghost = false,
         classes = {},
         class_types = {},
@@ -1103,13 +1101,15 @@ end
 --- @param src SrcArena
 --- @param root NodeId
 --- @param res Resolution
+--- @param consts Constexprs
 --- @param iface Interface|nil
 --- @param tt TypeTab
 --- @mut tt
 --- @return TypeInfo typeinfo
 --- @return Diag[] diags
-function M.run(src, root, res, iface, tt)
+function M.run(src, root, res, consts, iface, tt)
     local st = new_state(src, res, tt)
+    st.consts = consts
     if iface ~= nil then
         for id = 1, #src.nodes do
             st.out.types[id] = iface.typeinfo.types[id]

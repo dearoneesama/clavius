@@ -6,7 +6,13 @@
 --       r = -n
 --   end
 --   return r            -- rejected: the path where n >= 0 doesn't assign r
+--
+-- The paths are those of the syntax. A condition or loop bound decides which way they go only when it
+-- is a constant expression, such as `while true` or `for i = 1, N` with a constant `N`. Facts that
+-- only verification (or some constant propagation impl) proves don't count, so `if n == 3` after a call
+-- whose `---@post` is `result == 3` still has the path that skips it.
 
+local constexprs = require 'clavius.passes.constexprs'
 local diag = require 'clavius.ir.diag'
 local source_nodes = require 'clavius.ir.source_nodes'
 
@@ -21,16 +27,20 @@ local source_nodes = require 'clavius.ir.source_nodes'
 ---                                                     of the one before it
 ---          S[b₁] ∩ … ∩ S[bₖ] ∩ S[else]                an `if` with bodies bᵢ, where S[else] = in
 ---                                                     without an `else`
----          ⋂ { in(b) | b a `break` of n }             a `while true`
----          in                                         any other `while`, or a numeric `for`
----          S[body] ∩ ⋂ { in(b) | b a `break` of n }   a `repeat`
+---          ⋂ { in(b) | b a `break` of n }             a `while` whose condition is true, or a
+---                                                     `repeat` whose condition is false
+---          S[body] ∩ ⋂ { in(b) | b a `break` of n }   any other `repeat`, or a numeric `for` whose
+---                                                     bounds run its body at least once
+---          in                                         any other `while` or numeric `for`
 ---          ⊥                                          a `break`, a `return` or an `error` call
 ---          in                                         any other statement
 ---
---- where ⊥ means that no path gets past n, and ⊥ ∩ X = X. A read in n is accepted when its local is
---- in `in`, and a `repeat`'s condition reads S[body]. A unit starts with ∅. A loop's body starts
---- with the loop's `in` and counts once, since running it again could only assign more. A function
---- definition is a unit of its own.
+--- where ⊥ means that no path gets past n, and ⊥ ∩ X = X. A condition or bound counts only when it is
+--- a constant expression. An `if` leaves out an arm whose condition is false, and every arm and the
+--- `else` after one whose condition is true. A read in n is accepted when its local is in `in`, and a
+--- `repeat`'s condition reads S[body]. A unit starts with ∅. A loop's body starts with the loop's `in`
+--- and counts once, since running it again could only assign more. A function definition is a unit
+--- of its own.
 --- @alias AssignedState table<NodeId, boolean>
 
 --- What the walk knows. Each loop around the current statement has an entry in `breaks`, which is
@@ -38,6 +48,7 @@ local source_nodes = require 'clavius.ir.source_nodes'
 --- @class AssignmentState
 --- @field src SrcArena
 --- @field res Resolution
+--- @field consts Constexprs
 --- @field valueless NodeId[] the Binders of the `local`s without a value in marked code
 --- @field breaks (AssignedState|false)[] what is assigned where each loop's `break`s meet, innermost last
 --- @field diags Diag[]
@@ -115,6 +126,28 @@ local function is_error_call(st, n)
     return callee.tag == 'Id' and callee.name == 'error' and st.res.decl[n.func] == nil
 end
 
+--- Returns the value of an expression when it is a constant expression, or nil.
+--- @param st AssignmentState
+--- @param id NodeId
+--- @return ConstValue|nil
+local function value(st, id)
+    return constexprs.eval(st.src, st.res, st.consts.values, id)
+end
+
+--- Returns whether a numeric `for`'s bounds are constant expressions that run its body at least once.
+--- @param st AssignmentState
+--- @param n SrcFornum
+--- @return boolean
+local function runs(st, n)
+    local start = value(st, n.start)
+    local limit = value(st, n.limit)
+    local step = n.step == nil and 1 or value(st, n.step)
+    if type(start) ~= 'number' or type(limit) ~= 'number' or type(step) ~= 'number' then
+        return false
+    end
+    return (step > 0 and start <= limit) or (step < 0 and start >= limit)
+end
+
 --- Forward declaration.
 local assigned_after
 
@@ -187,7 +220,14 @@ function assigned_after(st, id, state)
         for _, arm_id in ipairs(n.arms) do
             local arm = st.src.nodes[arm_id] --[[@as SrcIfArm]]
             check_reads(st, arm.cond, state)
-            out = meet(st, out, assigned_after(st, arm.body, state))
+            local cond = value(st, arm.cond)
+            local after = assigned_after(st, arm.body, state)
+            if cond ~= false then
+                out = meet(st, out, after)
+            end
+            if cond == true then
+                return out
+            end
         end
         if n.else_block ~= nil then
             return meet(st, out, assigned_after(st, n.else_block, state))
@@ -197,9 +237,8 @@ function assigned_after(st, id, state)
         check_loop_reads(st, n, state)
         check_reads(st, n.cond, state)
         local _, breaks = loop_body(st, n.body, state)
-        local cond = st.src.nodes[n.cond]
         -- `while true` is left only by a `break`
-        if cond.tag == 'Literal' and cond.kind == 'true' then
+        if value(st, n.cond) == true then
             return breaks
         end
         return state
@@ -210,6 +249,10 @@ function assigned_after(st, id, state)
         if after ~= nil then
             check_reads(st, n.cond, after)
         end
+        -- `until false` is left only by a `break`
+        if value(st, n.cond) == false then
+            return breaks
+        end
         return meet(st, after, breaks)
     elseif n.tag == 'Fornum' then
         check_reads(st, n.start, state)
@@ -218,7 +261,10 @@ function assigned_after(st, id, state)
             check_reads(st, n.step, state)
         end
         check_loop_reads(st, n, state)
-        loop_body(st, n.body, state)
+        local after, breaks = loop_body(st, n.body, state)
+        if runs(st, n) then
+            return meet(st, after, breaks)
+        end
         return state
     elseif n.tag == 'Break' then
         local i = #st.breaks
@@ -263,10 +309,11 @@ end
 --- @param src SrcArena
 --- @param idx NodeIndex
 --- @param res Resolution
+--- @param consts Constexprs
 --- @return Diag[]
-function M.run(src, idx, res)
+function M.run(src, idx, res, consts)
     --- @type AssignmentState
-    local st = { src = src, res = res, valueless = valueless_binders(src, idx, res), breaks = {}, diags = {} }
+    local st = { src = src, res = res, consts = consts, valueless = valueless_binders(src, idx, res), breaks = {}, diags = {} }
     if #st.valueless == 0 then
         return st.diags
     end

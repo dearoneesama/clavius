@@ -7,6 +7,8 @@ describe('assignment', function()
             [=[
             ---@clavius begin
             local c = 1 < 2
+            -- assigned, so no constant: which way `c` goes is unknown
+            c = not c
             ---@type integer
             local x
             local y = x + 1 --! E-unassigned
@@ -57,10 +59,17 @@ describe('assignment', function()
             y = e --! E-unassigned
             ---@type integer
             local f
+            -- constant bounds that run the body at least once
             for i = 1, 2 do
                 f = i
             end
-            y = f --! E-unassigned
+            y = f
+            ---@type integer
+            local g
+            for i = 2, 1 do
+                g = i
+            end
+            y = g --! E-unassigned
             ---@type integer
             local k
             if k > 0 then --! E-unassigned
@@ -142,6 +151,8 @@ describe('assignment', function()
             [=[
             ---@clavius begin
             local c = 1 < 2
+            -- assigned, so not constant: which way `c` goes is unknown
+            c = not c
             local y = 0
             ---@type integer
             local g
@@ -192,6 +203,8 @@ describe('assignment', function()
             [=[
             ---@clavius begin
             local c = 1 < 2
+            -- assigned, so not constant: which way `c` goes is unknown
+            c = not c
             local y = 0
             local a
             ---@decrease 1
@@ -229,6 +242,90 @@ describe('assignment', function()
             while true do
             end
             y = e
+            ---@clavius end
+            ]=]
+        )
+    end)
+
+    it('knows which way a condition or a numeric `for` goes when it is a constant expression', function()
+        markers.expect_diags(
+            'assignment',
+            [=[
+            ---@clavius begin
+            local T = 1 < 2
+            local F = not T
+            local y = 0
+            y = y + 1
+            ---@type integer
+            local a
+            if T then
+                a = 1
+            end
+            y = a
+            ---@type integer
+            local b
+            if F then
+                y = 1
+            elseif T then
+                b = 1
+            end
+            y = b
+            ---@type integer
+            local c
+            ---@decrease 1
+            while T do
+                c = 1
+                break
+            end
+            y = c
+            ---@type integer
+            local d
+            ---@decrease 1
+            repeat
+                if y > 0 then
+                    d = 1
+                    break
+                end
+            until F
+            y = d
+            ---@type integer
+            local e
+            for i = 3, 1, -1 do
+                e = i
+            end
+            y = e
+            ---@type integer
+            local g
+            for i = 1, 3, -1 do
+                g = i
+            end
+            y = g --! E-unassigned
+            ---@type integer
+            local h
+            for i = 1, y do
+                h = i
+            end
+            y = h --! E-unassigned
+            ---@clavius end
+            ]=]
+        )
+    end)
+
+    it("knows the constants that a function's body declares", function()
+        markers.expect_diags(
+            'assignment',
+            [=[
+            ---@clavius begin
+            ---@return integer
+            local function f()
+                local N = 2
+                ---@type integer
+                local r
+                for i = 1, N do
+                    r = i
+                end
+                return r
+            end
             ---@clavius end
             ]=]
         )

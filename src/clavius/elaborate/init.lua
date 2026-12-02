@@ -929,6 +929,7 @@ end
 --- @param root NodeId
 --- @param index NodeIndex
 --- @param res Resolution
+--- @param consts Constexprs
 --- @param typeinfo TypeInfo
 --- @param tt TypeTab
 --- @param own Ownership
@@ -939,8 +940,8 @@ end
 --- @param declared NodeId[] those declarations, which come first
 --- @mut core
 --- @return CoreProgram
-function M.run(src, root, index, res, typeinfo, tt, own, effects, termination, triggers, core, declared)
-    local b = builder.new(src, index, res, typeinfo, tt, own, effects, termination, triggers, core, declared)
+function M.run(src, root, index, res, consts, typeinfo, tt, own, effects, termination, triggers, core, declared)
+    local b = builder.new(src, index, res, consts, typeinfo, tt, own, effects, termination, triggers, core, declared)
     local fueled = false
     for _, block in ipairs(blocks(src, root)) do
         for _, s in ipairs(block.tag == 'ClvSpec' and block.statements or {}) do

@@ -590,9 +590,13 @@ function M.lower(b, id, out)
             return b.subst[decl]
         elseif b.inline ~= nil and b.inline[decl] ~= nil then
             return M.lower(b, b.inline[decl], out)
-        elseif b.res.constants[decl] ~= nil and not b.declared[builder.name_of(b, id)] then
+        elseif b.consts.values[decl] ~= nil and not b.declared[builder.name_of(b, id)] then
             -- a constant declared outside this unit
-            return M.lower(b, b.res.constants[decl], out)
+            local value = b.consts.values[decl]
+            if type(value) == 'boolean' then
+                return builder.add(b, { tag = 'Bool', value = value }, id)
+            end
+            return builder.add(b, { tag = 'Int', text = ('%.0f'):format(value) }, id)
         end
         return builder.add(b, { tag = 'Var', name = builder.name_of(b, id) }, id)
     elseif n.tag == 'Call' and b.res.prelude[id] == 'trigger' then

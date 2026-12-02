@@ -33,6 +33,7 @@ local typetab = require 'clavius.ir.typetab'
 --- @field src SrcArena
 --- @field index NodeIndex
 --- @field res Resolution
+--- @field consts Constexprs
 --- @field typeinfo TypeInfo
 --- @field tt TypeTab
 --- @field own Ownership
@@ -66,6 +67,7 @@ local M = {}
 --- @param src SrcArena
 --- @param index NodeIndex
 --- @param res Resolution
+--- @param consts Constexprs
 --- @param typeinfo TypeInfo
 --- @param tt TypeTab
 --- @param own Ownership
@@ -75,7 +77,7 @@ local M = {}
 --- @param core CoreArena the run's core arena, with the declarations of its types
 --- @param declared NodeId[] those declarations
 --- @return Builder
-function M.new(src, index, res, typeinfo, tt, own, effects, termination, triggers, core, declared)
+function M.new(src, index, res, consts, typeinfo, tt, own, effects, termination, triggers, core, declared)
     local decls = {}
     for i, d in ipairs(declared) do
         decls[i] = d
@@ -96,6 +98,7 @@ function M.new(src, index, res, typeinfo, tt, own, effects, termination, trigger
         src = src,
         index = index,
         res = res,
+        consts = consts,
         typeinfo = typeinfo,
         tt = tt,
         own = own,
