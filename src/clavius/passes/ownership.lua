@@ -191,6 +191,29 @@ local function reads_binder(st, id, binder, skip)
     return false
 end
 
+--- Adds the calls under `id` that pass a `---@mut` argument to `out`, as their arguments' nodes.
+--- @param st OwnershipState
+--- @param id NodeId
+--- @param out NodeId[]
+--- @mut out
+--- @decrease id
+local function mut_args(st, id, out)
+    local n = st.src.nodes[id]
+    local op = st.typeinfo.ops[id]
+    if n.tag == 'Call' and op ~= nil and op.op == 'call' then
+        local fn = st.src.nodes[assert(op.callee)] --[[@as SrcFunction]]
+        for i, a in ipairs(n.args) do
+            local _, mut = param_mode(st, fn.params[i])
+            if mut then
+                out[#out + 1] = a
+            end
+        end
+    end
+    for _, kid in ipairs(source_nodes.children(n)) do
+        mut_args(st, kid, out)
+    end
+end
+
 --- Checks a table that a constructor's field or an assignment to a field stores, which must be fresh.
 --- @param st OwnershipState
 --- @param id NodeId the value
@@ -222,6 +245,48 @@ local function check_alias_writes(st, id, t)
     end
 end
 
+--- Checks the targets of an assignment against each other and against the calls among its values. Lua
+--- fixes the table that each target writes into before it evaluates the values, so no call there may
+--- replace that table, and no target may be inside another, which would replace it.
+--- @param st OwnershipState
+--- @param id NodeId
+--- @mut st
+local function check_targets(st, id)
+    local n = st.src.nodes[id] --[[@as SrcSet]]
+    for j, t in ipairs(n.targets) do
+        local b = st.out.paths[t]
+        for i = 1, j - 1 do
+            local a = st.out.paths[n.targets[i]]
+            local fields = st.src.nodes[t].tag == 'Index' or st.src.nodes[n.targets[i]].tag == 'Index'
+            if a ~= nil and b ~= nil and #a.steps == #b.steps and is_prefix(a, b, false) and fields then
+                report(st, 'E-unsupported-feature', t, 'repeated-target')
+                break
+            elseif a ~= nil and b ~= nil and (is_prefix(a, b, true) or is_prefix(b, a, true)) then
+                report(st, 'E-ownership', t, 'target-overlap', { n.targets[i] })
+                break
+            end
+        end
+    end
+    --- @type NodeId[]
+    local args = {}
+    for _, v in ipairs(n.values) do
+        mut_args(st, v, args)
+    end
+    for _, a in ipairs(args) do
+        local written = M.path_of(st, a)
+        for _, t in ipairs(n.targets) do
+            local target = st.out.paths[t]
+            if written ~= nil and target ~= nil and #target.steps > 0 then
+                local into = { root = target.root, steps = { unpack(target.steps, 1, #target.steps - 1) } }
+                if is_prefix(written, into, true) then
+                    report(st, 'E-ownership', a, 'target-call', { t })
+                    break
+                end
+            end
+        end
+    end
+end
+
 --- Checks an assignment: a field is written only through a local or a `---@mut` parameter, a table
 --- parameter is never replaced, an alias is never assigned, and a table local takes only a fresh table.
 --- @param st OwnershipState
@@ -229,12 +294,10 @@ end
 --- @mut st
 local function check_set(st, id)
     local n = st.src.nodes[id] --[[@as SrcSet]]
-    local tables = false
     for i, t in ipairs(n.targets) do
         local target = value_of(st, t)
         local v = n.values[i]
         local decl = st.src.nodes[t].tag == 'Id' and st.res.decl[t] or nil
-        tables = tables or is_table(st, t) or (v ~= nil and is_table(st, v))
         if decl ~= nil and st.out.aliases[decl] ~= nil then
             -- the alias's path at a later use would depend on which assignment reached it
             report(st, 'E-ownership', t, 'alias-assign')
@@ -252,9 +315,7 @@ local function check_set(st, id)
             check_alias_writes(st, id, t)
         end
     end
-    if tables and #n.targets > 1 then
-        report(st, 'E-unsupported-feature', id, 'table-multiple')
-    end
+    check_targets(st, id)
 end
 
 --- Records the aliases that a `local` declares: each table local whose value is at a path.
@@ -269,21 +330,6 @@ local function find_aliases(st, id)
             st.out.aliases[n.names[i]] = path
             st.aliased[#st.aliased + 1] = n.names[i]
         end
-    end
-end
-
---- Checks a `local`: one of several names holds no table.
---- @param st OwnershipState
---- @param id NodeId
---- @mut st
-local function check_local(st, id)
-    local n = st.src.nodes[id] --[[@as SrcLocal]]
-    local tables = false
-    for _, v in ipairs(n.values) do
-        tables = tables or is_table(st, v)
-    end
-    if tables and #n.names > 1 then
-        report(st, 'E-unsupported-feature', id, 'table-multiple')
     end
 end
 
@@ -310,6 +356,13 @@ local function check_alias_calls(st, id, a)
     local call = st.src.nodes[id] --[[@as SrcCall]]
     for _, arg in ipairs(call.args) do
         args[arg] = true
+    end
+    local around = st.src.nodes[root]
+    if around.tag == 'Set' then
+        -- a target's own table is `target-call`'s
+        for _, t in ipairs(around.targets) do
+            args[t] = true
+        end
     end
     for _, binder in ipairs(st.aliased) do
         -- the call's own args are read before the callee runs
@@ -397,11 +450,6 @@ function M.run(src, idx, res, typeinfo, tt, live)
         end
         if is_exec(st, id) and res.defined[id] == nil then
             check_set(st, id)
-        end
-    end
-    for _, id in ipairs(idx.by_tag.Local or {}) do
-        if is_exec(st, id) then
-            check_local(st, id)
         end
     end
     for _, id in ipairs(idx.by_tag.TableField or {}) do -- constructor fields

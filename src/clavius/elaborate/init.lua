@@ -564,9 +564,10 @@ function statement(b, id, out)
             temps[i] = builder.temp(b, coretypes.sort(b.tt, b.typeinfo.types[v]), v)
             builder.emit(b, out, { tag = 'Assign', target = temps[i], value = terms[i] }, v)
         end
+        -- the targets are distinct and none is inside another, so the order of the updates is free
         for i, t in ipairs(n.targets) do
             local value = builder.add(b, { tag = 'Var', name = temps[i] }, t)
-            builder.emit(b, out, { tag = 'Assign', target = builder.name_of(b, t), value = value }, id)
+            builder.assign(b, out, assert(b.own.paths[t]), value, id)
         end
     elseif n.tag == 'Block' then
         for _, s in ipairs(n.statements) do

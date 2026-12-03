@@ -133,7 +133,7 @@ local PHRASES = {
     -- forms
     ['local-values'] = 'a `local` whose names and values differ in number',
     ['assign-values'] = 'an assignment whose targets and values differ in number',
-    ['repeated-target'] = 'assigning a local twice in one assignment',
+    ['repeated-target'] = 'assigning a local or field twice in one assignment',
     ['call'] = 'a call of anything but `assert`, `error`, a `local function` by its name, or a function that a `---@meta` file declares',
     ['call-args'] = "a call whose arguments and the callee's parameters differ in number",
     ['call-in-contract'] = 'a call of anything but a spec function in a contract or a loop annotation',
@@ -148,10 +148,8 @@ local PHRASES = {
     ['clause-table'] = 'a table constructor in a contract, a loop annotation or a measure',
     ['table-alias'] = "a table local assigned another local's table, a parameter's or a field's",
     ['table-store'] = "a table local's or field's table stored in another table",
-    ['table-multiple'] = 'a table in an assignment or `local` of several names',
     ['table-eq'] = '`==` and `~=` on tables in exec code',
     ['write-target'] = 'an assignment to a field of anything but a local or a field of one',
-    ['field-multiple'] = 'a field among several assignment targets',
     ['untyped-table'] = 'a table constructor with no class to take from a `---@type`, a parameter, a field or a return',
     ['computed-key'] = 'a table key other than a field name',
     ['repeated-key'] = 'a table constructor that gives a field twice',
@@ -220,6 +218,9 @@ local PHRASES = {
     ['alias-assign'] = 'an alias, a table local declared with a table at a path, should not be assigned; keep an index or a field name instead',
     ['alias-write'] = 'this replaces a table that an alias still names, which would keep the old table: '
         .. 'replace it after the alias is last used',
+    ['target-overlap'] = 'an assignment target should not be inside another target, which replaces the table it writes into',
+    ['target-call'] = 'this call may replace the table that a target of the assignment writes into: call it in a statement of its own: '
+        .. 'call it in a statement of its own',
     ['alias-call'] = 'this call may replace a table that an alias still names, which would keep the old table: '
         .. 'pass the alias, or call after the alias is last used',
     ['old-args'] = '`old` should take one `---@mut` parameter: `old(p)`, with its fields written `old(p).f`',

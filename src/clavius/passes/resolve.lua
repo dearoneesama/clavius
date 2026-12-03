@@ -734,8 +734,6 @@ local function visit_set(st, id, scope, unit)
         local root = M.target_root(st.src, t)
         if unit ~= 0 and root == nil then
             report(st, 'E-unsupported-feature', t, { 'write-target' })
-        elseif unit ~= 0 and target.tag == 'Index' and #n.targets > 1 then
-            report(st, 'E-unsupported-feature', t, { 'field-multiple' })
         end
         local decl = root and st.out.decl[root]
         if target.tag == 'Id' and decl ~= nil then
@@ -753,7 +751,7 @@ local function visit_set(st, id, scope, unit)
         end
         -- LuaJIT assigns right to left, and Lua leaves the order undefined
         local j = 1
-        while unit ~= 0 and decl ~= nil and j < i do
+        while unit ~= 0 and target.tag == 'Id' and decl ~= nil and j < i do
             if st.out.decl[n.targets[j]] == decl then
                 report(st, 'E-unsupported-feature', t, { 'repeated-target' })
                 break

@@ -232,7 +232,7 @@ describe('resolve', function()
         )
     end)
 
-    it('writes fields of locals only, one target at a time', function()
+    it('writes fields of locals only', function()
         markers.expect_diags(
             'resolve',
             [=[
@@ -246,9 +246,9 @@ describe('resolve', function()
             local function f(p)
                 p.x = 1
                 f(p).x = 1 --! E-unsupported-feature
-                p.x, p.x = 1, 2 --! E-unsupported-feature E-unsupported-feature
                 local y = 1
-                y, p.x = 1, 2 --! E-unsupported-feature
+                y, p.x = 1, 2
+                p, p.x = p, 1
                 ---@ghost p.x = 2 --! E-mode
                 return { x = 1 }
             end

@@ -222,6 +222,43 @@ describe('ownership', function()
         ]=])
     end)
 
+    it("fixes each target's table before the values: no target is inside another, and no call replaces it", function()
+        markers.expect_diags('ownership', CLASSES .. [=[
+            ---@clavius begin
+            ---@param p P
+            ---@return boolean
+            ---@mut p
+            local function reset(p)
+                return true
+            end
+
+            ---@param q Q
+            ---@return boolean
+            ---@mut q
+            local function check(q)
+                return true
+            end
+
+            ---@param a P
+            ---@mut a
+            local function f(a)
+                a.x, a.q.on = 1, true
+                a.q, a.q.on = { on = true }, true --! E-ownership
+                a.q.on, a.q = true, { on = true } --! E-ownership
+                a.x, a.x = 1, 2 --! E-unsupported-feature
+                local q = a.q
+                q.on, a.q.on = true, false --! E-unsupported-feature
+                a.q.on = reset(a) --! E-ownership
+                a.q.on, a.r.on = reset(a), true --! E-ownership
+                a.q.on = check(a.q)
+                a.q = { on = reset(a) }
+                local p = a.r
+                p.on = reset(a) --! E-ownership
+            end
+            ---@clavius end
+        ]=])
+    end)
+
     it('returns no parameter or table in one', function()
         markers.expect_diags('ownership', CLASSES .. [=[
             ---@clavius begin
@@ -332,7 +369,7 @@ describe('ownership', function()
         ]=])
     end)
 
-    it('rejects tables in assignments of several names, and `==` on tables, in exec code only', function()
+    it('takes tables in assignments of several names, and rejects `==` on tables in exec code only', function()
         markers.expect_diags('ownership', CLASSES .. [=[
             ---@clavius begin
             ---@return Q
@@ -344,11 +381,11 @@ describe('ownership', function()
             ---@param b P
             ---@post a == b or a ~= b
             local function f(a, b)
-                local c, d = make(), make() --! E-unsupported-feature
+                local c, d = make(), make()
                 ---@type Q
                 local e = make()
                 local g = 1
-                e, g = make(), 2 --! E-unsupported-feature
+                e, g = make(), 2
                 local h = a == b --! E-unsupported-feature
                 h = a ~= b --! E-unsupported-feature
                 local i = a.x == b.x
