@@ -14,6 +14,7 @@ local support = require 'clavius.ir.support'
 --- @field defined table<NodeId, NodeId> the Binder that each top-level function definition defines
 --- @field assigned table<NodeId, boolean> the Binders that an assignment anywhere in the file targets
 --- @field mut table<NodeId, boolean> the Binders of `---@mut` parameters
+--- @field move table<NodeId, boolean> the Binders of `---@move` parameters
 --- @field library table<NodeId, NodeId> the `---@meta` Function that each library or host call calls
 --- @field floordiv table<NodeId, boolean> the calls that are `math.floor(a / b)`, integer division
 --- @field kinds table<NodeId, FunctionKind> the kind of each Function node
@@ -850,6 +851,8 @@ local function visit_function_directives(st, id, scope)
     local typed, returns, clauses = {}, {}, {}
     --- @type table<string, NodeId>
     local muts = {} -- parameter name -> its first `---@mut`
+    --- @type table<string, NodeId>
+    local moves = {} -- parameter name -> its first `---@move`
     local unsafe = arena.has_directive(st.src, fn, 'ClvUnsafe')
     if st.meta_kind == 'extern' and not arena.has_directive(st.src, fn, 'ClvExtern') then
         report(st, 'E-misplaced-directive', id, { 'missing-extern' })
@@ -883,6 +886,12 @@ local function visit_function_directives(st, id, scope)
             report(st, 'E-misplaced-directive', d, { 'repeated-mut' }, { muts[dn.name] })
         elseif dn.tag == 'ClvMut' then
             muts[dn.name] = d
+        elseif dn.tag == 'ClvMove' and not params[dn.name] then
+            report(st, 'E-misplaced-directive', d, { 'no-such-param' })
+        elseif dn.tag == 'ClvMove' and moves[dn.name] then
+            report(st, 'E-misplaced-directive', d, { 'repeated-move' }, { moves[dn.name] })
+        elseif dn.tag == 'ClvMove' then
+            moves[dn.name] = d
         elseif dn.tag == 'ClvReturn' then
             returns[#returns + 1] = d
         elseif dn.tag == 'ClvPre' or dn.tag == 'ClvPost' then
@@ -911,8 +920,12 @@ local function visit_function_directives(st, id, scope)
     end
     for _, p in ipairs(fn.params) do
         local name = (st.src.nodes[p] --[[@as SrcBinder]]).name
-        if muts[name] then
+        if muts[name] and moves[name] then
+            report(st, 'E-misplaced-directive', moves[name], { 'mut-move' }, { muts[name] })
+        elseif muts[name] then
             st.out.mut[p] = true
+        elseif moves[name] then
+            st.out.move[p] = true
         end
     end
     for _, d in ipairs(clauses) do
@@ -1389,6 +1402,7 @@ local function new_resolution()
         outer_reads = {},
         assigned = {},
         mut = {},
+        move = {},
         kinds = {},
         fuel = {},
         library = {},

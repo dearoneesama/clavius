@@ -2,7 +2,9 @@
 -- shape of its class, and verified code trusts a trusted function's tables, those it returns and those
 -- it writes, to have that shape too. A trusted function that is lent a table, as `peek` and
 -- `host.length` are, is trusted to write none and keep none. Each is listed with `tables`, even where
--- the class's fields promise nothing else, and the last section says what is trusted.
+-- the class's fields promise nothing else, and the last section says what is trusted. A trusted
+-- function given a table by `---@move`, as `keep` is, may do anything with it, so verified code
+-- relies on nothing about that table.
 
 ---@class trust.tables.Flags
 ---@field on boolean
@@ -48,6 +50,11 @@ local function peek(f)
     return f.on
 end
 
+---@unsafe
+---@param f trust.tables.Flags
+---@move f
+local function keep(f) end
+
 ---@return integer
 local function drive()
     local v = host.spawn()
@@ -58,6 +65,7 @@ local function drive()
     if peek(f) then
         n = 0
     end
+    keep(f)
     return n
 end
 ---@clavius end

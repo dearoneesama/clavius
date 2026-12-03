@@ -687,12 +687,14 @@ local function function_unit(b, binder)
     --- @type table<NodeId, NodeId>
     local olds = {}
     for _, p in ipairs(fn.params) do
-        if b.res.assigned[p] or b.res.mut[p] then
+        if b.res.assigned[p] or b.res.mut[p] or b.res.move[p] then
             local t = builder.temp(b, coretypes.sort(b.tt, b.typeinfo.types[p]), p)
             local value = builder.add(b, { tag = 'Var', name = builder.name_of(b, p) }, p)
             builder.emit(b, body, { tag = 'Assign', target = t, value = value }, p)
             local snapshot = builder.add(b, { tag = 'Var', name = t }, p)
-            if b.res.assigned[p] then -- only scalar param is allowed to be assigned
+            if b.res.assigned[p] or b.res.move[p] then
+                -- only scalar param is allowed to be assigned, so record entry value
+                -- a move param does not have postcond, so does not have old()
                 entry[p] = snapshot
             else -- it is mut table
                 olds[p] = snapshot

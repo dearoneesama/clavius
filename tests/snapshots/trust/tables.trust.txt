@@ -1,9 +1,10 @@
 Trust report: tables.lua
 
   @unsafe functions
-    load         tables.lua:17  tables
-    reset        tables.lua:22  tables
-    peek         tables.lua:47  tables
+    load         tables.lua:19  tables
+    reset        tables.lua:24  tables
+    peek         tables.lua:49  tables
+    keep         tables.lua:56
 
   @extern functions
     host.spawn   tables.meta.lua:12  tables
@@ -11,12 +12,12 @@ Trust report: tables.lua
     host.length  tables.meta.lua:22  tables
 
   callers outside verification
-    step         tables.lua:26  tables
-    on           tables.lua:34  tables
-    id           tables.lua:40
+    step         tables.lua:28  tables
+    on           tables.lua:36  tables
+    id           tables.lua:42
 
   tables
     the tables that the functions marked `tables` take from callers outside verification, or return
     or write when they are trusted, hold their classes' fields and no other keys, have no metatable,
     and share no table with another place. A trusted function writes only the tables it takes as
-    `---@mut`, and keeps none of the tables it is passed
+    `---@mut` or `---@move`, and keeps only those it takes as `---@move`

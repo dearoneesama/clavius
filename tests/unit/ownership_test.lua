@@ -402,6 +402,90 @@ describe('ownership', function()
         ]=])
     end)
 
+    it('owns a `---@move` parameter, and moves the table that a caller passes it', function()
+        markers.expect_diags('ownership', CLASSES .. [=[
+            ---@clavius begin
+            ---@param q Q
+            ---@return Q
+            ---@move q
+            local function keep(q)
+                q.on = true
+                return q
+            end
+
+            ---@param q Q
+            ---@param n integer
+            ---@move q
+            local function store(q, n)
+                ---@type P
+                local c = { x = n, q = q, r = { on = true } }
+                q = { on = false }
+            end
+
+            ---@param q Q
+            ---@return boolean
+            ---@move q
+            local function set(q)
+                q.on = true
+                return true
+            end
+
+            ---@param q Q
+            ---@param r Q
+            ---@move q
+            local function look(q, r) end
+
+            ---@param q Q
+            ---@param r Q
+            ---@move q
+            ---@mut r
+            local function give(q, r) end
+
+            ---@param p P
+            ---@param o P
+            ---@move p
+            ---@mut o
+            local function take(p, o)
+                ---@type Q
+                local x = { on = true }
+                x = p.r --! E-ownership
+                p.x = 1
+                o.q = p.q
+            end
+
+            ---@param a P
+            ---@param b P
+            ---@mut a
+            local function f(a, b)
+                ---@type Q
+                local t = { on = true }
+                local k = keep(t)
+                ---@type Q
+                local u = { on = true }
+                k = keep(u) --! E-ownership
+                local on = u.on
+                k = keep({ on = true })
+                k = keep(a.q) --! E-ownership
+                k = keep(b.q) --! E-ownership
+                k, a.q = keep(a.q), { on = false }
+                ---@type Q
+                local w = { on = true }
+                look(w, w) --! E-ownership
+                ---@type Q
+                local z = { on = true }
+                give(z, z) --! E-ownership
+                ---@type Q
+                local s = { on = false }
+                local seen = set(s) and s.on --! E-ownership
+                ---@type Q
+                local v = { on = true }
+                v = keep(v)
+                v.on = false
+            end
+            ---@clavius end
+        ]=])
+    end)
+
     it("fixes each target's table before the values: no target is inside another, and no call replaces it", function()
         markers.expect_diags('ownership', CLASSES .. [=[
             ---@clavius begin

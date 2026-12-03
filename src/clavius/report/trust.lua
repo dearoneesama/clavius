@@ -27,7 +27,7 @@
 --       the tables that the functions marked `tables` take from callers outside verification, or return
 --       or write when they are trusted, hold their classes' fields and no other keys, have no metatable,
 --       and share no table with another place. A trusted function writes only the tables it takes as
---       `---@mut`, and keeps none of the tables it is passed
+--       `---@mut` or `---@move`, and keeps only those it takes as `---@move`
 -- means:
 --
 -- - `bump`, defined on line 8, is `---@unsafe`. Its body isn't verified, yet verified code that calls it
@@ -218,7 +218,7 @@ function M.report(prog, src, index, files, main)
         out[#out + 1] = '    the tables that the functions marked `tables` take from callers outside verification, or return'
         out[#out + 1] = "    or write when they are trusted, hold their classes' fields and no other keys, have no metatable,"
         out[#out + 1] = '    and share no table with another place. A trusted function writes only the tables it takes as'
-        out[#out + 1] = '    `---@mut`, and keeps none of the tables it is passed'
+        out[#out + 1] = '    `---@mut` or `---@move`, and keeps only those it takes as `---@move`'
     end
     return out
 end

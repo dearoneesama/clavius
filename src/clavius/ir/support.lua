@@ -128,6 +128,7 @@ M.FUNCTION_DIRECTIVES = {
     ClvRevealWithFuel = true,
     ClvProofBy = true,
     ClvMut = true,
+    ClvMove = true,
 }
 
 --- Directive kinds that a spec function may have.

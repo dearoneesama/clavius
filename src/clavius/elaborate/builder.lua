@@ -11,7 +11,7 @@ local typetab = require 'clavius.ir.typetab'
 --- @field kind 'exec' | 'spec' | 'lemma'
 --- @field result NodeId|nil its ClvReturn
 --- @field posts NodeId[] its ClvPost nodes
---- @field entry table<NodeId, NodeId> the snapshot taken on entry of each parameter the body assigns, as a Var term
+--- @field entry table<NodeId, NodeId> the entry snapshot of each assigned or `---@move` parameter, as a Var term
 
 --- A spec function's declarations: the FunDecl that stands for it, and the constant that guards its
 --- axioms. Only a recursive one takes fuel, its FunDecl's first parameter.

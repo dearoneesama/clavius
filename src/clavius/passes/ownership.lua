@@ -38,8 +38,8 @@ local typetab = require 'clavius.ir.typetab'
 --- @field param boolean whether the path starts at a parameter
 --- @field mut boolean whether that parameter is `---@mut`
 
---- A table value that exec code moves to another place: a value stored in a field or a local, or
---- returned.
+--- A table value that exec code moves to another place: a value stored in a field or a local, passed to
+--- a `---@move` parameter, or returned.
 --- @class TableMove
 --- @field node NodeId the value
 --- @field root NodeId the statement or condition it is in
@@ -57,7 +57,7 @@ local typetab = require 'clavius.ir.typetab'
 --- @field tt TypeTab
 --- @field live Liveness
 --- @field aliased NodeId[] the Binders of the aliases, in node order
---- @field moves TableMove[] the tables that exec code stores or returns
+--- @field moves TableMove[] the tables that exec code moves
 --- @field out Ownership
 --- @field diags Diag[]
 
@@ -139,14 +139,15 @@ local function is_prefix(a, b, strict)
     return true
 end
 
---- Returns whether the Binder `binder` is a parameter of its function, and whether it is a `---@mut` one.
+--- Returns whether the Binder `binder` is a parameter that its function is lent, and whether it is a
+--- `---@mut` one. A `---@move` parameter isn't lent.
 --- @param st OwnershipState
 --- @param binder NodeId
 --- @return boolean param
 --- @return boolean mut
 local function param_mode(st, binder)
     local fn = st.src.nodes[st.idx.parent[binder]]
-    if fn.tag ~= 'Function' then
+    if fn.tag ~= 'Function' or st.res.move[binder] then
         return false, false
     end
     return true, st.res.mut[binder] == true
@@ -281,6 +282,40 @@ local function table_used(st, after, binder)
     return false
 end
 
+--- Returns whether the code under `id` reads a place that shares a table with the one at `path`,
+--- leaving out the subtrees in `skip`.
+--- @param st OwnershipState
+--- @param id NodeId
+--- @param path FieldPath
+--- @param skip table<NodeId, boolean>
+--- @decrease id
+--- @return boolean
+local function reads_place(st, id, path, skip)
+    if skip[id] then
+        return false
+    end
+    local n = st.src.nodes[id]
+    if n.tag == 'Id' then
+        -- the whole place that the read names, as in `t.q.on`
+        local top = id
+        local up = st.idx.parent[top]
+        while up ~= 0 and (st.src.nodes[up].tag == 'Paren' or (st.src.nodes[up].tag == 'Index' and M.path_of(st, up) ~= nil)) do
+            top = up
+            up = st.idx.parent[top]
+        end
+        local read = M.path_of(st, top)
+        if read ~= nil and overlap(read, path) then
+            return true
+        end
+    end
+    for _, kid in ipairs(source_nodes.children(n)) do
+        if reads_place(st, kid, path, skip) then
+            return true
+        end
+    end
+    return false
+end
+
 --- Checks that a table that exec code moves leaves its old place: the local isn't used afterwards, and
 --- a field is replaced by the same assignment or its local isn't used afterwards. A parameter's caller
 --- still uses it.
@@ -301,6 +336,25 @@ local function check_move(st, m)
         report(st, 'E-ownership', m.node, 'use-after-move')
     elseif #path.steps > 0 and (v.param or table_used(st, st.live.after[m.root], path.root)) and not overwrites(st, m.root, path) then
         report(st, 'E-ownership', m.node, 'path-move')
+    elseif st.src.nodes[st.idx.parent[m.node]].tag == 'Call' then
+        -- the callee may write the table before the rest of the statement reads it, but after the
+        -- call's own arguments; Set's targets are not reads
+        -- conservative: a read before the call counts too, as in `q.on and f(q)`
+        local call = st.src.nodes[st.idx.parent[m.node]] --[[@as SrcCall]]
+        --- @type table<NodeId, boolean>
+        local skip = {}
+        for _, a in ipairs(call.args) do
+            skip[a] = true
+        end
+        local around = st.src.nodes[m.root]
+        if around.tag == 'Set' then
+            for _, t in ipairs(around.targets) do
+                skip[t] = true
+            end
+        end
+        if reads_place(st, m.root, path, skip) then
+            report(st, 'E-ownership', m.node, 'use-after-move')
+        end
     end
 end
 
@@ -313,6 +367,8 @@ end
 local function check_moves_together(st, root, moves)
     --- @type FieldPath[]
     local paths = {}
+    --- @type NodeId[]
+    local moved = {} -- the value of each of `paths`
     for _, m in ipairs(moves) do
         local path = M.path_of(st, m.node)
         if path ~= nil then
@@ -323,6 +379,7 @@ local function check_moves_together(st, root, moves)
                 end
             end
             paths[#paths + 1] = path
+            moved[#moved + 1] = m.node
         end
     end
     local n = st.src.nodes[root]
@@ -336,11 +393,14 @@ local function check_moves_together(st, root, moves)
     mut_args(st, root, writes)
     for _, w in ipairs(writes) do
         local written = M.path_of(st, w)
+        local above = st.idx.parent[w]
         if written ~= nil then
-            for _, path in ipairs(paths) do
+            for i, path in ipairs(paths) do
                 -- a target that replaces the moved table, or a table holding it, is how a field's table moves
-                local replaces = n.tag == 'Set' and st.src.nodes[st.idx.parent[w]].tag == 'Set' and is_prefix(written, path, false)
-                if overlap(written, path) and not replaces then
+                local replaces = n.tag == 'Set' and st.src.nodes[above].tag == 'Set' and is_prefix(written, path, false)
+                -- an argument that shares a table with a moved one of the same call is `call-overlap`'s
+                local same_call = st.src.nodes[above].tag == 'Call' and above == st.idx.parent[moved[i]]
+                if overlap(written, path) and not replaces and not same_call then
                     report(st, 'E-ownership', w, 'moved-write')
                     break
                 end
@@ -502,8 +562,12 @@ local function check_call(st, id)
     for i, a in ipairs(n.args) do
         local _, mut = param_mode(st, fn.params[i])
         local v = value_of(st, a)
-        muts[i] = mut
+        -- a moved argument is the callee's, so nothing else of the call may share it either
+        muts[i] = mut or st.res.move[fn.params[i]] == true
         paths[i] = is_table(st, a) and v.path or false
+        if st.res.move[fn.params[i]] then
+            add_move(st, a, false)
+        end
         if mut and v.path == nil then
             report(st, 'E-ownership', a, 'mut-arg')
         elseif mut and v.param and not v.mut then
@@ -565,6 +629,12 @@ function M.run(src, idx, res, typeinfo, tt, live)
             check_set(st, id)
         end
     end
+    for _, id in ipairs(idx.by_tag.Call or {}) do
+        local op = typeinfo.ops[id]
+        if is_exec(st, id) and op ~= nil and op.op == 'call' then
+            check_call(st, id)
+        end
+    end
     for _, id in ipairs(idx.by_tag.TableField or {}) do -- constructor fields
         local n = src.nodes[id] --[[@as SrcTableField]]
         if is_exec(st, id) then
@@ -592,12 +662,6 @@ function M.run(src, idx, res, typeinfo, tt, live)
     end
     for _, root in ipairs(roots_moved) do
         check_moves_together(st, root, by_root[root])
-    end
-    for _, id in ipairs(idx.by_tag.Call or {}) do
-        local op = typeinfo.ops[id]
-        if is_exec(st, id) and op ~= nil and op.op == 'call' then
-            check_call(st, id)
-        end
     end
     for _, id in ipairs(idx.by_tag.BinOp or {}) do
         local n = src.nodes[id] --[[@as SrcBinOp]]

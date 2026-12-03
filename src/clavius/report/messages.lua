@@ -100,6 +100,8 @@ local PHRASES = {
     ['repeated-class'] = 'another class already has this name',
     ['repeated-field'] = 'this class already has a field of this name',
     ['repeated-mut'] = 'this parameter already has a `---@mut`',
+    ['repeated-move'] = 'this parameter already has a `---@move`',
+    ['mut-move'] = 'a parameter should take one mode: `---@mut` lends the table to write, and `---@move` gives it',
     ['mut-value'] = '`---@mut` should name a parameter that holds a table, which the function writes; a number or boolean is copied',
     ['not-above-statement'] = 'a directive must sit on its own line above a statement',
     ['no-such-param'] = 'no parameter has this name',
@@ -208,7 +210,8 @@ local PHRASES = {
     ['old-place'] = '`old(p)` should be in a `---@post` or a loop invariant',
     -- ownership
     ['borrowed-write'] = 'a write through a parameter without `---@mut`, which the caller lends read-only',
-    ['borrowed-store'] = 'a parameter, or a table in one, stored in a field or a local, while the caller still owns it',
+    ['borrowed-store'] = 'a parameter, or a table in one, stored in a field or a local or passed to a `---@move` parameter, '
+        .. 'while the caller still owns it',
     ['borrowed-return'] = 'a parameter, or a table in one, returned while the caller still owns it',
     ['param-assign'] = "a table parameter assigned another table, which would leave the caller's table as it was",
     ['mut-arg'] = 'a `---@mut` parameter should take a local, a `---@mut` parameter or a field of one, which the call writes',
@@ -216,14 +219,13 @@ local PHRASES = {
     ['alias-assign'] = 'an alias, a table local declared with a table at a path, should not be assigned; keep an index or a field name instead',
     ['alias-write'] = 'this replaces a table that an alias still names, which would keep the old table: '
         .. 'replace it after the alias is last used',
-    ['use-after-move'] = "this moves the local's table to another place, so the local should not be used afterwards",
+    ['use-after-move'] = 'this moves the table to another place, so its old place should not be used afterwards',
     ['path-move'] = 'a table taken from a field should be moved by an assignment that also replaces that field, '
         .. 'as in `x, s.q = s.q, { … }`, or from a local that is not used afterwards, so that it stays in one place',
     ['moved-twice'] = 'a statement should move each table once, and not a table together with one inside it',
     ['moved-write'] = 'this writes a table that the same statement moves to another place',
     ['target-overlap'] = 'an assignment target should not be inside another target, which replaces the table it writes into',
-    ['target-call'] = 'this call may replace the table that a target of the assignment writes into: call it in a statement of its own: '
-        .. 'call it in a statement of its own',
+    ['target-call'] = 'this call may replace the table that a target of the assignment writes into: call it in a statement of its own',
     ['alias-call'] = 'this call may replace a table that an alias still names, which would keep the old table: '
         .. 'pass the alias, or call after the alias is last used',
     ['old-args'] = '`old` should take one `---@mut` parameter: `old(p)`, with its fields written `old(p).f`',

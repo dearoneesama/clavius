@@ -427,7 +427,7 @@ function M.call(b, id, out)
             assumed = assumed or assumes
             olds[p] = subst[p]
             subst[p] = new
-        else
+        elseif not b.res.move[p] then
             lends = lends or typetab.is_struct(b.tt, b.typeinfo.types[p])
         end
     end

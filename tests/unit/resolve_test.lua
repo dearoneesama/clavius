@@ -263,6 +263,30 @@ describe('resolve', function()
         )
     end)
 
+    it('checks `---@move`: one for a parameter, never with `---@mut`', function()
+        markers.expect_diags(
+            'resolve',
+            [=[
+            ---@clavius begin
+            ---@class P
+            ---@field x integer
+
+            ---@param p P
+            ---@param q P
+            ---@move p
+            ---@move p
+            --! E-misplaced-directive
+            ---@move z
+            --! E-misplaced-directive
+            ---@mut q
+            ---@move q
+            --! E-misplaced-directive
+            local function f(p, q) end
+            ---@clavius end
+            ]=]
+        )
+    end)
+
     it('checks `---@mut`, and lets `old` take a `---@mut` parameter in a `---@post` or an invariant', function()
         markers.expect_diags(
             'resolve',
@@ -348,7 +372,7 @@ describe('resolve', function()
             --! E-misplaced-directive
             ---@return integer x
             --! E-misplaced-directive
-            ---@move x
+            ---@frozen x
             --! E-unsupported-directive
             local function f(x) return x end
             ---@clavius
