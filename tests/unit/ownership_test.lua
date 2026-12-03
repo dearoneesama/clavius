@@ -32,7 +32,7 @@ describe('ownership', function()
         ]=])
     end)
 
-    it('never replaces a table parameter, and assigns a table local only a fresh table', function()
+    it('never replaces a table parameter', function()
         markers.expect_diags('ownership', CLASSES .. [=[
             ---@clavius begin
             ---@return P
@@ -49,10 +49,6 @@ describe('ownership', function()
                 local c = make()
                 c = make()
                 c = { x = 1, q = { on = true }, r = { on = true } }
-                ---@type Q
-                local d = { on = true }
-                d = c.q --! E-unsupported-feature
-                d = a.q --! E-unsupported-feature
                 local x = a.q.on
             end
             ---@clavius end
@@ -198,25 +194,209 @@ describe('ownership', function()
         ]=])
     end)
 
-    it('stores only fresh tables, and never a parameter or a table in one', function()
+    it("moves no parameter's table, and one in a field of a `---@mut` one only by replacing the field", function()
         markers.expect_diags('ownership', CLASSES .. [=[
             ---@clavius begin
             ---@param a P
+            ---@param b P
             ---@param q Q
             ---@mut a
-            local function f(a, q)
+            local function f(a, b, q)
                 a.q = { on = true }
                 a.q = q --! E-ownership
-                a.q = a.q --! E-ownership
+                a.r = a.q --! E-ownership
+                a.q = a.q
                 ---@type Q
                 local r = { on = false }
-                a.q = r --! E-unsupported-feature
+                r = q --! E-ownership
+                r = b.q --! E-ownership
+                r, a.q = a.q, { on = true }
+                r, b.q = b.q, { on = true } --! E-ownership E-ownership
                 ---@type P
                 local c = { x = 1, q = q, r = { on = true } } --! E-ownership
+                local s = q
+                local t = a.q
                 ---@type P
-                local d = { x = 1, q = r, r = { on = true } } --! E-unsupported-feature
+                local w = { x = 1, q = { on = true }, r = { on = true } }
+                w = a --! E-ownership
+            end
+
+            ---@param a P
+            ---@return P
+            ---@mut a
+            local function g(a)
+                return { x = 1, q = a.q, r = { on = true } } --! E-ownership
+            end
+
+            ---@param a P
+            ---@mut a
+            local function h(a)
+                ---@type Q
+                local r = { on = false }
+                r = a.q --! E-ownership
+            end
+            ---@clavius end
+        ]=])
+    end)
+
+    it("moves a local's table only when the local isn't used afterwards", function()
+        markers.expect_diags('ownership', CLASSES .. [=[
+            ---@clavius begin
+            ---@return P
+            local function make()
+                return { x = 1, q = { on = true }, r = { on = true } }
+            end
+
+            ---@param a P
+            ---@param n integer
+            ---@mut a
+            local function f(a, n)
+                ---@type Q
+                local t = { on = true }
+                a.q = t
+                ---@type Q
+                local u = { on = true }
+                a.r = u --! E-ownership
+                local on = u.on
+                ---@type Q
+                local v = { on = true }
                 ---@type P
-                local e = { x = 1, q = d.q, r = { on = true } } --! E-unsupported-feature
+                local c = { x = 1, q = v, r = { on = true } }
+                ---@type Q
+                local w = { on = true }
+                if n > 0 then
+                    a.q = w
+                else
+                    w.on = false
+                end
+                ---@type Q
+                local y = { on = true }
+                ---@decrease n
+                while n > 0 do
+                    a.q = y --! E-ownership
+                    n = n - 1
+                end
+                ---@type Q
+                local z = { on = true }
+                ---@decrease -n
+                while n < 0 do
+                    a.q = z
+                    z = { on = false }
+                    n = n + 1
+                end
+                local d = make()
+                local dq = d.q
+                local e = make()
+                e = d --! E-ownership
+                local off = dq.on
+                local s1 = make()
+                local s2 = make()
+                s1, s2 = s2, s1
+                a.x = s1.x + s2.x
+            end
+            ---@clavius end
+        ]=])
+    end)
+
+    it("moves a table from a local's field only when the same assignment replaces it, or the local isn't used afterwards", function()
+        markers.expect_diags('ownership', CLASSES .. [=[
+            ---@clavius begin
+            ---@return P
+            local function make()
+                return { x = 1, q = { on = true }, r = { on = true } }
+            end
+
+            ---@param a P
+            ---@mut a
+            local function f(a)
+                local c = make()
+                ---@type Q
+                local x = { on = true }
+                x = c.q --! E-ownership
+                x, c.q = c.q, { on = false }
+                c.q, c.r = c.r, c.q
+                x, c = c.q, make()
+                a.q, c.q = c.q, { on = true }
+                local p = c.r
+                a.r = p --! E-ownership
+                ---@type P
+                local d = { x = 1, q = c.q, r = { on = true } } --! E-ownership
+                c.x = 2
+            end
+
+            ---@param a P
+            ---@param n integer
+            ---@mut a
+            local function k(a, n)
+                local c = make()
+                a.q = c.q
+                local d = make()
+                local dr = d.r
+                a.r = d.q --! E-ownership
+                local on = dr.on
+                local e = make()
+                ---@decrease n
+                while n > 0 do
+                    a.q = e.q --! E-ownership
+                    n = n - 1
+                end
+            end
+
+            ---@return Q
+            local function g()
+                local c = make()
+                return c.q
+            end
+
+            ---@return P
+            local function h()
+                local c = make()
+                return { x = 1, q = c.q, r = c.r }
+            end
+            ---@clavius end
+        ]=])
+    end)
+
+    it('moves each table once in a statement, and writes none that it moves', function()
+        markers.expect_diags('ownership', CLASSES .. [=[
+            ---@clavius begin
+            ---@return P
+            local function make()
+                return { x = 1, q = { on = true }, r = { on = true } }
+            end
+
+            ---@param q Q
+            ---@return Q
+            ---@mut q
+            local function touch(q)
+                return { on = q.on }
+            end
+
+            ---@param a P
+            ---@mut a
+            local function f(a)
+                ---@type Q
+                local t = { on = true }
+                a.q, a.r = t, t --! E-ownership
+                local c = make()
+                ---@type Q
+                local x = { on = true }
+                ---@type Q
+                local y = { on = true }
+                x, y, c.q = c.q, c.q, { on = true } --! E-ownership
+                local e = make()
+                local holder = make()
+                holder, x, e = e, e.q, make() --! E-ownership
+                ---@type Q
+                local u = { on = true }
+                a.q, u.on = u, false --! E-ownership
+                ---@type Q
+                local w = { on = true }
+                a.r, x = w, touch(w) --! E-ownership
+                ---@type Q
+                local z = { on = true }
+                ---@type P
+                local g = { x = 1, q = z, r = touch(a.r) }
             end
             ---@clavius end
         ]=])

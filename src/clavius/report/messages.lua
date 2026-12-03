@@ -146,8 +146,6 @@ local PHRASES = {
     ['return-outside-function'] = '`return` outside a function',
     ['multiple-returns'] = 'more than one return value',
     ['clause-table'] = 'a table constructor in a contract, a loop annotation or a measure',
-    ['table-alias'] = "a table local assigned another local's table, a parameter's or a field's",
-    ['table-store'] = "a table local's or field's table stored in another table",
     ['table-eq'] = '`==` and `~=` on tables in exec code',
     ['write-target'] = 'an assignment to a field of anything but a local or a field of one',
     ['untyped-table'] = 'a table constructor with no class to take from a `---@type`, a parameter, a field or a return',
@@ -210,7 +208,7 @@ local PHRASES = {
     ['old-place'] = '`old(p)` should be in a `---@post` or a loop invariant',
     -- ownership
     ['borrowed-write'] = 'a write through a parameter without `---@mut`, which the caller lends read-only',
-    ['borrowed-store'] = 'a parameter, or a table in one, stored in another table, while the caller still owns it',
+    ['borrowed-store'] = 'a parameter, or a table in one, stored in a field or a local, while the caller still owns it',
     ['borrowed-return'] = 'a parameter, or a table in one, returned while the caller still owns it',
     ['param-assign'] = "a table parameter assigned another table, which would leave the caller's table as it was",
     ['mut-arg'] = 'a `---@mut` parameter should take a local, a `---@mut` parameter or a field of one, which the call writes',
@@ -218,6 +216,11 @@ local PHRASES = {
     ['alias-assign'] = 'an alias, a table local declared with a table at a path, should not be assigned; keep an index or a field name instead',
     ['alias-write'] = 'this replaces a table that an alias still names, which would keep the old table: '
         .. 'replace it after the alias is last used',
+    ['use-after-move'] = "this moves the local's table to another place, so the local should not be used afterwards",
+    ['path-move'] = 'a table taken from a field should be moved by an assignment that also replaces that field, '
+        .. 'as in `x, s.q = s.q, { … }`, or from a local that is not used afterwards, so that it stays in one place',
+    ['moved-twice'] = 'a statement should move each table once, and not a table together with one inside it',
+    ['moved-write'] = 'this writes a table that the same statement moves to another place',
     ['target-overlap'] = 'an assignment target should not be inside another target, which replaces the table it writes into',
     ['target-call'] = 'this call may replace the table that a target of the assignment writes into: call it in a statement of its own: '
         .. 'call it in a statement of its own',

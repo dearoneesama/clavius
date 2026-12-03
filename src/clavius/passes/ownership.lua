@@ -3,7 +3,9 @@
 -- `---@mut`, and never stores, returns or replaces. A `---@mut` argument is a place that the caller
 -- may write, and shares no table with another argument. A table local declared with a table at a path
 -- is an alias of that path: it reads and writes the table there, and the path keeps naming that table
--- until the alias's last use.
+-- until the alias's last use. Storing or returning a table moves it, so its old place must not hold it
+-- afterwards: a local is no longer used, and a field is replaced by the same assignment or its local
+-- is no longer used.
 --
 --   ---@param a P
 --   ---@param b P
@@ -15,6 +17,7 @@
 --       local q = a.q -- `q` is an alias of `a.q`
 --       a.q = { on = true } -- rejected: `q` is read below, and would keep the old table
 --       q.on = true   -- writes `a.q.on`
+--       a.q, a.r = a.r, a.q -- swaps two tables
 --       return b      -- rejected: the caller still owns `b`
 --   end
 --
@@ -35,6 +38,13 @@ local typetab = require 'clavius.ir.typetab'
 --- @field param boolean whether the path starts at a parameter
 --- @field mut boolean whether that parameter is `---@mut`
 
+--- A table value that exec code moves to another place: a value stored in a field or a local, or
+--- returned.
+--- @class TableMove
+--- @field node NodeId the value
+--- @field root NodeId the statement or condition it is in
+--- @field returned boolean whether it is the value of a `return`
+
 --- @class Ownership
 --- @field paths table<NodeId, FieldPath> the place that each assignment target in marked code names, and each argument of a `---@mut` parameter in exec code
 --- @field aliases table<NodeId, FieldPath> the path that each alias in exec code names, by its Binder
@@ -47,6 +57,7 @@ local typetab = require 'clavius.ir.typetab'
 --- @field tt TypeTab
 --- @field live Liveness
 --- @field aliased NodeId[] the Binders of the aliases, in node order
+--- @field moves TableMove[] the tables that exec code stores or returns
 --- @field out Ownership
 --- @field diags Diag[]
 
@@ -191,6 +202,14 @@ local function reads_binder(st, id, binder, skip)
     return false
 end
 
+--- Returns whether one path is a prefix of the other, or both are the same: then they share a table.
+--- @param a FieldPath
+--- @param b FieldPath
+--- @return boolean
+local function overlap(a, b)
+    return is_prefix(a, b, false) or is_prefix(b, a, false)
+end
+
 --- Adds the calls under `id` that pass a `---@mut` argument to `out`, as their arguments' nodes.
 --- @param st OwnershipState
 --- @param id NodeId
@@ -214,16 +233,119 @@ local function mut_args(st, id, out)
     end
 end
 
---- Checks a table that a constructor's field or an assignment to a field stores, which must be fresh.
+--- Records a table that exec code moves, if the value is one.
 --- @param st OwnershipState
 --- @param id NodeId the value
+--- @param returned boolean
 --- @mut st
-local function check_store(st, id)
-    local v = value_of(st, id)
-    if v.param then
-        report(st, 'E-ownership', id, 'borrowed-store')
-    elseif v.path ~= nil then
-        report(st, 'E-unsupported-feature', id, 'table-store')
+local function add_move(st, id, returned)
+    if is_table(st, id) then
+        st.moves[#st.moves + 1] = { node = id, root = live_root(st, id), returned = returned }
+    end
+end
+
+--- Returns whether the assignment `root` replaces the place at `path`, or a table that holds it.
+--- @param st OwnershipState
+--- @param root NodeId
+--- @param path FieldPath
+--- @return boolean
+local function overwrites(st, root, path)
+    local n = st.src.nodes[root]
+    if n.tag ~= 'Set' then
+        return false
+    end
+    for _, t in ipairs(n.targets) do
+        local target = st.out.paths[t]
+        if target ~= nil and is_prefix(target, path, false) then
+            return true
+        end
+    end
+    return false
+end
+
+--- Returns whether code after a node may still use the table of the local `binder`: through the
+--- local, or through an alias of a path from it.
+--- @param st OwnershipState
+--- @param after LiveSet what is live after the node
+--- @param binder NodeId
+--- @return boolean
+local function table_used(st, after, binder)
+    if after[binder] then
+        return true
+    end
+    for _, alias in ipairs(st.aliased) do
+        if after[alias] and st.out.aliases[alias].root == binder then
+            return true
+        end
+    end
+    return false
+end
+
+--- Checks that a table that exec code moves leaves its old place: the local isn't used afterwards, and
+--- a field is replaced by the same assignment or its local isn't used afterwards. A parameter's caller
+--- still uses it.
+--- @param st OwnershipState
+--- @param m TableMove
+--- @mut st
+local function check_move(st, m)
+    local v = value_of(st, m.node)
+    local path = v.path
+    local returning = st.src.nodes[m.root].tag == 'Return'
+    if path == nil then
+        return
+    elseif v.param and m.returned then
+        report(st, 'E-ownership', m.node, 'borrowed-return')
+    elseif v.param and (#path.steps == 0 or not v.mut or returning) then
+        report(st, 'E-ownership', m.node, 'borrowed-store')
+    elseif #path.steps == 0 and table_used(st, st.live.after[m.root], path.root) and not overwrites(st, m.root, path) then
+        report(st, 'E-ownership', m.node, 'use-after-move')
+    elseif #path.steps > 0 and (v.param or table_used(st, st.live.after[m.root], path.root)) and not overwrites(st, m.root, path) then
+        report(st, 'E-ownership', m.node, 'path-move')
+    end
+end
+
+--- Checks the moves of one statement or condition: each table moves once, and nothing in it writes a
+--- table that moves.
+--- @param st OwnershipState
+--- @param root NodeId
+--- @param moves TableMove[] its moves
+--- @mut st
+local function check_moves_together(st, root, moves)
+    --- @type FieldPath[]
+    local paths = {}
+    for _, m in ipairs(moves) do
+        local path = M.path_of(st, m.node)
+        if path ~= nil then
+            for _, other in ipairs(paths) do
+                if overlap(path, other) then
+                    report(st, 'E-ownership', m.node, 'moved-twice')
+                    break
+                end
+            end
+            paths[#paths + 1] = path
+        end
+    end
+    local n = st.src.nodes[root]
+    --- @type NodeId[]
+    local writes = {}
+    if n.tag == 'Set' then
+        for _, t in ipairs(n.targets) do
+            writes[#writes + 1] = t
+        end
+    end
+    mut_args(st, root, writes)
+    for _, w in ipairs(writes) do
+        local written = M.path_of(st, w)
+        if written ~= nil then
+            for _, path in ipairs(paths) do
+                -- a target that replaces the moved table, or a table holding it, is how a field's table moves
+                local replaces = n.tag == 'Set' and st.src.nodes[st.idx.parent[w]].tag == 'Set' and is_prefix(written, path, false)
+                if overlap(written, path) and not replaces then
+                    report(st, 'E-ownership', w, 'moved-write')
+                    break
+                end
+            end
+        end
     end
 end
 
@@ -288,7 +410,7 @@ local function check_targets(st, id)
 end
 
 --- Checks an assignment: a field is written only through a local or a `---@mut` parameter, a table
---- parameter is never replaced, an alias is never assigned, and a table local takes only a fresh table.
+--- parameter is never replaced, and an alias is never assigned. Records the tables that it moves.
 --- @param st OwnershipState
 --- @param id NodeId
 --- @mut st
@@ -306,10 +428,8 @@ local function check_set(st, id)
         elseif is_table(st, t) and target.param and #assert(target.path).steps == 0 then
             -- the caller's table would stay as it was, while the function's model of it changed
             report(st, 'E-ownership', t, 'param-assign')
-        elseif v ~= nil and is_table(st, v) and st.src.nodes[t].tag == 'Index' then
-            check_store(st, v)
-        elseif v ~= nil and is_table(st, v) and value_of(st, v).path ~= nil then
-            report(st, 'E-unsupported-feature', v, 'table-alias')
+        elseif v ~= nil then
+            add_move(st, v, false)
         end
         if decl == nil or st.out.aliases[decl] == nil then
             check_alias_writes(st, id, t)
@@ -331,14 +451,6 @@ local function find_aliases(st, id)
             st.aliased[#st.aliased + 1] = n.names[i]
         end
     end
-end
-
---- Returns whether one path is a prefix of the other, or both are the same: then they share a table.
---- @param a FieldPath
---- @param b FieldPath
---- @return boolean
-local function overlap(a, b)
-    return is_prefix(a, b, false) or is_prefix(b, a, false)
 end
 
 --- Checks that the `---@mut` argument `a` of the call `id` replaces no table that a live alias names: one
@@ -432,6 +544,7 @@ function M.run(src, idx, res, typeinfo, tt, live)
         tt = tt,
         live = live,
         aliased = {},
+        moves = {},
         out = { paths = {}, aliases = {} },
         diags = {},
     }
@@ -454,15 +567,31 @@ function M.run(src, idx, res, typeinfo, tt, live)
     end
     for _, id in ipairs(idx.by_tag.TableField or {}) do -- constructor fields
         local n = src.nodes[id] --[[@as SrcTableField]]
-        if is_exec(st, id) and is_table(st, n.value) then
-            check_store(st, n.value)
+        if is_exec(st, id) then
+            add_move(st, n.value, false)
         end
     end
     for _, id in ipairs(idx.by_tag.Return or {}) do
         local v = (src.nodes[id] --[[@as SrcReturn]]).values[1]
-        if is_exec(st, id) and v ~= nil and is_table(st, v) and value_of(st, v).param then
-            report(st, 'E-ownership', v, 'borrowed-return')
+        if is_exec(st, id) and v ~= nil then
+            add_move(st, v, true)
         end
+    end
+    --- @type table<NodeId, TableMove[]>
+    local by_root = {}
+    --- @type NodeId[]
+    local roots_moved = {}
+    for _, m in ipairs(st.moves) do
+        check_move(st, m)
+        if by_root[m.root] == nil then
+            by_root[m.root] = {}
+            roots_moved[#roots_moved + 1] = m.root
+        end
+        local list = by_root[m.root]
+        list[#list + 1] = m
+    end
+    for _, root in ipairs(roots_moved) do
+        check_moves_together(st, root, by_root[root])
     end
     for _, id in ipairs(idx.by_tag.Call or {}) do
         local op = typeinfo.ops[id]
