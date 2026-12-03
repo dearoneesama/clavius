@@ -48,6 +48,7 @@ local typetab = require 'clavius.ir.typetab'
 --- @class Ownership
 --- @field paths table<NodeId, FieldPath> the place that each assignment target in marked code names, and each argument of a `---@mut` parameter in exec code
 --- @field aliases table<NodeId, FieldPath> the path that each alias in exec code names, by its Binder
+--- @field same table<NodeId, boolean> whether the operands of each exec `==` and `~=` on tables are one table
 
 --- @class OwnershipState
 --- @field src SrcArena
@@ -137,6 +138,14 @@ local function is_prefix(a, b, strict)
         end
     end
     return true
+end
+
+--- Returns whether two paths name the same place.
+--- @param a FieldPath
+--- @param b FieldPath
+--- @return boolean
+local function same_path(a, b)
+    return #a.steps == #b.steps and is_prefix(a, b, false)
 end
 
 --- Returns whether the Binder `binder` is a parameter that its function is lent, and whether it is a
@@ -439,8 +448,7 @@ local function check_targets(st, id)
         local b = st.out.paths[t]
         for i = 1, j - 1 do
             local a = st.out.paths[n.targets[i]]
-            local fields = st.src.nodes[t].tag == 'Index' or st.src.nodes[n.targets[i]].tag == 'Index'
-            if a ~= nil and b ~= nil and #a.steps == #b.steps and is_prefix(a, b, false) and fields then
+            if a ~= nil and b ~= nil and same_path(a, b) then
                 report(st, 'E-unsupported-feature', t, 'repeated-target')
                 break
             elseif a ~= nil and b ~= nil and (is_prefix(a, b, true) or is_prefix(b, a, true)) then
@@ -589,6 +597,27 @@ local function check_call(st, id)
     end
 end
 
+--- Decides whether the operands of a table `==` or `~=` are the same table: whether they are at the
+--- same path.
+--- @param st OwnershipState
+--- @param id NodeId
+--- @param n SrcBinOp
+--- @mut st
+local function check_eq(st, id, n)
+    local l = value_of(st, n.lhs)
+    local r = value_of(st, n.rhs)
+    if l.path == nil or r.path == nil then
+        st.out.same[id] = false
+    elseif l.path.root == r.path.root then
+        st.out.same[id] = same_path(l.path, r.path)
+    elseif l.param and not l.mut and r.param and not r.mut then
+        -- a caller may pass one table as both
+        report(st, 'E-ownership', id, 'borrowed-eq')
+    else
+        st.out.same[id] = false
+    end
+end
+
 --- Checks the table rules in exec code, and finds the places that marked code writes.
 --- @param src SrcArena
 --- @param idx NodeIndex
@@ -609,7 +638,7 @@ function M.run(src, idx, res, typeinfo, tt, live)
         live = live,
         aliased = {},
         moves = {},
-        out = { paths = {}, aliases = {} },
+        out = { paths = {}, aliases = {}, same = {} },
         diags = {},
     }
     -- an alias's value is at a path that names no alias declared after it
@@ -666,7 +695,7 @@ function M.run(src, idx, res, typeinfo, tt, live)
     for _, id in ipairs(idx.by_tag.BinOp or {}) do
         local n = src.nodes[id] --[[@as SrcBinOp]]
         if is_exec(st, id) and (n.op == 'eq' or n.op == 'ne') and is_table(st, n.lhs) then
-            report(st, 'E-unsupported-feature', id, 'table-eq')
+            check_eq(st, id, n)
         end
     end
     return st.out, st.diags

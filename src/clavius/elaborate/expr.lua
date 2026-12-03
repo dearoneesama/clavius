@@ -658,6 +658,12 @@ function M.lower(b, id, out)
         return short_circuit(b, id, connective, n.lhs, n.rhs, out)
     elseif n.tag == 'BinOp' and op ~= nil and op.op == 'int.mod' then
         return mod(b, id, n, out)
+    elseif n.tag == 'BinOp' and b.own.same[id] ~= nil then
+        -- exec code compares tables by identity, which ownership decided; the operands are evaluated
+        -- for what their calls do
+        M.lower(b, n.lhs, out)
+        M.lower(b, n.rhs, out)
+        return builder.add(b, { tag = 'Bool', value = b.own.same[id] == (n.op == 'eq') }, id)
     elseif n.tag == 'BinOp' then
         local l = M.settle(b, { n.lhs, n.rhs }, 1, M.lower(b, n.lhs, out), out)
         local r = M.lower(b, n.rhs, out)

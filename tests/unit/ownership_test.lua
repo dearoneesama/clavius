@@ -633,7 +633,7 @@ describe('ownership', function()
         ]=])
     end)
 
-    it('takes tables in assignments of several names, and rejects `==` on tables in exec code only', function()
+    it('takes tables in assignments of several names, and compares tables in exec code unless both are lent read-only', function()
         markers.expect_diags('ownership', CLASSES .. [=[
             ---@clavius begin
             ---@return Q
@@ -643,15 +643,23 @@ describe('ownership', function()
 
             ---@param a P
             ---@param b P
+            ---@param m P
             ---@post a == b or a ~= b
-            local function f(a, b)
+            ---@mut m
+            local function f(a, b, m)
                 local c, d = make(), make()
                 ---@type Q
                 local e = make()
                 local g = 1
                 e, g = make(), 2
-                local h = a == b --! E-unsupported-feature
-                h = a ~= b --! E-unsupported-feature
+                local h = a == b --! E-ownership
+                h = a ~= b --! E-ownership
+                h = a.q == b.q --! E-ownership
+                h = a.q == a.r
+                h = c == d
+                h = e == a.q
+                h = m == a
+                h = make() == a.q
                 local i = a.x == b.x
                 ---@assert a == b
             end

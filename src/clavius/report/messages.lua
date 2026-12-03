@@ -148,7 +148,6 @@ local PHRASES = {
     ['return-outside-function'] = '`return` outside a function',
     ['multiple-returns'] = 'more than one return value',
     ['clause-table'] = 'a table constructor in a contract, a loop annotation or a measure',
-    ['table-eq'] = '`==` and `~=` on tables in exec code',
     ['write-target'] = 'an assignment to a field of anything but a local or a field of one',
     ['untyped-table'] = 'a table constructor with no class to take from a `---@type`, a parameter, a field or a return',
     ['computed-key'] = 'a table key other than a field name',
@@ -226,6 +225,8 @@ local PHRASES = {
     ['moved-write'] = 'this writes a table that the same statement moves to another place',
     ['target-overlap'] = 'an assignment target should not be inside another target, which replaces the table it writes into',
     ['target-call'] = 'this call may replace the table that a target of the assignment writes into: call it in a statement of its own',
+    ['borrowed-eq'] = '`==` and `~=` should not compare the tables of two parameters lent read-only, '
+        .. 'which a caller may pass as one table: compare an index or an `id` field instead',
     ['alias-call'] = 'this call may replace a table that an alias still names, which would keep the old table: '
         .. 'pass the alias, or call after the alias is last used',
     ['old-args'] = '`old` should take one `---@mut` parameter: `old(p)`, with its fields written `old(p).f`',
