@@ -566,6 +566,22 @@ function M.spec_call(b, id, out)
     return app
 end
 
+--- Returns the term that reads the place at the end of a path.
+--- @param b Builder
+--- @param path FieldPath
+--- @param origin NodeId
+--- @mut b
+--- @return NodeId
+local function path_term(b, path, origin)
+    local t = b.subst[path.root] or builder.add(b, { tag = 'Var', name = builder.name_of(b, path.root) }, origin)
+    local ty = b.typeinfo.types[path.root]
+    for _, step in ipairs(path.steps) do
+        t = builder.add(b, { tag = 'Field', name = coretypes.field(b.tt, ty, step), record = t }, origin)
+        ty = assert(typetab.field(b.tt, ty, step)).type
+    end
+    return t
+end
+
 --- Forward declaration.
 local constructor
 
@@ -597,6 +613,10 @@ function M.lower(b, id, out)
                 return builder.add(b, { tag = 'Bool', value = value }, id)
             end
             return builder.add(b, { tag = 'Int', text = ('%.0f'):format(value) }, id)
+        end
+        local alias = b.own.aliases[decl]
+        if alias ~= nil then
+            return path_term(b, alias, id)
         end
         return builder.add(b, { tag = 'Var', name = builder.name_of(b, id) }, id)
     elseif n.tag == 'Call' and b.res.prelude[id] == 'trigger' then

@@ -524,17 +524,23 @@ function statement(b, id, out)
     elseif (n.tag == 'Local' or n.tag == 'Set') and b.res.prelude[n.values[1]] == 'choose' then
         expr.choose(b, id, out)
     elseif n.tag == 'Local' then
+        --- @type table<integer, NodeId>
         local terms = {}
         for i, v in ipairs(n.values) do
-            terms[i] = expr.settle(b, n.values, i, expr.lower(b, v, out), out)
-            if b.ghost then
-                builder.narrow(b, out, b.typeinfo.types[n.names[i]], b.typeinfo.types[v], terms[i], v)
+            -- an alias reads its path wherever it is used, and that path names no call
+            if b.own.aliases[n.names[i]] == nil then
+                terms[i] = expr.settle(b, n.values, i, expr.lower(b, v, out), out)
+                if b.ghost then
+                    builder.narrow(b, out, b.typeinfo.types[n.names[i]], b.typeinfo.types[v], terms[i], v)
+                end
             end
         end
         -- the names are fresh, so the values can't refer to them. one without a value is read only
         -- after an assignment, which resolve checks
         for i, name in ipairs(n.names) do
-            builder.var(b, builder.name_of(b, name), coretypes.sort(b.tt, b.typeinfo.types[name]), name)
+            if b.own.aliases[name] == nil then
+                builder.var(b, builder.name_of(b, name), coretypes.sort(b.tt, b.typeinfo.types[name]), name)
+            end
             if terms[i] ~= nil then
                 builder.emit(b, out, { tag = 'Assign', target = builder.name_of(b, name), value = terms[i] }, id)
             end

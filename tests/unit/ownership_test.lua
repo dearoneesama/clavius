@@ -32,7 +32,7 @@ describe('ownership', function()
         ]=])
     end)
 
-    it('never replaces a table parameter, and gives a table local only a fresh table', function()
+    it('never replaces a table parameter, and assigns a table local only a fresh table', function()
         markers.expect_diags('ownership', CLASSES .. [=[
             ---@clavius begin
             ---@return P
@@ -49,11 +49,150 @@ describe('ownership', function()
                 local c = make()
                 c = make()
                 c = { x = 1, q = { on = true }, r = { on = true } }
-                local d = c --! E-unsupported-feature
-                local e = a --! E-unsupported-feature
-                local g = a.q --! E-unsupported-feature
-                d = c --! E-unsupported-feature
+                ---@type Q
+                local d = { on = true }
+                d = c.q --! E-unsupported-feature
+                d = a.q --! E-unsupported-feature
                 local x = a.q.on
+            end
+            ---@clavius end
+        ]=])
+    end)
+
+    it('reads and writes through an alias the table at its path', function()
+        markers.expect_diags('ownership', CLASSES .. [=[
+            ---@clavius begin
+            ---@param q Q
+            ---@mut q
+            local function flip(q)
+                q.on = not q.on
+            end
+
+            ---@param a P
+            ---@param b P
+            ---@return Q
+            ---@mut a
+            local function f(a, b)
+                local q = a.q
+                q.on = true
+                flip(q)
+                local r = b.q
+                local on = r.on
+                r.on = on --! E-ownership
+                flip(r) --! E-ownership
+                local s = r
+                if on then
+                    return s --! E-ownership
+                end
+                return q --! E-ownership
+            end
+            ---@clavius end
+        ]=])
+    end)
+
+    it('never assigns an alias', function()
+        markers.expect_diags('ownership', CLASSES .. [=[
+            ---@clavius begin
+            ---@param a P
+            ---@mut a
+            local function f(a)
+                local q = a.q
+                q = a.r --! E-ownership
+                local on = q.on
+                q = { on = on } --! E-ownership
+                ---@type Q
+                local r = { on = true }
+                r = { on = false }
+            end
+            ---@clavius end
+        ]=])
+    end)
+
+    it("replaces no table that a live alias's path names", function()
+        markers.expect_diags('ownership', CLASSES .. [=[
+            ---@clavius begin
+            ---@param a P
+            ---@param n integer
+            ---@mut a
+            local function f(a, n)
+                local q = a.q
+                a.q.on = true
+                a.r = { on = true }
+                a.q = { on = false } --! E-ownership
+                q.on = false
+                a.q = { on = true }
+                ---@type P
+                local c = { x = 1, q = { on = true }, r = { on = true } }
+                local p = c
+                local cq = p.q
+                c = { x = 2, q = { on = true }, r = { on = true } } --! E-ownership
+                c.q = { on = false } --! E-ownership
+                local on = cq.on
+                c = { x = 3, q = { on = on }, r = { on = true } }
+            end
+
+            ---@param a P
+            ---@param n integer
+            ---@mut a
+            local function g(a, n)
+                local q = a.q
+                if n > 0 then
+                    a.q = { on = true }
+                else
+                    q.on = true
+                end
+                local r = a.r
+                ---@decrease n
+                while n > 0 do
+                    r.on = true
+                    a.r = { on = false } --! E-ownership
+                    n = n - 1
+                end
+            end
+            ---@clavius end
+        ]=])
+    end)
+
+    it("calls nothing that may replace a table that a live alias's path names", function()
+        markers.expect_diags('ownership', CLASSES .. [=[
+            ---@clavius begin
+            ---@param p P
+            ---@mut p
+            local function reset(p) end
+
+            ---@param p P
+            ---@return boolean
+            ---@mut p
+            local function check(p)
+                return true
+            end
+
+            ---@param q Q
+            ---@mut q
+            local function flip(q) end
+
+            ---@param p P
+            ---@param q Q
+            ---@mut p
+            local function step(p, q) end
+
+            ---@param a P
+            ---@param b P
+            ---@mut a
+            ---@mut b
+            local function f(a, b)
+                local s = a.q
+                step(a, s) --! E-ownership
+                local q = a.q
+                reset(b)
+                reset(a) --! E-ownership
+                flip(a.q)
+                flip(q)
+                local on = check(a) and q.on --! E-ownership
+                reset(a)
+                local r = a.r
+                local x = check(a) --! E-ownership
+                ---@assert r.on == r.on
             end
             ---@clavius end
         ]=])

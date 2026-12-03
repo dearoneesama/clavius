@@ -11,6 +11,7 @@ local effects = require 'clavius.passes.effects'
 local elaborate = require 'clavius.elaborate'
 local index = require 'clavius.ir.index'
 local interfaces = require 'clavius.passes.interfaces'
+local liveness = require 'clavius.passes.liveness'
 local ownership = require 'clavius.passes.ownership'
 local parse = require 'clavius.syntax.parse'
 local resolve = require 'clavius.passes.resolve'
@@ -46,6 +47,7 @@ local write = require 'clavius.sexpr.write'
 --- @field res Resolution|nil
 --- @field consts Constexprs|nil
 --- @field typeinfo TypeInfo|nil
+--- @field liveness Liveness|nil
 --- @field ownership Ownership|nil
 --- @field effects Effects|nil
 --- @field termination Termination|nil
@@ -160,8 +162,15 @@ end
 
 --- @param c CompilerContext
 --- @return Diag[]
+local function run_liveness(c)
+    c.liveness = liveness.run(c.src, assert(c.index), assert(c.res))
+    return {}
+end
+
+--- @param c CompilerContext
+--- @return Diag[]
 local function run_ownership(c)
-    local result, diags = ownership.run(c.src, assert(c.index), assert(c.res), assert(c.typeinfo), c.typetab)
+    local result, diags = ownership.run(c.src, assert(c.index), assert(c.res), assert(c.typeinfo), c.typetab, assert(c.liveness))
     c.ownership = result
     return diags
 end
@@ -234,6 +243,7 @@ local STAGES = {
     { name = 'constexprs', run = run_constexprs },
     { name = 'assignment', run = run_assignment },
     { name = 'types', run = run_types },
+    { name = 'liveness', run = run_liveness },
     { name = 'ownership', run = run_ownership },
     { name = 'effects', run = run_effects },
     { name = 'termination', run = run_termination },

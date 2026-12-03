@@ -8,6 +8,8 @@
 ---@clavius begin
 ---@param p unsupported.table_alias.P
 local function f(p)
-    local q = p --! E-unsupported-feature
+    ---@type unsupported.table_alias.Q
+    local q = { on = true }
+    q = p.q --! E-unsupported-feature
 end
 ---@clavius end

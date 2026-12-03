@@ -146,7 +146,7 @@ local PHRASES = {
     ['return-outside-function'] = '`return` outside a function',
     ['multiple-returns'] = 'more than one return value',
     ['clause-table'] = 'a table constructor in a contract, a loop annotation or a measure',
-    ['table-alias'] = "a table local that takes another local's table, a parameter's or a field's",
+    ['table-alias'] = "a table local assigned another local's table, a parameter's or a field's",
     ['table-store'] = "a table local's or field's table stored in another table",
     ['table-multiple'] = 'a table in an assignment or `local` of several names',
     ['table-eq'] = '`==` and `~=` on tables in exec code',
@@ -217,6 +217,11 @@ local PHRASES = {
     ['param-assign'] = "a table parameter assigned another table, which would leave the caller's table as it was",
     ['mut-arg'] = 'a `---@mut` parameter should take a local, a `---@mut` parameter or a field of one, which the call writes',
     ['call-overlap'] = 'this argument shares a table with another argument of the same call, and one of the two is `---@mut`',
+    ['alias-assign'] = 'an alias, a table local declared with a table at a path, should not be assigned; keep an index or a field name instead',
+    ['alias-write'] = 'this replaces a table that an alias still names, which would keep the old table: '
+        .. 'replace it after the alias is last used',
+    ['alias-call'] = 'this call may replace a table that an alias still names, which would keep the old table: '
+        .. 'pass the alias, or call after the alias is last used',
     ['old-args'] = '`old` should take one `---@mut` parameter: `old(p)`, with its fields written `old(p).f`',
     ['forall-statement'] = 'a `forall` call should be used as a value: as a statement it does nothing, '
         .. 'and `generalize(function(n) … assert(claim) end)` proves a `forall`',

@@ -145,8 +145,11 @@ program.lua
  types ─────── fill in type information for expressions and declarations
     │
     ▼
- ownership ─── checks that each table has one owner, and is written only through
-    │          mutable parameters
+ liveness ──── finds the locals that later code may still read
+    │
+    ▼
+ ownership ─── checks each table has one owner, aliases are valid, and tables are
+    │          written only through mutable parameters
     ▼
  effects ───── finds locals and fields each loop writes, which its encoding havocs
     │
@@ -162,7 +165,7 @@ program.lua
     ▼
  elaborate ─── converts the Clavius AST into Core IL: an intermediate
     │          representation for command (Assign, Assume, Check, Havoc, etc.)
-    |          sequences and source code mappings.
+    │          sequences and source code mappings.
     ▼
  validate ──── tries to spot inconsistencies in the Core IL
     │

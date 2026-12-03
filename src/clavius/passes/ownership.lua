@@ -1,7 +1,9 @@
 -- The ownership pass: keeps every table that exec code holds at one place in a tree, so that tables
 -- can be values. A caller lends each table parameter, which the function writes only when it is
 -- `---@mut`, and never stores, returns or replaces. A `---@mut` argument is a place that the caller
--- may write, and shares no table with another argument.
+-- may write, and shares no table with another argument. A table local declared with a table at a path
+-- is an alias of that path: it reads and writes the table there, and the path keeps naming that table
+-- until the alias's last use.
 --
 --   ---@param a P
 --   ---@param b P
@@ -10,12 +12,16 @@
 --       a.x = b.x     -- writes through `a`
 --       b.x = 1       -- rejected: `b` is lent read-only
 --       a.q = b.q     -- rejected: `b.q` would be in two places
+--       local q = a.q -- `q` is an alias of `a.q`
+--       a.q = { on = true } -- rejected: `q` is read below, and would keep the old table
+--       q.on = true   -- writes `a.q.on`
 --       return b      -- rejected: the caller still owns `b`
 --   end
 --
 --   f(s, s.q)         -- rejected when `s.q` is a table: `f` writes `s`, which holds it
 
 local diag = require 'clavius.ir.diag'
+local source_nodes = require 'clavius.ir.source_nodes'
 local typetab = require 'clavius.ir.typetab'
 
 --- A place that holds a table or a value: a local or parameter, and the fields from it to the place.
@@ -31,6 +37,7 @@ local typetab = require 'clavius.ir.typetab'
 
 --- @class Ownership
 --- @field paths table<NodeId, FieldPath> the place that each assignment target in marked code names, and each argument of a `---@mut` parameter in exec code
+--- @field aliases table<NodeId, FieldPath> the path that each alias in exec code names, by its Binder
 
 --- @class OwnershipState
 --- @field src SrcArena
@@ -38,6 +45,8 @@ local typetab = require 'clavius.ir.typetab'
 --- @field res Resolution
 --- @field typeinfo TypeInfo
 --- @field tt TypeTab
+--- @field live Liveness
+--- @field aliased NodeId[] the Binders of the aliases, in node order
 --- @field out Ownership
 --- @field diags Diag[]
 
@@ -70,7 +79,8 @@ local function is_table(st, id)
     return ty ~= nil and typetab.is_struct(st.tt, ty)
 end
 
---- Returns the path that an expression names, through fields and parentheses, or nil when it names none.
+--- Returns the path that an expression names, through fields, parentheses and aliases, or nil when it
+--- names none.
 --- @param st OwnershipState
 --- @param id NodeId
 --- @decrease id
@@ -80,7 +90,16 @@ function M.path_of(st, id)
     if n.tag == 'Paren' then
         return M.path_of(st, n.expr)
     elseif n.tag == 'Id' and st.res.decl[id] ~= nil then
-        return { root = st.res.decl[id], steps = {} }
+        local decl = st.res.decl[id]
+        local alias = st.out.aliases[decl]
+        if alias == nil then
+            return { root = decl, steps = {} }
+        end
+        local steps = {}
+        for i, s in ipairs(alias.steps) do
+            steps[i] = s
+        end
+        return { root = alias.root, steps = steps }
     elseif n.tag == 'Index' then
         local key = st.src.nodes[n.key]
         local base = M.path_of(st, n.obj)
@@ -90,6 +109,23 @@ function M.path_of(st, id)
         end
     end
     return nil
+end
+
+--- Returns whether the path `a` is a prefix of `b`, or the same path when `strict` is false.
+--- @param a FieldPath
+--- @param b FieldPath
+--- @param strict boolean
+--- @return boolean
+local function is_prefix(a, b, strict)
+    if a.root ~= b.root or #a.steps > #b.steps or (strict and #a.steps == #b.steps) then
+        return false
+    end
+    for i, s in ipairs(a.steps) do
+        if b.steps[i] ~= s then
+            return false
+        end
+    end
+    return true
 end
 
 --- Returns whether the Binder `binder` is a parameter of its function, and whether it is a `---@mut` one.
@@ -118,6 +154,43 @@ local function value_of(st, id)
     return { path = path, param = param, mut = mut }
 end
 
+--- Returns the node whose liveness covers `id`: the statement it is in, or the condition or bound of a
+--- loop or `if`.
+--- @param st OwnershipState
+--- @param id NodeId
+--- @return NodeId
+local function live_root(st, id)
+    local up = id
+    while st.live.after[up] == nil do
+        up = st.idx.parent[up]
+        assert(up ~= 0, 'ownership: exec code outside every statement')
+    end
+    return up
+end
+
+--- Returns whether the code under `id` reads the Binder `binder`, leaving out the subtrees in `skip`.
+--- @param st OwnershipState
+--- @param id NodeId
+--- @param binder NodeId
+--- @param skip table<NodeId, boolean>
+--- @decrease id
+--- @return boolean
+local function reads_binder(st, id, binder, skip)
+    if skip[id] then
+        return false
+    end
+    local n = st.src.nodes[id]
+    if n.tag == 'Id' and st.res.decl[id] == binder then
+        return true
+    end
+    for _, kid in ipairs(source_nodes.children(n)) do
+        if reads_binder(st, kid, binder, skip) then
+            return true
+        end
+    end
+    return false
+end
+
 --- Checks a table that a constructor's field or an assignment to a field stores, which must be fresh.
 --- @param st OwnershipState
 --- @param id NodeId the value
@@ -131,8 +204,26 @@ local function check_store(st, id)
     end
 end
 
+--- Checks that no alias live after the assignment `id` names a path that its target `t` replaces: the
+--- alias would keep the table that was there.
+--- @param st OwnershipState
+--- @param id NodeId
+--- @param t NodeId
+--- @mut st
+local function check_alias_writes(st, id, t)
+    local target = st.out.paths[t]
+    local after = st.live.after[id]
+    for _, binder in ipairs(st.aliased) do
+        local alias = st.out.aliases[binder]
+        if after[binder] and target ~= nil and is_prefix(target, alias, false) then
+            report(st, 'E-ownership', t, 'alias-write', { binder })
+            return
+        end
+    end
+end
+
 --- Checks an assignment: a field is written only through a local or a `---@mut` parameter, a table
---- parameter is never replaced, and a table local takes only a fresh table.
+--- parameter is never replaced, an alias is never assigned, and a table local takes only a fresh table.
 --- @param st OwnershipState
 --- @param id NodeId
 --- @mut st
@@ -142,8 +233,12 @@ local function check_set(st, id)
     for i, t in ipairs(n.targets) do
         local target = value_of(st, t)
         local v = n.values[i]
+        local decl = st.src.nodes[t].tag == 'Id' and st.res.decl[t] or nil
         tables = tables or is_table(st, t) or (v ~= nil and is_table(st, v))
-        if st.src.nodes[t].tag == 'Index' and target.param and not target.mut then
+        if decl ~= nil and st.out.aliases[decl] ~= nil then
+            -- the alias's path at a later use would depend on which assignment reached it
+            report(st, 'E-ownership', t, 'alias-assign')
+        elseif st.src.nodes[t].tag == 'Index' and target.param and not target.mut then
             report(st, 'E-ownership', t, 'borrowed-write')
         elseif is_table(st, t) and target.param and #assert(target.path).steps == 0 then
             -- the caller's table would stay as it was, while the function's model of it changed
@@ -153,13 +248,31 @@ local function check_set(st, id)
         elseif v ~= nil and is_table(st, v) and value_of(st, v).path ~= nil then
             report(st, 'E-unsupported-feature', v, 'table-alias')
         end
+        if decl == nil or st.out.aliases[decl] == nil then
+            check_alias_writes(st, id, t)
+        end
     end
     if tables and #n.targets > 1 then
         report(st, 'E-unsupported-feature', id, 'table-multiple')
     end
 end
 
---- Checks a `local`: a table local starts as a fresh table.
+--- Records the aliases that a `local` declares: each table local whose value is at a path.
+--- @param st OwnershipState
+--- @param id NodeId
+--- @mut st
+local function find_aliases(st, id)
+    local n = st.src.nodes[id] --[[@as SrcLocal]]
+    for i, v in ipairs(n.values) do
+        local path = is_table(st, v) and M.path_of(st, v) or nil
+        if path ~= nil and n.names[i] ~= nil then
+            st.out.aliases[n.names[i]] = path
+            st.aliased[#st.aliased + 1] = n.names[i]
+        end
+    end
+end
+
+--- Checks a `local`: one of several names holds no table.
 --- @param st OwnershipState
 --- @param id NodeId
 --- @mut st
@@ -167,12 +280,7 @@ local function check_local(st, id)
     local n = st.src.nodes[id] --[[@as SrcLocal]]
     local tables = false
     for _, v in ipairs(n.values) do
-        if is_table(st, v) then
-            tables = true
-            if value_of(st, v).path ~= nil then
-                report(st, 'E-unsupported-feature', v, 'table-alias')
-            end
-        end
+        tables = tables or is_table(st, v)
     end
     if tables and #n.names > 1 then
         report(st, 'E-unsupported-feature', id, 'table-multiple')
@@ -184,15 +292,34 @@ end
 --- @param b FieldPath
 --- @return boolean
 local function overlap(a, b)
-    if a.root ~= b.root then
-        return false
+    return is_prefix(a, b, false) or is_prefix(b, a, false)
+end
+
+--- Checks that the `---@mut` argument `a` of the call `id` replaces no table that a live alias names: one
+--- at a path below the argument's. The callee may write the argument's fields, but not replace it.
+--- @param st OwnershipState
+--- @param id NodeId
+--- @param a NodeId
+--- @mut st
+local function check_alias_calls(st, id, a)
+    local path = st.out.paths[a]
+    local root = live_root(st, id)
+    local after = st.live.after[root]
+    --- @type table<NodeId, boolean>
+    local args = {}
+    local call = st.src.nodes[id] --[[@as SrcCall]]
+    for _, arg in ipairs(call.args) do
+        args[arg] = true
     end
-    for i = 1, math.min(#a.steps, #b.steps) do
-        if a.steps[i] ~= b.steps[i] then
-            return false
+    for _, binder in ipairs(st.aliased) do
+        -- the call's own args are read before the callee runs
+        -- conservative: a read before the call counts too, as in `q.on and f(p)`
+        local used = after[binder] or reads_binder(st, root, binder, args)
+        if used and is_prefix(path, st.out.aliases[binder], true) then
+            report(st, 'E-ownership', a, 'alias-call', { binder })
+            return
         end
     end
-    return true
 end
 
 --- Checks a call's arguments: each one of a `---@mut` parameter is a place that the caller may write,
@@ -218,6 +345,7 @@ local function check_call(st, id)
             report(st, 'E-ownership', a, 'borrowed-write')
         elseif mut then
             st.out.paths[a] = v.path
+            check_alias_calls(st, id, a)
         end
     end
 
@@ -238,11 +366,28 @@ end
 --- @param res Resolution
 --- @param typeinfo TypeInfo
 --- @param tt TypeTab
+--- @param live Liveness
 --- @return Ownership out
 --- @return Diag[] diags
-function M.run(src, idx, res, typeinfo, tt)
+function M.run(src, idx, res, typeinfo, tt, live)
     --- @type OwnershipState
-    local st = { src = src, idx = idx, res = res, typeinfo = typeinfo, tt = tt, out = { paths = {} }, diags = {} }
+    local st = {
+        src = src,
+        idx = idx,
+        res = res,
+        typeinfo = typeinfo,
+        tt = tt,
+        live = live,
+        aliased = {},
+        out = { paths = {}, aliases = {} },
+        diags = {},
+    }
+    -- an alias's value is at a path that names no alias declared after it
+    for _, id in ipairs(idx.by_tag.Local or {}) do
+        if is_exec(st, id) then
+            find_aliases(st, id)
+        end
+    end
     for _, id in ipairs(idx.by_tag.Set or {}) do
         local n = src.nodes[id] --[[@as SrcSet]]
         if idx.unit[id] ~= 0 then
