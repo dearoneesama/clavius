@@ -35,3 +35,11 @@ function host.half(n) end
 ---@extern
 ---@return boolean
 function host.ready() end
+
+-- contracts may use the prelude
+---@extern
+---@param n integer
+---@pre implies(n < 0, n > -10)
+---@post implies(n >= 0, result == n)
+---@return integer
+function host.clamp(n) end

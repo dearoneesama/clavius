@@ -273,32 +273,57 @@ describe('report.profile', function()
         local function h()
             g(1)
         end
+
+        ---@param p Point
+        ---@param s Size
+        local function k(p, s) end
         ---@clavius end
     ]=]
-    local c = driver.run_until('validate', text, 1)
+    -- a class in each of two `---@meta` files, whose predicate's axiom is there
+    local host = stringx.dedent [=[
+        ---@meta
 
-    it('sums the instances of each quantifier over its lowerings and queries, most first', function()
+        ---@class Point
+        ---@field x integer
+    ]=]
+    local geo = stringx.dedent [=[
+        ---@meta
+        ---@class Size
+        ---@field w integer
+    ]=]
+    local metas = { { name = 'host.lua', text = host }, { name = 'geo.lua', text = geo } }
+    local c = driver.run_until('validate', text, 1, metas, 'p.lua')
+
+    it('sums the instances of each quantifier over its lowerings and queries, most first, each in its file', function()
         local runs = {
-            { node = 44, instances = 3, depth = 2 }, -- `g`'s assumed `---@pre`
-            { node = 11, instances = 5, depth = 0 }, -- `f`'s axiom
-            { node = 62, instances = 4, depth = 1 }, -- the `---@pre`, checked in `h`
-            { node = 11, instances = 1, depth = 4 }, -- `f`'s axiom, in another query
+            { node = 79, instances = 3, depth = 2 }, -- `g`'s assumed `---@pre`
+            { node = 45, instances = 5, depth = 0 }, -- `f`'s axiom
+            { node = 97, instances = 4, depth = 1 }, -- the `---@pre`, checked in `h`
+            { node = 45, instances = 1, depth = 4 }, -- `f`'s axiom, in another query
+            { node = 18, instances = 2, depth = 0 }, -- `Point`'s axiom
+            { node = 33, instances = 1, depth = 0 }, -- `Size`'s axiom
         }
         assert.are.same({
             'p.lua:11:9: forall: 7 instances, depth 2',
             'p.lua:5:7: axiom: 6 instances, depth 4',
-        }, profile.report(c.src, assert(c.res), assert(c.prog), runs, text, 'p.lua'))
+            'host.lua:3:1: axiom: 2 instances, depth 0',
+            'geo.lua:2:1: axiom: 1 instance, depth 0',
+        }, profile.report(c.src, assert(c.res), assert(c.prog), runs, c.files))
     end)
 
-    it('orders equal counts by position', function()
+    it('orders equal counts by file, in the order the run reads them, then by position', function()
         local runs = {
-            { node = 44, instances = 1, depth = 0 }, -- `g`'s assumed `---@pre`
-            { node = 11, instances = 1, depth = 0 }, -- `f`'s axiom
+            { node = 33, instances = 1, depth = 0 }, -- `Size`'s axiom
+            { node = 18, instances = 1, depth = 0 }, -- `Point`'s axiom
+            { node = 79, instances = 1, depth = 0 }, -- `g`'s assumed `---@pre`
+            { node = 45, instances = 1, depth = 0 }, -- `f`'s axiom
         }
         assert.are.same({
             'p.lua:5:7: axiom: 1 instance, depth 0',
             'p.lua:11:9: forall: 1 instance, depth 0',
-        }, profile.report(c.src, assert(c.res), assert(c.prog), runs, text, 'p.lua'))
+            'host.lua:3:1: axiom: 1 instance, depth 0',
+            'geo.lua:2:1: axiom: 1 instance, depth 0',
+        }, profile.report(c.src, assert(c.res), assert(c.prog), runs, c.files))
     end)
 
     it('places and names each quantifier of a core file by itself', function()
@@ -318,6 +343,6 @@ describe('report.profile', function()
         assert.are.same({
             'f.core.sexp:5:13: exists: 3 instances, depth 0',
             'f.core.sexp:2:8: forall: 2 instances, depth 1',
-        }, profile.report(nil, nil, prog, runs, core, 'f.core.sexp'))
+        }, profile.report(nil, nil, prog, runs, { { name = 'f.core.sexp', text = core, kind = 'module' } }))
     end)
 end)

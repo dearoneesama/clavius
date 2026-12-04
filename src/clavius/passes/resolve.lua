@@ -555,9 +555,7 @@ local function visit_prelude(st, id, name, scope, unit, is_statement)
         local first = n.args[1] and st.src.nodes[n.args[1]]
         local params = argument_params(st, n, scope)
         local wrong = nil
-        if st.meta_kind ~= nil and name ~= 'old' then
-            wrong = { 'E-prelude-form', 'prelude-meta' }
-        elseif name == 'old' and not st.old_place then
+        if name == 'old' and not st.old_place then
             wrong = { 'E-mode', 'old-place' }
         elseif name == 'old' and not (#n.args == 1 and st.out.mut[mut_named(st, n.args[1], scope) or 0]) then
             wrong = { 'E-prelude-form', 'old-args' }

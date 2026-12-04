@@ -124,7 +124,8 @@ local function run_core(args, text, out, err)
     end
     local sections = { failures }
     -- empty unless asked for
-    sections[#sections + 1] = profile_report.report(nil, nil, prog, profile, text, args.file)
+    local files = { { name = args.file, text = text, kind = 'module' } }
+    sections[#sections + 1] = profile_report.report(nil, nil, prog, profile, files)
     write_sections(out, sections)
     return #failed > 0 and M.EXIT_FAILED or M.EXIT_OK
 end
@@ -192,7 +193,7 @@ local function run_lua(args, text, out, err)
         sections[#sections + 1] = trigger_report.report(c.src, assert(c.res), assert(c.triggers), text, args.file)
     end
     -- empty unless asked for
-    sections[#sections + 1] = profile_report.report(c.src, assert(c.res), prog, profile, text, args.file)
+    sections[#sections + 1] = profile_report.report(c.src, assert(c.res), prog, profile, c.files)
     if args.trust_report then
         sections[#sections + 1] = trust.report(prog, c.src, assert(c.index), c.files, c.file)
     end

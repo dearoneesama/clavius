@@ -13,6 +13,7 @@ local support = require 'clavius.ir.support'
 
 --- One line of the profile: a quantifier's or a spec function's instances, by where it starts.
 --- @class ProfileEntry
+--- @field file FileId
 --- @field start integer
 --- @field label string
 --- @field instances integer
@@ -22,37 +23,40 @@ local M = {}
 
 --- Returns a line for each quantifier that the solver instantiated. A quantifier lowered in several
 --- places, such as a `---@pre` assumed in its function and checked at each call, is one line, and so
---- are the axioms of one spec function. `src` and `res` are nil for a core file.
+--- are the axioms of one spec function. One from a `---@meta` file of the run is at its place there.
+--- `src` and `res` are nil for a core file, which is the run's only file.
 --- @param src SrcArena|nil
 --- @param res Resolution|nil
 --- @param prog CoreProgram
 --- @param profile BoogieProfile[]
---- @param text string
---- @param file string the file's name as the report shows it
+--- @param files table<FileId, SourceFile> every file of the run
 --- @return string[]
-function M.report(src, res, prog, profile, text, file)
+function M.report(src, res, prog, profile, files)
     -- a quantifier starts where the prelude call it is lowered from does, and an axiom's where its
     -- spec function does
+    --- @type table<string, string>|nil
     local calls = nil
     if src and res then
         calls = {}
         for id, name in pairs(res.prelude) do
             if support.BINDING[name] then
-                calls[src.spans[id].start] = name
+                local span = src.spans[id]
+                calls[('%d:%d'):format(span.file, span.start)] = name
             end
         end
     end
-    --- @type table<integer, ProfileEntry>
+    --- @type table<string, ProfileEntry>
     local by_start = {}
     --- @type ProfileEntry[]
     local entries = {}
     for _, p in ipairs(profile) do
-        local start = prog.core.spans[p.node].start
-        local e = by_start[start]
+        local span = prog.core.spans[p.node]
+        local key = ('%d:%d'):format(span.file, span.start)
+        local e = by_start[key]
         if e == nil then
-            local label = calls and (calls[start] or 'axiom') or prog.core.nodes[p.node].tag:lower()
-            e = { start = start, label = label, instances = 0, depth = 0 }
-            by_start[start] = e
+            local label = calls and (calls[key] or 'axiom') or prog.core.nodes[p.node].tag:lower()
+            e = { file = span.file, start = span.start, label = label, instances = 0, depth = 0 }
+            by_start[key] = e
             entries[#entries + 1] = e
         end
         e.instances = e.instances + p.instances
@@ -64,17 +68,22 @@ function M.report(src, res, prog, profile, text, file)
     local function before(a, b)
         if a.instances ~= b.instances then
             return a.instances > b.instances
+        elseif a.file ~= b.file then
+            return a.file < b.file
         end
         return a.start < b.start
     end
     table.sort(entries, before)
 
-    local starts = arena.line_starts(text)
+    --- @type table<FileId, integer[]>
+    local starts = {}
     local out = {}
     for i, e in ipairs(entries) do
-        local line, col = arena.line_col(text, starts, e.start)
+        local text = files[e.file].text
+        starts[e.file] = starts[e.file] or arena.line_starts(text)
+        local line, col = arena.line_col(text, starts[e.file], e.start)
         local plural = e.instances == 1 and '' or 's'
-        out[i] = ('%s:%d:%d: %s: %d instance%s, depth %d'):format(file, line, col, e.label, e.instances, plural, e.depth)
+        out[i] = ('%s:%d:%d: %s: %d instance%s, depth %d'):format(files[e.file].name, line, col, e.label, e.instances, plural, e.depth)
     end
     return out
 end

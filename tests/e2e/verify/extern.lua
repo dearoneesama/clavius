@@ -11,6 +11,9 @@ host = {
     ready = function()
         return true
     end,
+    clamp = function(n)
+        return math.max(0, n)
+    end,
 }
 function host_frame()
     return 0
@@ -32,4 +35,5 @@ local h = hit(100)
 assert(h <= 100)
 assert(host.half(6) == 3)
 local ready = host.ready()
+assert(host.clamp(4) == 4)
 ---@clavius end

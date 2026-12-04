@@ -911,19 +911,25 @@ describe('resolve', function()
         )
     end)
 
-    it("rejects prelude calls in a `---@meta` file's contracts", function()
-        markers.expect_diags(
+    it("takes prelude calls in a `---@meta` file's contracts, as spec code", function()
+        local c = markers.expect_diags(
             'interfaces',
             '',
             [=[
             ---@meta
             ---@extern
             ---@param n integer
-            ---@pre implies(n > 0, n > -1) --! E-prelude-form
-            ---@post exists(function(i) return i == n end) --! E-prelude-form
+            ---@pre implies(n > 0, n > -1)
+            ---@post exists(function(i) return i == n end)
             function host.f(n) end
             ]=]
         )
+        local names = {}
+        for _, name in pairs(assert(c.iface).res.prelude) do
+            names[#names + 1] = name
+        end
+        table.sort(names)
+        assert.are.same({ 'exists', 'implies' }, names)
     end)
 
     it('lets a local hide a prelude function', function()
