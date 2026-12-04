@@ -9,4 +9,7 @@ return {
     e2e = {
         ROOT = { 'tests/e2e' },
     },
+    leetcode = {
+        ROOT = { 'examples/leetcode' },
+    },
 }

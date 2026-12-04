@@ -14,7 +14,7 @@ export LUA_CPATH := $(CURDIR)/$(TREE)/lib/lua/5.1/?.so;;
 # Every Lua file that luacheck and stylua look at.
 LUA_SOURCES = src tests schema luals bin/clavius
 
-.PHONY: run test e2e coverage lint fmt gen dev
+.PHONY: run test e2e leetcode coverage lint fmt gen dev
 
 run:
 	@./bin/clavius $(ARGS)
@@ -25,6 +25,10 @@ test:
 # Needs Boogie and Z3
 e2e:
 	busted --lua=$(LUA) --run=e2e
+
+# The LeetCode programs under examples/leetcode/; needs Boogie and Z3
+leetcode:
+	busted --lua=$(LUA) --run=leetcode
 
 coverage:
 	@rm -f luacov.stats.out # so counts never pile up across runs
