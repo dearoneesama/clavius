@@ -1119,9 +1119,11 @@ describe('types', function()
             ---@param t integer[]
             ---@param u boolean[]
             ---@param r R
+            ---@mut u
             ---@pre forall(function(x, k) return x == t[k] end)
             ---@pre forall(function(p, k) return p == u[k] end)
             ---@pre forall(function(y) return y == r.on end)
+            ---@post forall(function(q, k) return q == old(u)[k] end)
             local function f(t, u, r)
             end
             ---@clavius end
@@ -1131,10 +1133,10 @@ describe('types', function()
         local res = assert(c.res)
         local found = {}
         for id, n in ipairs(c.src.nodes) do
-            if n.tag == 'Binder' and res.names[id]:match '^[xpy]%$' then
+            if n.tag == 'Binder' and res.names[id]:match '^[xpyq]%$' then
                 found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
             end
         end
-        assert.are.same({ 'x Int', 'p boolean', 'y boolean' }, found)
+        assert.are.same({ 'x Int', 'p boolean', 'y boolean', 'q boolean' }, found)
     end)
 end)

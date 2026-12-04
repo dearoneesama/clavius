@@ -453,8 +453,9 @@ local function field_name(st, id)
     return (key.tag == 'Literal' and key.kind == 'string') and key.text or nil
 end
 
---- Returns the type that a local, or a field or element below one, was declared with, or nil for any
---- other expression. A quantifier's body is read before it is typed, so this reads only declarations.
+--- Returns the type that a local, its value on entry `old(p)`, or a field or element below one, was
+--- declared with, or nil for any other expression. A quantifier's body is read before it is typed, so
+--- this reads only declarations.
 --- @param st TypesState
 --- @param id NodeId
 --- @decrease id
@@ -463,6 +464,8 @@ local function declared_type(st, id)
     local n = st.src.nodes[id]
     if n.tag == 'Paren' then
         return declared_type(st, n.expr)
+    elseif n.tag == 'Call' and st.res.prelude[id] == 'old' then
+        return declared_type(st, n.args[1])
     elseif n.tag == 'Id' then
         local decl = st.res.decl[id]
         return decl and st.out.types[decl]
