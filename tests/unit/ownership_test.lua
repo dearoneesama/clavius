@@ -692,4 +692,23 @@ describe('ownership', function()
             ]=]
         )
     end)
+
+    it('writes an element of a Seq only through a local or a `---@mut` parameter', function()
+        markers.expect_diags(
+            'ownership',
+            [=[
+            ---@clavius begin
+            ---@param a integer[]
+            ---@param b integer[]
+            ---@mut a
+            local function f(a, b)
+                a[1] = 1
+                a[#a + 1] = 2
+                b[1] = 1 --! E-ownership
+                b[#b] = nil --! E-ownership
+            end
+            ---@clavius end
+        ]=]
+        )
+    end)
 end)

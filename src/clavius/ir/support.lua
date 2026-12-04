@@ -62,7 +62,7 @@ M.BINOPS = {
 
 --- Unary operators that marked code may use.
 --- @type table<string, boolean>
-M.UNOPS = { unm = true, ['not'] = true }
+M.UNOPS = { unm = true, ['not'] = true, len = true }
 
 --- The arithmetic binary operators, which take and give integers.
 --- @type table<string, boolean>
@@ -312,6 +312,55 @@ function M.floordiv_arg(src, call)
         return id
     end
     return nil
+end
+
+--- Returns whether two expressions name the same place by the same spelling: a name, or the same field
+--- or index of the same place, with literal or named keys.
+--- @param src SrcArena
+--- @param a NodeId
+--- @param b NodeId
+--- @decrease a
+--- @return boolean
+local function same_spelling(src, a, b)
+    local x = src.nodes[a]
+    local y = src.nodes[b]
+    if x.tag ~= y.tag then
+        return false
+    elseif x.tag == 'Id' then
+        return x.name == y.name
+    elseif x.tag == 'Literal' then
+        return x.kind == y.kind and x.text == y.text
+    elseif x.tag == 'Index' then
+        local index = y --[[@as SrcIndex]]
+        return same_spelling(src, x.obj, index.obj) and same_spelling(src, x.key, index.key)
+    end
+    return false
+end
+
+--- Says which Seq idiom an assignment of `value` to the target `target` is: `t[#t + 1] = v` is a push, and
+--- `t[#t] = nil` a pop. Returns nil for any other assignment.
+--- @param src SrcArena
+--- @param target NodeId
+--- @param value NodeId
+--- @return 'push'|'pop'|nil
+function M.seq_idiom(src, target, value)
+    local t = src.nodes[target]
+    if t.tag ~= 'Index' then
+        return nil
+    end
+    local key = src.nodes[t.key]
+    local len = key
+    if key.tag == 'BinOp' and key.op == 'add' then
+        local one = src.nodes[key.rhs]
+        len = (one.tag == 'Literal' and one.kind == 'number' and one.text == '1') and src.nodes[key.lhs] or key
+    end
+    if len.tag ~= 'UnOp' or len.op ~= 'len' or not same_spelling(src, len.arg, t.obj) then
+        return nil
+    elseif len ~= key then
+        return 'push'
+    end
+    local v = src.nodes[value]
+    return (v.tag == 'Literal' and v.kind == 'nil') and 'pop' or nil
 end
 
 --- Says what a global, or a field of one, is to marked code.

@@ -1,6 +1,7 @@
 -- Finds what a failure message can suggest beyond the failure itself.
 
 local core_nodes = require 'clavius.ir.core_nodes'
+local support = require 'clavius.ir.support'
 
 local M = {}
 
@@ -34,6 +35,23 @@ function M.opaque_products(core, units)
             end
             for _, id in ipairs(checks) do
                 out[id] = product
+            end
+        end
+    end
+    return out
+end
+
+--- Returns how each assignment target stores its value: a pop `t[#t] = nil`, or a plain write.
+--- @param src SrcArena
+--- @return table<NodeId, 'write'|'pop'>
+function M.stores(src)
+    --- @type table<NodeId, 'write'|'pop'>
+    local out = {}
+    for _, n in ipairs(src.nodes) do
+        if n.tag == 'Set' then
+            for i, t in ipairs(n.targets) do
+                local pop = #n.targets == 1 and support.seq_idiom(src, t, n.values[i]) == 'pop'
+                out[t] = pop and 'pop' or 'write'
             end
         end
     end

@@ -1,9 +1,10 @@
 -- Interned types. A run has one type table, which holds each distinct type once, so passes compare
--- types as integers and side tables hold ids. A class's type is its declaration's (nominal). The scalar
--- types have fixed ids:
+-- types as integers and side tables hold ids. A class's type is its declaration's (nominal), and a Seq's
+-- is its element type's. The scalar types have fixed ids:
 --
 --   local tt = typetab.new()
 --   typetab.text(tt, typetab.INT53) -- 'int53'
+--   typetab.text(tt, typetab.seq(tt, typetab.INT53, node)) -- 'int53[]'
 
 --- An index into a type table.
 --- @alias TypeId integer
@@ -25,7 +26,14 @@
 --- @field name string
 --- @field type TypeId
 
---- @alias TypeDesc TypeScalar | TypeStruct
+--- A Seq's type: a dense array of elements of one type, indexed from 1.
+--- @class TypeSeq
+--- @field tag 'seq'
+--- @field name string as messages write it, such as `int53[]`
+--- @field elem TypeId
+--- @field node NodeId the type expression that first named it, where its declarations point
+
+--- @alias TypeDesc TypeScalar | TypeStruct | TypeSeq
 
 --- @class TypeTab
 --- @field types TypeDesc[] each type by its id
@@ -42,6 +50,9 @@ M.BOOLEAN = 4
 M.INT53_MAX = '9007199254740992'
 M.INT53_MAX_HEX = '20000000000000'
 
+--- The largest length of a Seq that exec code holds
+M.SEQ_LEN_MAX = '9007199254740991'
+
 --- The integer types.
 --- @type table<TypeId, boolean>
 M.INTEGERS = { [M.INT53] = true, [M.INT] = true, [M.NAT] = true }
@@ -56,6 +67,8 @@ M.GHOST = { [M.INT] = true, [M.NAT] = true }
 local function key(desc)
     if desc.tag == 'struct' then
         return ('class %d'):format(desc.class)
+    elseif desc.tag == 'seq' then
+        return ('seq %d'):format(desc.elem)
     end
     return desc.name
 end
@@ -103,6 +116,23 @@ function M.is_struct(tt, id)
     return tt.types[id].tag == 'struct'
 end
 
+--- Returns whether a type is a Seq's.
+--- @param tt TypeTab
+--- @param id TypeId
+--- @return boolean
+function M.is_seq(tt, id)
+    return tt.types[id].tag == 'seq'
+end
+
+--- Returns whether a type's values are tables: a class's or a Seq's.
+--- @param tt TypeTab
+--- @param id TypeId
+--- @return boolean
+function M.is_table(tt, id)
+    local tag = tt.types[id].tag
+    return tag == 'struct' or tag == 'seq'
+end
+
 --- Returns the field of a class's type that has this name, or nil when it has none.
 --- @param tt TypeTab
 --- @param id TypeId
@@ -118,6 +148,27 @@ function M.field(tt, id, name)
             return f
         end
     end
+end
+
+--- Returns the type of a Seq of `elem`, adding it to the table the first time. `node` is the type
+--- expression that names it.
+--- @param tt TypeTab
+--- @param elem TypeId
+--- @param node NodeId
+--- @mut tt
+--- @return TypeId
+function M.seq(tt, elem, node)
+    local name = M.text(tt, elem) .. '[]'
+    return M.intern(tt, { tag = 'seq', name = name, elem = elem, node = node })
+end
+
+--- Returns the element type of a Seq's type.
+--- @param tt TypeTab
+--- @param id TypeId
+--- @return TypeId
+function M.elem(tt, id)
+    local desc = tt.types[id] --[[@as TypeSeq]]
+    return assert(desc.elem, 'typetab: no Seq type')
 end
 
 --- Returns a type as annotations write it, for messages and dumps.

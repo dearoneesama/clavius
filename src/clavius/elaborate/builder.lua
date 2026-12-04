@@ -60,6 +60,7 @@ local typetab = require 'clavius.ir.typetab'
 --- @field olds table<NodeId, NodeId> what `old` gives for each `---@mut` parameter
 --- @field writes table<NodeId, boolean> the source nodes with a call in them that writes a `---@mut` argument
 --- @field inline table<NodeId, NodeId>|nil while a trigger is being lowered, the value that stands for each `local` of a quantifier's body
+--- @field key_terms table<NodeId, NodeId> source key node of a Seq index lowered so far -> its core term
 
 local M = {}
 
@@ -123,6 +124,7 @@ function M.new(src, index, res, consts, typeinfo, tt, own, effects, termination,
         ghost = false,
         subst = {},
         olds = {},
+        key_terms = {},
         writes = writes,
         inline = nil,
     }
@@ -264,15 +266,29 @@ function M.decreases(b, before, after, origin)
     return assert(cond, 'builder: a measure with no expression')
 end
 
---- Returns the fact that a value of type `ty` satisfies or nil.
+--- Returns the fact that a value of type `ty` satisfies or nil. `exec` says whether the value is exec
+--- code's, whose Seqs have bounded lengths.
 --- @param b Builder
 --- @param ty TypeId|nil
 --- @param t NodeId
 --- @param origin NodeId
+--- @param exec boolean
 --- @mut b
 --- @return NodeId|nil
-function M.type_fact(b, ty, t, origin)
-    return coretypes.fact(b.core, b.tt, ty, t, b.src.spans[origin])
+function M.type_fact(b, ty, t, origin, exec)
+    return coretypes.fact(b.core, b.tt, ty, t, b.src.spans[origin], exec)
+end
+
+--- Returns the type that a step goes to from a value of type `ty`: a field's, or a Seq's element type.
+--- @param b Builder
+--- @param ty TypeId
+--- @param step PathStep
+--- @return TypeId
+local function step_type(b, ty, step)
+    if type(step) == 'string' then
+        return assert(typetab.field(b.tt, ty, step)).type
+    end
+    return typetab.elem(b.tt, ty)
 end
 
 --- Returns the type of the place at the end of a path.
@@ -282,17 +298,51 @@ end
 function M.path_type(b, path)
     local ty = b.typeinfo.types[path.root]
     for _, step in ipairs(path.steps) do
-        ty = assert(typetab.field(b.tt, ty, step)).type
+        ty = step_type(b, ty, step)
     end
     return ty
 end
 
---- Returns the value `record`, of the class type `ty`, with the place that `steps[i]` onwards name
---- replaced by `value`.
+--- Returns the term that reads the place that a step goes to from `t`, of type `ty`: a field, or a Seq's
+--- element at its key's term in `b.key_terms`.
+--- @param b Builder
+--- @param t NodeId
+--- @param ty TypeId
+--- @param step PathStep
+--- @param origin NodeId
+--- @mut b
+--- @return NodeId
+local function step_term(b, t, ty, step, origin)
+    if type(step) == 'string' then
+        return M.add(b, { tag = 'Field', name = coretypes.field(b.tt, ty, step), record = t }, origin)
+    end
+    local key = assert(b.key_terms[step], 'builder: an index with no term')
+    return M.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, ty, 'at'), args = { t, key } }, origin)
+end
+
+--- Returns the term that reads the place at the end of a path. A declaration that a clause replaces
+--- reads as its term there.
+--- @param b Builder
+--- @param path FieldPath
+--- @param origin NodeId
+--- @mut b
+--- @return NodeId
+function M.read(b, path, origin)
+    local t = b.subst[path.root] or M.add(b, { tag = 'Var', name = M.name_of(b, path.root) }, origin)
+    local ty = b.typeinfo.types[path.root]
+    for _, step in ipairs(path.steps) do
+        t = step_term(b, t, ty, step, origin)
+        ty = step_type(b, ty, step)
+    end
+    return t
+end
+
+--- Returns the value `record`, of the class or Seq type `ty`, with the place that `steps[i]` onwards
+--- name replaced by `value`.
 --- @param b Builder
 --- @param record NodeId
 --- @param ty TypeId
---- @param steps string[]
+--- @param steps PathStep[]
 --- @param i integer
 --- @param value NodeId
 --- @param origin NodeId
@@ -300,16 +350,19 @@ end
 --- @decrease #steps - i
 --- @return NodeId
 function M.update(b, record, ty, steps, i, value, origin)
-    local field = coretypes.field(b.tt, ty, steps[i])
+    local step = steps[i]
     if i < #steps then
-        local inner = M.add(b, { tag = 'Field', name = field, record = record }, origin)
-        local inner_ty = assert(typetab.field(b.tt, ty, steps[i])).type
-        value = M.update(b, inner, inner_ty, steps, i + 1, value, origin)
+        local inner = step_term(b, record, ty, step, origin)
+        value = M.update(b, inner, step_type(b, ty, step), steps, i + 1, value, origin)
     end
-    return M.add(b, { tag = 'With', name = field, record = record, value = value }, origin)
+    if type(step) == 'string' then
+        return M.add(b, { tag = 'With', name = coretypes.field(b.tt, ty, step), record = record, value = value }, origin)
+    end
+    local args = { record, assert(b.key_terms[step], 'builder: an index with no term'), value }
+    return M.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, ty, 'update'), args = args }, origin)
 end
 
---- Assigns `value` to the place that a path names: its local, or a field below it.
+--- Assigns `value` to the place that a path names: its local, or a field or element below it.
 --- @param b Builder
 --- @param out NodeId[]
 --- @param path FieldPath
@@ -340,7 +393,7 @@ function M.narrow(b, out, to, from, t, origin)
     if to == from or b.spec then
         return
     elseif to == typetab.NAT then
-        M.check(b, out, 'nat', assert(M.type_fact(b, to, t, origin)), origin)
+        M.check(b, out, 'nat', assert(M.type_fact(b, to, t, origin, false)), origin)
     elseif to == typetab.INT53 then
         M.check(b, out, 'range', M.is_int53(b, t, origin), origin)
     end

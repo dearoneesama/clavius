@@ -1,7 +1,7 @@
--- The coretypes stage: the core declarations for the class types in use, and the names and facts that
--- the units use for types. Each class's type is a record with one constructor, which a RecordDecl
--- declares. A type's fact is what it promises about a value beyond its sort, and a class whose fields
--- promise something gets a predicate for that, defined by an axiom:
+-- The coretypes stage: the core declarations for the class and Seq types in use, and the names and
+-- facts that the units use for types. Each class's type is a record with one constructor, which a
+-- RecordDecl declares. A type's fact is what it promises about a value beyond its sort, and a class
+-- whose fields promise something gets a predicate for that, defined by an axiom:
 --
 --   ---@class P
 --   ---@field x integer
@@ -16,6 +16,31 @@
 --     (BinOp == (App P$wf [(Var v)]) (int53 (Field P$.x (Var v))))))
 --
 -- where `(int53 e)` stands for ranges. Q promises nothing, so it has no predicate.
+--
+-- A Seq of elements of sort E is a SortDecl `Seq$E` with functions such as `Seq$E.len` and `Seq$E.at`,
+-- and axioms that say what each gives. An exec Seq also promises the platform's length bound, which
+-- ghost values never get. So a type that holds a Seq has two predicates.
+--
+--   ---@param t integer[]
+--
+-- becomes
+--
+--   (SortDecl Seq$int)
+--   (FunDecl Seq$int.len [(VarDecl x1 Seq$int)] int)
+--   (FunDecl Seq$int.at [(VarDecl x1 Seq$int) (VarDecl x2 int)] int)
+--   ...                  -- `empty`, `push`, `update` and `sub`, then the axioms
+--   (FunDecl Seq$int53$wf [(VarDecl v Seq$int)] bool)
+--   (Axiom (Forall [(VarDecl v Seq$int)] [(Trigger [(App Seq$int53$wf [(Var v)])])]
+--     (BinOp == (App Seq$int53$wf [(Var v)])
+--       (BinOp and (BinOp <= (App Seq$int.len [(Var v)]) (Int 9007199254740991))
+--         (forall k in 1..len(v) (int53 (App Seq$int.at [(Var v) (Var k)])))))))
+--   (FunDecl Seq$int53$gwf [(VarDecl v Seq$int)] bool)
+--   (Axiom (Forall [(VarDecl v Seq$int)] [(Trigger [(App Seq$int53$gwf [(Var v)])])]
+--     (BinOp == (App Seq$int53$gwf [(Var v)])
+--       (forall k in 1..len(v) (int53 (App Seq$int.at [(Var v) (Var k)]))))))
+--
+-- The sort is named by its elements' sort, which `int53[]`, `Int[]` and `Nat[]` share, and the
+-- predicates by their type.
 
 local arena = require 'clavius.ir.arena'
 local typetab = require 'clavius.ir.typetab'
@@ -31,9 +56,20 @@ function M.sort(tt, ty)
         return 'bool'
     elseif typetab.is_struct(tt, ty) then
         return typetab.text(tt, ty) .. '$'
+    elseif typetab.is_seq(tt, ty) then
+        return 'Seq$' .. M.sort(tt, typetab.elem(tt, ty))
     end
     assert(typetab.INTEGERS[ty], 'coretypes: a type with no sort')
     return 'int'
+end
+
+--- Returns the name of a function of a Seq type's sort, such as `Seq$int.len`.
+--- @param tt TypeTab
+--- @param ty TypeId the Seq type
+--- @param name string
+--- @return string
+function M.seq_fn(tt, ty, name)
+    return ('%s.%s'):format(M.sort(tt, ty), name)
 end
 
 --- Returns the name of a class type's constructor.
@@ -54,19 +90,43 @@ function M.field(tt, ty, name)
 end
 
 --- Returns whether a value of type `ty` satisfies a fact that not every value of its sort does, which
---- `fact` gives.
+--- `fact` gives. An exec Seq always does, since its length is bounded.
 --- @param tt TypeTab
 --- @param ty TypeId|nil
+--- @param exec boolean whether the value is exec code's
 --- @return boolean
-function M.has_fact(tt, ty)
+function M.has_fact(tt, ty, exec)
     if ty == typetab.INT53 or ty == typetab.NAT then
         return true
-    elseif ty == nil or not typetab.is_struct(tt, ty) then
+    elseif ty == nil then
+        return false
+    elseif typetab.is_seq(tt, ty) then
+        return exec or M.has_fact(tt, typetab.elem(tt, ty), exec)
+    elseif not typetab.is_struct(tt, ty) then
         return false
     end
     local desc = tt.types[ty] --[[@as TypeStruct]]
     for _, f in ipairs(desc.fields) do
-        if M.has_fact(tt, f.type) then
+        if M.has_fact(tt, f.type, exec) then
+            return true
+        end
+    end
+    return false
+end
+
+--- Returns whether a type is a Seq's or holds one in a field, so that its exec and ghost facts differ.
+--- @param tt TypeTab
+--- @param ty TypeId
+--- @return boolean
+local function holds_seq(tt, ty)
+    if typetab.is_seq(tt, ty) then
+        return true
+    elseif not typetab.is_struct(tt, ty) then
+        return false
+    end
+    local desc = tt.types[ty] --[[@as TypeStruct]]
+    for _, f in ipairs(desc.fields) do
+        if holds_seq(tt, f.type) then
             return true
         end
     end
@@ -87,25 +147,56 @@ function M.is_int53(core, t, span)
     return arena.add_core(core, { tag = 'BinOp', op = 'and', lhs = above, rhs = below }, span)
 end
 
---- Returns the name of a class type's predicate.
+--- Returns the term `len(t) <= 2^53 - 1`, the platform's bound on the length of the Seq `t` of type `ty`.
+--- @param core CoreArena
+--- @param tt TypeTab
+--- @param ty TypeId
+--- @param t NodeId
+--- @param span Span
+--- @mut core
+--- @return NodeId
+function M.within_bound(core, tt, ty, t, span)
+    local len = arena.add_core(core, { tag = 'App', fn = M.seq_fn(tt, ty, 'len'), args = { t } }, span)
+    local max = arena.add_core(core, { tag = 'Int', text = typetab.SEQ_LEN_MAX }, span)
+    return arena.add_core(core, { tag = 'BinOp', op = '<=', lhs = len, rhs = max }, span)
+end
+
+--- Returns the name of a type in its predicates' names.
 --- @param tt TypeTab
 --- @param ty TypeId
 --- @return string
-local function predicate_name(tt, ty)
-    return typetab.text(tt, ty) .. '$wf'
+local function type_name(tt, ty)
+    if typetab.is_seq(tt, ty) then
+        return 'Seq$' .. type_name(tt, typetab.elem(tt, ty))
+    end
+    return typetab.text(tt, ty)
+end
+
+--- Returns the name of a type's predicate for exec or ghost values.
+--- @param tt TypeTab
+--- @param ty TypeId
+--- @param exec boolean
+--- @return string
+local function predicate_name(tt, ty, exec)
+    if exec or not holds_seq(tt, ty) then
+        return type_name(tt, ty) .. '$wf'
+    end
+    return type_name(tt, ty) .. '$gwf'
 end
 
 --- Returns the fact that the value `t` of type `ty` satisfies, or nil when every value of its sort does:
---- an `int53` is within ±2^53, a `Nat` is non-negative, and a class's value satisfies its predicate.
+--- an `int53` is within ±2^53, a `Nat` is non-negative, and a class's or Seq's value satisfies its
+--- predicate. `exec` says whether the value is exec code's, which bounds the length of each Seq in it.
 --- @param core CoreArena
 --- @param tt TypeTab
 --- @param ty TypeId|nil
 --- @param t NodeId
 --- @param span Span
+--- @param exec boolean
 --- @mut core
 --- @return NodeId|nil
-function M.fact(core, tt, ty, t, span)
-    if not M.has_fact(tt, ty) then
+function M.fact(core, tt, ty, t, span, exec)
+    if not M.has_fact(tt, ty, exec) then
         return nil
     end
     --- @cast ty TypeId
@@ -115,45 +206,225 @@ function M.fact(core, tt, ty, t, span)
         local zero = arena.add_core(core, { tag = 'Int', text = '0' }, span)
         return arena.add_core(core, { tag = 'BinOp', op = '<=', lhs = zero, rhs = t }, span)
     end
-    return arena.add_core(core, { tag = 'App', fn = predicate_name(tt, ty), args = { t } }, span)
+    return arena.add_core(core, { tag = 'App', fn = predicate_name(tt, ty, exec), args = { t } }, span)
 end
 
---- Adds the predicate of a class type whose fields promise something: a FunDecl, and the axiom that it
---- holds exactly when the fact of each field's type holds of the field.
---- @param core CoreArena
+--- Builds core terms at one span.
+--- @class CoreTermBuilder
+--- @field core CoreArena
+--- @field span Span
+
+--- @param c CoreTermBuilder
+--- @param name string
+--- @return NodeId
+local function var(c, name)
+    return arena.add_core(c.core, { tag = 'Var', name = name }, c.span)
+end
+
+--- @param c CoreTermBuilder
+--- @param text string
+--- @return NodeId
+local function int(c, text)
+    return arena.add_core(c.core, { tag = 'Int', text = text }, c.span)
+end
+
+--- @param c CoreTermBuilder
+--- @param op '+' | '-' | '<=' | '==' | 'and' | '=>'
+--- @param lhs NodeId
+--- @param rhs NodeId
+--- @return NodeId
+local function bin(c, op, lhs, rhs)
+    return arena.add_core(c.core, { tag = 'BinOp', op = op, lhs = lhs, rhs = rhs }, c.span)
+end
+
+--- @param c CoreTermBuilder
+--- @param fn string
+--- @param args NodeId[]
+--- @return NodeId
+local function app(c, fn, args)
+    return arena.add_core(c.core, { tag = 'App', fn = fn, args = args }, c.span)
+end
+
+--- @param c CoreTermBuilder
+--- @param cond NodeId
+--- @param if_true NodeId
+--- @param if_false NodeId
+--- @return NodeId
+local function ite(c, cond, if_true, if_false)
+    return arena.add_core(c.core, { tag = 'Ite', cond = cond, if_true = if_true, if_false = if_false }, c.span)
+end
+
+--- Returns `lo <= t and t <= hi`.
+--- @param c CoreTermBuilder
+--- @param lo NodeId
+--- @param t NodeId
+--- @param hi NodeId
+--- @return NodeId
+local function between(c, lo, t, hi)
+    return bin(c, 'and', bin(c, '<=', lo, t), bin(c, '<=', t, hi))
+end
+
+--- Adds the axiom `forall vars :: {trigger} body`.
+--- @param c CoreTermBuilder
+--- @param decls NodeId[]
+--- @param vars string[][] each variable's name and sort
+--- @param trigger NodeId[]
+--- @param body NodeId
+--- @mut decls
+local function axiom(c, decls, vars, trigger, body)
+    local decl_ids = {}
+    for i, v in ipairs(vars) do
+        decl_ids[i] = arena.add_core(c.core, { tag = 'VarDecl', name = v[1], sort = v[2] }, c.span)
+    end
+    local cond = body
+    if #vars > 0 then
+        local t = arena.add_core(c.core, { tag = 'Trigger', terms = trigger }, c.span)
+        cond = arena.add_core(c.core, { tag = 'Forall', vars = decl_ids, triggers = { t }, body = body }, c.span)
+    end
+    decls[#decls + 1] = arena.add_core(c.core, { tag = 'Axiom', cond = cond }, c.span)
+end
+
+--- Adds a function's FunDecl. Its parameters are named `x1`, `x2` and so on, or by `names`.
+--- @param c CoreTermBuilder
+--- @param decls NodeId[]
+--- @param name string
+--- @param params string[] the sorts of its parameters
+--- @param sort string
+--- @param names string[]|nil
+--- @mut decls
+local function fun(c, decls, name, params, sort, names)
+    local ids = {}
+    for i, p in ipairs(params) do
+        local param = names and names[i] or ('x%d'):format(i)
+        ids[i] = arena.add_core(c.core, { tag = 'VarDecl', name = param, sort = p }, c.span)
+    end
+    decls[#decls + 1] = arena.add_core(c.core, { tag = 'FunDecl', name = name, params = ids, sort = sort }, c.span)
+end
+
+--- Declares the sort of a Seq type and its functions `len`, `at`, `empty`, `push`, `update` and `sub`, with
+--- the axioms that say what each gives.
+--- @param c CoreTermBuilder
 --- @param decls NodeId[]
 --- @param tt TypeTab
 --- @param ty TypeId
---- @param span Span
---- @mut core
 --- @mut decls
-local function predicate(core, decls, tt, ty, span)
+local function declare_seq(c, decls, tt, ty)
+    local s = M.sort(tt, ty)
+    local e = M.sort(tt, typetab.elem(tt, ty))
+    local len = M.seq_fn(tt, ty, 'len')
+    local at = M.seq_fn(tt, ty, 'at')
+    local push = M.seq_fn(tt, ty, 'push')
+    local update = M.seq_fn(tt, ty, 'update')
+    local sub = M.seq_fn(tt, ty, 'sub')
+    local empty = M.seq_fn(tt, ty, 'empty')
+    decls[#decls + 1] = arena.add_core(c.core, { tag = 'SortDecl', name = s }, c.span)
+    fun(c, decls, len, { s }, 'int')
+    fun(c, decls, at, { s, 'int' }, e)
+    fun(c, decls, empty, {}, s)
+    fun(c, decls, push, { s, e }, s)
+    fun(c, decls, update, { s, 'int', e }, s)
+    fun(c, decls, sub, { s, 'int', 'int' }, s)
+
+    -- 0 <= #s
+    local len_s = app(c, len, { var(c, 's') })
+    axiom(c, decls, { { 's', s } }, { len_s }, bin(c, '<=', int(c, '0'), len_s))
+    -- #{} == 0
+    axiom(c, decls, {}, {}, bin(c, '==', app(c, len, { app(c, empty, {}) }), int(c, '0')))
+
+    -- #push(s, v) == #s + 1
+    local pushed = app(c, push, { var(c, 's'), var(c, 'v') })
+    local len_pushed = app(c, len, { pushed })
+    local grown = bin(c, '+', app(c, len, { var(c, 's') }), int(c, '1'))
+    axiom(c, decls, { { 's', s }, { 'v', e } }, { pushed }, bin(c, '==', len_pushed, grown))
+    -- (i == #s + 1 ==> push(s, v)[i] == v) and (i <= #s ==> push(s, v)[i] == s[i])
+    local at_pushed = app(c, at, { pushed, var(c, 'i') })
+    local last = bin(c, '==', var(c, 'i'), bin(c, '+', app(c, len, { var(c, 's') }), int(c, '1')))
+    local upto = bin(c, '<=', var(c, 'i'), bin(c, '+', app(c, len, { var(c, 's') }), int(c, '1')))
+    local value = ite(c, last, var(c, 'v'), app(c, at, { var(c, 's'), var(c, 'i') }))
+    axiom(c, decls, { { 's', s }, { 'v', e }, { 'i', 'int' } }, { at_pushed }, bin(c, '=>', upto, bin(c, '==', at_pushed, value)))
+
+    -- #update(s, i, v) == #s
+    local updated = app(c, update, { var(c, 's'), var(c, 'i'), var(c, 'v') })
+    local len_updated = app(c, len, { updated })
+    axiom(c, decls, { { 's', s }, { 'i', 'int' }, { 'v', e } }, { updated }, bin(c, '==', len_updated, app(c, len, { var(c, 's') })))
+    -- 1 <= i and i <= #s ==> (j == i ==> update(s, i, v)[j] == v) and (j ~= i ==> update(s, i, v)[j] == s[j])
+    local in_s = between(c, int(c, '1'), var(c, 'i'), app(c, len, { var(c, 's') }))
+    local at_updated = app(c, at, { updated, var(c, 'j') })
+    local elem = ite(c, bin(c, '==', var(c, 'j'), var(c, 'i')), var(c, 'v'), app(c, at, { var(c, 's'), var(c, 'j') }))
+    axiom(c, decls, { { 's', s }, { 'i', 'int' }, { 'v', e }, { 'j', 'int' } }, { at_updated }, bin(c, '=>', in_s, bin(c, '==', at_updated, elem)))
+
+    --- @return NodeId
+    local function range()
+        local lo = bin(c, '<=', int(c, '1'), var(c, 'i'))
+        local mid = bin(c, '<=', var(c, 'i'), bin(c, '+', var(c, 'j'), int(c, '1')))
+        local hi = bin(c, '<=', var(c, 'j'), app(c, len, { var(c, 's') }))
+        return bin(c, 'and', lo, bin(c, 'and', mid, hi))
+    end
+
+    -- 1 <= i and i <= j + 1 and j <= #s ==> #sub(s, i, j) == j - i + 1
+    local cut = app(c, sub, { var(c, 's'), var(c, 'i'), var(c, 'j') })
+    local len_cut = app(c, len, { cut })
+    local size = bin(c, '+', bin(c, '-', var(c, 'j'), var(c, 'i')), int(c, '1'))
+    axiom(c, decls, { { 's', s }, { 'i', 'int' }, { 'j', 'int' } }, { cut }, bin(c, '=>', range(), bin(c, '==', len_cut, size)))
+    -- 1 <= i and i <= j + 1 and j <= #s and 1 <= k and k <= j - i + 1 ==> sub(s, i, j)[k] == s[i + k - 1]
+    local at_cut = app(c, at, { cut, var(c, 'k') })
+    local size2 = bin(c, '+', bin(c, '-', var(c, 'j'), var(c, 'i')), int(c, '1'))
+    local in_cut = bin(c, 'and', range(), between(c, int(c, '1'), var(c, 'k'), size2))
+    local from = bin(c, '-', bin(c, '+', var(c, 'i'), var(c, 'k')), int(c, '1'))
+    local moved = bin(c, '==', at_cut, app(c, at, { var(c, 's'), from }))
+    axiom(c, decls, { { 's', s }, { 'i', 'int' }, { 'j', 'int' }, { 'k', 'int' } }, { at_cut }, bin(c, '=>', in_cut, moved))
+end
+
+--- Adds the predicate of a type whose values promise something: a FunDecl, and the axiom that it holds
+--- exactly when the fact of each field's type holds of the field, or of a Seq when its length is within
+--- the bound, for exec values, and the fact of its element type holds of each element.
+--- @param c CoreTermBuilder
+--- @param decls NodeId[]
+--- @param tt TypeTab
+--- @param ty TypeId
+--- @param exec boolean
+--- @mut decls
+local function predicate(c, decls, tt, ty, exec)
     local sort = M.sort(tt, ty)
-    local name = predicate_name(tt, ty)
-    local param = arena.add_core(core, { tag = 'VarDecl', name = 'v', sort = sort }, span)
-    decls[#decls + 1] = arena.add_core(core, { tag = 'FunDecl', name = name, params = { param }, sort = 'bool' }, span)
-    local v = arena.add_core(core, { tag = 'Var', name = 'v' }, span)
+    local name = predicate_name(tt, ty, exec)
+    fun(c, decls, name, { sort }, 'bool', { 'v' })
+    local v = var(c, 'v')
     local body = nil
-    local desc = tt.types[ty] --[[@as TypeStruct]]
-    for _, f in ipairs(desc.fields) do
-        local value = arena.add_core(core, { tag = 'Field', name = M.field(tt, ty, f.name), record = v }, span)
-        local fact = M.fact(core, tt, f.type, value, span)
+    --- @param fact NodeId|nil
+    local function add(fact)
         if fact ~= nil and body ~= nil then
-            body = arena.add_core(core, { tag = 'BinOp', op = 'and', lhs = body, rhs = fact }, span)
+            body = bin(c, 'and', body, fact)
         elseif fact ~= nil then
             body = fact
         end
     end
-    local app = arena.add_core(core, { tag = 'App', fn = name, args = { v } }, span)
-    local defined = arena.add_core(core, { tag = 'BinOp', op = '==', lhs = app, rhs = assert(body) }, span)
-    local trigger = arena.add_core(core, { tag = 'Trigger', terms = { app } }, span)
-    local bound = arena.add_core(core, { tag = 'VarDecl', name = 'v', sort = sort }, span)
-    local for_all = arena.add_core(core, { tag = 'Forall', vars = { bound }, triggers = { trigger }, body = defined }, span)
-    decls[#decls + 1] = arena.add_core(core, { tag = 'Axiom', cond = for_all }, span)
+    if typetab.is_seq(tt, ty) then
+        local elem = typetab.elem(tt, ty)
+        if exec then
+            add(M.within_bound(c.core, tt, ty, v, c.span))
+        end
+        local at = app(c, M.seq_fn(tt, ty, 'at'), { v, var(c, 'k') })
+        local fact = M.fact(c.core, tt, elem, at, c.span, exec)
+        if fact ~= nil then
+            local k = arena.add_core(c.core, { tag = 'VarDecl', name = 'k', sort = 'int' }, c.span)
+            local in_v = between(c, int(c, '1'), var(c, 'k'), app(c, M.seq_fn(tt, ty, 'len'), { v }))
+            local trigger = arena.add_core(c.core, { tag = 'Trigger', terms = { at } }, c.span)
+            add(arena.add_core(c.core, { tag = 'Forall', vars = { k }, triggers = { trigger }, body = bin(c, '=>', in_v, fact) }, c.span))
+        end
+    else
+        local desc = tt.types[ty] --[[@as TypeStruct]]
+        for _, f in ipairs(desc.fields) do
+            local value = arena.add_core(c.core, { tag = 'Field', name = M.field(tt, ty, f.name), record = v }, c.span)
+            add(M.fact(c.core, tt, f.type, value, c.span, exec))
+        end
+    end
+    local p = app(c, name, { v })
+    axiom(c, decls, { { 'v', sort } }, { p }, bin(c, '==', p, assert(body)))
 end
 
---- Declares the class types of the run's type table in the run's core arena, each where its class is: a
---- RecordDecl for each, then the predicates. Returns the RecordDecl, FunDecl and Axiom nodes.
+--- Declares the class and Seq types of the run's type table in the run's core arena, each where its
+--- class or first type expression is: a RecordDecl for each class and the declarations of each Seq sort,
+--- then the predicates. Returns the declaration nodes.
 --- @param src SrcArena
 --- @param tt TypeTab
 --- @param core CoreArena
@@ -162,23 +433,41 @@ end
 function M.run(src, tt, core)
     --- @type NodeId[]
     local decls = {}
-    local structs = {}
+    --- @type TypeId[]
+    local tables = {}
+    --- @type table<string, boolean>
+    local sorts = {}
+    --- @type table<TypeId, Span>
+    local spans = {}
     for ty, desc in ipairs(tt.types) do
         if desc.tag == 'struct' then
-            structs[#structs + 1] = ty
+            tables[#tables + 1] = ty
             local span = src.spans[desc.class]
+            spans[ty] = span
             local fields = {}
             for i, f in ipairs(desc.fields) do
                 fields[i] = arena.add_core(core, { tag = 'VarDecl', name = M.field(tt, ty, f.name), sort = M.sort(tt, f.type) }, span)
             end
             local record = { tag = 'RecordDecl', name = M.sort(tt, ty), ctor = M.ctor(tt, ty), fields = fields }
             decls[#decls + 1] = arena.add_core(core, record, span)
+        elseif desc.tag == 'seq' then
+            tables[#tables + 1] = ty
+            spans[ty] = src.spans[desc.node]
+            -- Seqs of `int53`, `Int` and `Nat` share a sort
+            local sort = M.sort(tt, ty)
+            if not sorts[sort] then
+                sorts[sort] = true
+                declare_seq({ core = core, span = spans[ty] }, decls, tt, ty)
+            end
         end
     end
-    for _, ty in ipairs(structs) do
-        if M.has_fact(tt, ty) then
-            local desc = tt.types[ty] --[[@as TypeStruct]]
-            predicate(core, decls, tt, ty, src.spans[desc.class])
+    for _, ty in ipairs(tables) do
+        local c = { core = core, span = spans[ty] }
+        if M.has_fact(tt, ty, true) then
+            predicate(c, decls, tt, ty, true)
+        end
+        if holds_seq(tt, ty) and M.has_fact(tt, ty, false) then
+            predicate(c, decls, tt, ty, false)
         end
     end
     return decls

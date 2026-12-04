@@ -1,7 +1,8 @@
 -- The types pass: the type of every expression and local in marked code and in contracts. A number
 -- literal's type comes from its spelling, a local's from its `---@type` or its initializer, and a
 -- parameter's and a function's value from its `---@param` and `---@return`. A table constructor's
--- class comes from where its value goes: a `---@type`, a parameter, a field or a return. In spec and
+-- type, a class or a Seq, comes from where its value goes: a `---@type`, a parameter, a field or a
+-- return. `T[]` and `Seq<T>` are one type, which messages write `T[]`. In spec and
 -- proof code, which never runs, arithmetic is exact and gives an `Int`, and so does a ghost local with
 -- an integer initializer. Integer types convert into each other, and `elaborate` checks where a value
 -- narrows.
@@ -15,9 +16,11 @@ local typetab = require 'clavius.ir.typetab'
 --- What a node does, when its kind doesn't say. `types` records it, and later passes read it.
 --- - `call`: a call of a local, library or host function;
 --- - `int.floordiv`: `math.floor(a / b)` on `int53` operands;
---- - `int.mod`: `a % b` on `int53` operands, with Lua's floored semantics.
+--- - `int.mod`: `a % b` on `int53` operands, with Lua's floored semantics;
+--- - `seq.len`: `#t` on a Seq;
+--- - `seq.at`: `t[i]`, an element of a Seq.
 --- @class ResolvedOp
---- @field op 'call' | 'int.floordiv' | 'int.mod'
+--- @field op 'call' | 'int.floordiv' | 'int.mod' | 'seq.len' | 'seq.at'
 --- @field callee NodeId|nil for a call, the Function node it calls
 --- @field trusted boolean for a call, whether the callee is `---@unsafe` or in a `---@meta` file
 
@@ -260,8 +263,25 @@ function declared(st, id, kind)
     elseif n.tag == 'ClvTypeName' and st.classes[n.name] ~= nil then
         return class_type(st, n.name, id)
     end
-    report(st, 'E-unsupported-type', id, { type_text(st, id) })
-    return nil
+    local elem_node = nil
+    if n.tag == 'ClvTypeArray' then
+        elem_node = n.elem
+    elseif n.tag == 'ClvTypeApply' and #n.args == 1 and st.src.nodes[n.base].tag == 'ClvTypeName' then
+        local base = st.src.nodes[n.base] --[[@as SrcClvTypeName]]
+        elem_node = base.name == 'Seq' and n.args[1] or nil
+    end
+    if elem_node == nil then
+        report(st, 'E-unsupported-type', id, { type_text(st, id) })
+        return nil
+    end
+    local elem = declared(st, elem_node, kind)
+    if elem == nil then
+        return nil
+    elseif typetab.is_table(st.tt, elem) then
+        report(st, 'E-unsupported-type', id, { type_text(st, id) })
+        return nil
+    end
+    return typetab.seq(st.tt, elem, id)
 end
 
 --- Gives a function's parameters and value their declared types. A parameter with no `---@param` has
@@ -301,7 +321,7 @@ local function signature(st, fn, kind)
             if
                 (st.src.nodes[p] --[[@as SrcBinder]]).name == name
                 and ty ~= nil
-                and not typetab.is_struct(st.tt, ty)
+                and not typetab.is_table(st.tt, ty)
             then
                 report(st, 'E-misplaced-directive', d, { 'mut-value' })
             end
@@ -423,6 +443,43 @@ local function hint_of(ty)
     return nil
 end
 
+--- Returns the name of the field that the key `id` of an Index or TableField gives, or nil when it is not
+--- a string literal.
+--- @param st TypesState
+--- @param id NodeId
+--- @return string|nil
+local function field_name(st, id)
+    local key = st.src.nodes[id]
+    return (key.tag == 'Literal' and key.kind == 'string') and key.text or nil
+end
+
+--- Returns the type that a local, or a field or element below one, was declared with, or nil for any
+--- other expression. A quantifier's body is read before it is typed, so this reads only declarations.
+--- @param st TypesState
+--- @param id NodeId
+--- @decrease id
+--- @return TypeId|nil
+local function declared_type(st, id)
+    local n = st.src.nodes[id]
+    if n.tag == 'Paren' then
+        return declared_type(st, n.expr)
+    elseif n.tag == 'Id' then
+        local decl = st.res.decl[id]
+        return decl and st.out.types[decl]
+    elseif n.tag ~= 'Index' then
+        return nil
+    end
+    local obj = declared_type(st, n.obj)
+    local name = field_name(st, n.key)
+    if obj == nil then
+        return nil
+    elseif name ~= nil then
+        local field = typetab.field(st.tt, obj, name)
+        return field and field.type
+    end
+    return typetab.is_seq(st.tt, obj) and typetab.elem(st.tt, obj) or nil
+end
+
 --- Reads the code under `id` in a quantifier's body, records what it needs of the bound variables'
 --- types, and returns what it is.
 --- @param st TypesState
@@ -461,6 +518,13 @@ local function infer(st, id, inf)
         local want = n.op == 'not' and 'boolean' or 'int'
         need(inf, infer(st, n.arg, inf), want)
         return want
+    elseif n.tag == 'Index' then
+        -- a field or a Seq's element, whose type the declarations give
+        infer(st, n.obj, inf)
+        if field_name(st, n.key) == nil then
+            need(inf, infer(st, n.key, inf), 'int')
+        end
+        return hint_of(declared_type(st, id))
     elseif n.tag == 'Call' and st.res.prelude[id] == 'trigger' then
         return infer(st, n.args[1], inf)
     elseif n.tag == 'Call' and st.res.prelude[id] == 'implies' then
@@ -582,16 +646,6 @@ local function quantifier(st, id)
     return typetab.BOOLEAN
 end
 
---- Returns the name of the field that the key `id` of an Index or TableField gives, or nil when it is no
---- string literal.
---- @param st TypesState
---- @param id NodeId
---- @return string|nil
-local function field_name(st, id)
-    local key = st.src.nodes[id]
-    return (key.tag == 'Literal' and key.kind == 'string') and key.text or nil
-end
-
 --- Types a table constructor whose value goes where one of the class type `want` is expected. Each field
 --- of the class needs a value of its type, given once by its name.
 --- @param st TypesState
@@ -634,6 +688,34 @@ local function constructor(st, id, want)
         if complete and not given[field.name] then
             report(st, 'E-type-mismatch', id, { ('`%s` of %s'):format(field.name, class), 'no value' })
             ok = false
+        end
+    end
+    return ok and want or nil
+end
+
+--- Types a table constructor whose value goes where one of the Seq type `want` is expected: its items
+--- are the elements in order, each a value of the element type with no key.
+--- @param st TypesState
+--- @param id NodeId
+--- @param want TypeId
+--- @mut st
+--- @decrease id
+--- @return TypeId|nil
+local function list(st, id, want)
+    local n = st.src.nodes[id] --[[@as SrcTable]]
+    local elem = typetab.elem(st.tt, want)
+    local ok = true
+    for _, f in ipairs(n.fields) do
+        local tf = st.src.nodes[f] --[[@as SrcTableField]]
+        if tf.key ~= nil then
+            report(st, 'E-type-mismatch', tf.key, { ('an item of %s'):format(typetab.text(st.tt, want)), 'a key' })
+            ok = false
+        else
+            local ty = expression(st, tf.value, elem)
+            if ty ~= nil and not fits(elem, ty) then
+                mismatch(st, tf.value, elem, ty)
+            end
+            ok = ok and ty ~= nil and fits(elem, ty)
         end
     end
     return ok and want or nil
@@ -706,7 +788,14 @@ function expression(st, id, want)
     elseif n.tag == 'Index' then
         local obj = expression(st, n.obj)
         local name = field_name(st, n.key)
-        if obj ~= nil and name == nil then
+        if obj ~= nil and typetab.is_seq(st.tt, obj) and name ~= nil then
+            report(st, 'E-type-mismatch', n.key, { 'an index', ('`%s`'):format(name) })
+        elseif obj ~= nil and typetab.is_seq(st.tt, obj) then
+            if want_int(st, n.key, expression(st, n.key)) then
+                ty = typetab.elem(st.tt, obj)
+                st.out.ops[id] = { op = 'seq.at', callee = nil, trusted = false }
+            end
+        elseif obj ~= nil and name == nil then
             report(st, 'E-unsupported-feature', n.key, { 'computed-key' })
         elseif obj ~= nil then
             local field = typetab.field(st.tt, obj, assert(name))
@@ -721,10 +810,20 @@ function expression(st, id, want)
         end
     elseif n.tag == 'Table' and want ~= nil and typetab.is_struct(st.tt, want) then
         ty = constructor(st, id, want)
+    elseif n.tag == 'Table' and want ~= nil and typetab.is_seq(st.tt, want) then
+        ty = list(st, id, want)
     elseif n.tag == 'Table' and want ~= nil then
         report(st, 'E-type-mismatch', id, { typetab.text(st.tt, want), 'a table' })
     elseif n.tag == 'Table' then
         report(st, 'E-unsupported-feature', id, { 'untyped-table' })
+    elseif n.tag == 'UnOp' and n.op == 'len' then
+        local a = expression(st, n.arg)
+        if a ~= nil and typetab.is_seq(st.tt, a) then
+            ty = st.ghost and typetab.INT or typetab.INT53
+            st.out.ops[id] = { op = 'seq.len', callee = nil, trusted = false }
+        elseif a ~= nil then
+            report(st, 'E-type-mismatch', n.arg, { 'an array', typetab.text(st.tt, a) })
+        end
     elseif n.tag == 'UnOp' then
         local a = expression(st, n.arg)
         if n.op == 'unm' and want_int(st, n.arg, a) then
@@ -871,13 +970,30 @@ function statement(st, id)
             --- @type TypeId|nil
             local target
             if st.src.nodes[t].tag == 'Index' then
-                -- the field that the value goes into
+                -- the field or element that the value goes into
                 target = expression(st, t)
             else
                 decl = st.res.decl[t]
                 target = decl and st.out.types[decl]
             end
-            local value = expression(st, v, target)
+            local vn = st.src.nodes[v]
+            local nil_value = vn.tag == 'Literal' and vn.kind == 'nil'
+            local value = nil
+            if nil_value and #n.targets == 1 and support.seq_idiom(st.src, t, v) == 'pop' then
+                -- a pop stores no value
+                target = nil
+            elseif nil_value and target ~= nil and st.src.nodes[t].tag == 'Index' then
+                local index = st.src.nodes[t] --[[@as SrcIndex]]
+                local obj = st.out.types[index.obj]
+                if obj ~= nil and typetab.is_seq(st.tt, obj) then
+                    -- a hole would break the Seq
+                    report(st, 'E-type-mismatch', v, { typetab.text(st.tt, target), '`nil`, which only a pop `t[#t] = nil` stores' })
+                    target = nil
+                end
+            end
+            if target ~= nil or not nil_value then
+                value = expression(st, v, target)
+            end
             if decl ~= nil and target == nil and value ~= nil then
                 -- a local without a value or a `---@type` takes the type of its first assignment
                 target = local_type(st, value)

@@ -4,8 +4,9 @@
 --
 --   forall(function(i, j) return implies(i <= j, f(i) <= f(j)) end)   -- { f(i), f(j) }
 --
--- A candidate is a spec function call that mentions a bound variable with no arithmetic over it,
--- since the solver matches `f(i + 1)` only against a term written `f(x + 1)`. The trigger is the
+-- A candidate is a spec function call, an element `t[i]` of a Seq or a length `#t`, that mentions a
+-- bound variable with no arithmetic over it, since the solver matches `f(i + 1)` only against a term
+-- written `f(x + 1)`. The trigger is the
 -- smallest candidate that mentions every bound variable. When none does, it is the smallest set of
 -- candidates that together mention them all.
 --
@@ -69,7 +70,10 @@ local function union(into, from)
     end
 end
 
---- Returns whether the node `id` is a call of a spec function.
+-- the Seq operations, which are functions of the core as spec functions are
+local SEQ_OPS = { ['seq.len'] = true, ['seq.at'] = true }
+
+--- Returns whether the node `id` is a call of a spec function, or a Seq operation: `t[i]` or `#t`.
 --- @param src SrcArena
 --- @param res Resolution
 --- @param typeinfo TypeInfo
@@ -77,6 +81,9 @@ end
 --- @return boolean
 local function spec_call(src, res, typeinfo, id)
     local op = typeinfo.ops[id]
+    if op ~= nil and SEQ_OPS[op.op] then
+        return true
+    end
     return src.nodes[id].tag == 'Call' and op ~= nil and res.kinds[op.callee] == 'spec'
 end
 
@@ -122,13 +129,28 @@ local function term(st, id)
     elseif n.tag == 'Paren' then
         return term(st, n.expr)
     end
+    local key = n.tag == 'Index' and st.src.nodes[n.key] or nil
+    if key ~= nil and key.tag == 'Literal' and key.kind == 'string' then
+        -- a field of a record, which is a function of it in the core
+        local k = term(st, n.obj)
+        k.key = ('(.%s %s)'):format(key.text, k.key)
+        k.size = k.size + 1
+        return k
+    elseif n.tag == 'Call' and st.res.prelude[id] == 'old' then
+        -- a `---@mut` parameter's value on entry, which the term reads as it reads the parameter
+        local k = term(st, n.args[1])
+        k.key = ('(old %s)'):format(k.key)
+        k.size = k.size + 1
+        return k
+    end
     local is_call = spec_call(st.src, st.res, st.typeinfo, id)
     local arith = (n.tag == 'BinOp' and support.ARITH[n.op]) or (n.tag == 'UnOp' and n.op == 'unm')
     if not (is_call or arith) then
         t.ok = false
         return t
     end
-    local keys = { is_call and st.res.names[st.res.decl[n.func]] or n.op }
+    local op = st.typeinfo.ops[id]
+    local keys = { (op and SEQ_OPS[op.op]) and op.op or is_call and st.res.names[st.res.decl[n.func]] or n.op }
     for _, kid in ipairs(source_nodes.children(n)) do
         if kid ~= n.func then
             local k = term(st, kid)

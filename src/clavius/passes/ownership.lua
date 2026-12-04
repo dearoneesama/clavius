@@ -27,10 +27,14 @@ local diag = require 'clavius.ir.diag'
 local source_nodes = require 'clavius.ir.source_nodes'
 local typetab = require 'clavius.ir.typetab'
 
---- A place that holds a table or a value: a local or parameter, and the fields from it to the place.
+--- A step of a path: a field's name, or the key node of an index into a Seq.
+--- @alias PathStep string|NodeId
+
+--- A place that holds a table or a value: a local or parameter, and the fields and indices from it to the
+--- place.
 --- @class FieldPath
 --- @field root NodeId the Binder of the local or parameter
---- @field steps string[] the field names from the root, outermost first
+--- @field steps PathStep[] from the root, outermost first
 
 --- What a table value is to the rules: a fresh table, from a constructor or a call, or one at a path.
 --- @class TableOrigin
@@ -88,7 +92,7 @@ end
 --- @return boolean
 local function is_table(st, id)
     local ty = st.typeinfo.types[id]
-    return ty ~= nil and typetab.is_struct(st.tt, ty)
+    return ty ~= nil and typetab.is_table(st.tt, ty)
 end
 
 --- Returns the path that an expression names, through fields, parentheses and aliases, or nil when it
@@ -118,12 +122,26 @@ function M.path_of(st, id)
         if base ~= nil and key.tag == 'Literal' and key.kind == 'string' then
             base.steps[#base.steps + 1] = key.text
             return base
+        elseif base ~= nil then
+            base.steps[#base.steps + 1] = n.key
+            return base
         end
     end
     return nil
 end
 
---- Returns whether the path `a` is a prefix of `b`, or the same path when `strict` is false.
+--- Returns whether two steps of paths may name the same place.
+--- @param x PathStep
+--- @param y PathStep
+--- @return boolean
+local function same_step(x, y)
+    if type(x) == 'string' or type(y) == 'string' then
+        return x == y
+    end
+    return true
+end
+
+--- Returns whether the path `a` may be a prefix of `b`, or the same path when `strict` is false.
 --- @param a FieldPath
 --- @param b FieldPath
 --- @param strict boolean
@@ -133,14 +151,14 @@ local function is_prefix(a, b, strict)
         return false
     end
     for i, s in ipairs(a.steps) do
-        if b.steps[i] ~= s then
+        if not same_step(s, b.steps[i]) then
             return false
         end
     end
     return true
 end
 
---- Returns whether two paths name the same place.
+--- Returns whether two paths may name the same place.
 --- @param a FieldPath
 --- @param b FieldPath
 --- @return boolean

@@ -88,8 +88,10 @@ local function node_sexp(nodes, specs, id, tables)
         end
     end
     if tables.types and tables.types[id] then
+        -- a Seq's type, such as `int53[]`, is not symbol
+        local ty = tables.types[id]
         items[#items + 1] = write.sym ':type'
-        items[#items + 1] = write.sym(tables.types[id])
+        items[#items + 1] = write.is_symbol_text(ty) and write.sym(ty) or write.str(ty)
     end
     if tables.writes and tables.writes[id] then
         local names = {}

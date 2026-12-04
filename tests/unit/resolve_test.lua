@@ -57,7 +57,6 @@ describe('resolve', function()
             local a = 1 / 2 --! E-unsupported-feature
             local c = 2 ^ 2 --! E-unsupported-feature
             local d = 1 .. 2 --! E-unsupported-feature
-            local e = #t --! E-unsupported-feature
             local g = function() end --! E-unsupported-feature
             for k in t do end --! E-unsupported-feature
             local k = ... --! E-unsupported-feature

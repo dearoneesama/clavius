@@ -214,6 +214,13 @@ local function needed(source, id)
         keys[2] = { kind = 'mod_range', clause = 0 }
     elseif n.tag == 'BinOp' and support.ARITH[n.op] and not ghost then
         keys[1] = { kind = 'range', clause = 0 }
+    elseif n.tag == 'Index' and op ~= nil and op.op == 'seq.at' then
+        -- a push writes past the end, and every other read or write of an element is checked
+        local set = src.nodes[source.index.parent[id]]
+        local push = set.tag == 'Set' and #set.targets == 1 and set.targets[1] == id and support.seq_idiom(src, id, set.values[1]) == 'push'
+        if not ghost and not push then
+            keys[1] = { kind = 'index', clause = 0 }
+        end
     elseif n.tag == 'Call' and op ~= nil and op.op == 'int.floordiv' then
         if not ghost then
             keys[1] = { kind = 'div_zero', clause = 0 }
@@ -283,7 +290,7 @@ local function check_coverage(source, tables, checked, diags)
             have[o.node][o.kind][o.clause or 0] = true
         end
     end
-    for _, tag in ipairs { 'BinOp', 'Call', 'Return', 'While', 'Repeat', 'Fornum', 'ClvAssert' } do
+    for _, tag in ipairs { 'BinOp', 'Call', 'Index', 'Return', 'While', 'Repeat', 'Fornum', 'ClvAssert' } do
         for _, id in ipairs(source.index.by_tag[tag] or {}) do
             if source.index.unit[id] ~= 0 then
                 for _, key in ipairs(needed(source, id)) do

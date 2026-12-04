@@ -18,10 +18,9 @@ local M = {}
 --- @param src SrcArena
 --- @param res Resolution
 --- @param triggers Triggers
---- @param text string
---- @param file string the file's name as the report shows it
+--- @param files table<FileId, SourceFile> every file of the run
 --- @return string[]
-function M.report(src, res, triggers, text, file)
+function M.report(src, res, triggers, files)
     local calls = {}
     for id, name in pairs(res.prelude) do
         if support.BINDING[name] then
@@ -30,9 +29,13 @@ function M.report(src, res, triggers, text, file)
     end
     arena.sort_by_start(src, calls)
 
-    local starts = arena.line_starts(text)
+    --- @type table<FileId, integer[]>
+    local starts = {}
     local out = {}
     for _, id in ipairs(calls) do
+        local at = src.spans[id].file
+        local text = files[at].text
+        starts[at] = starts[at] or arena.line_starts(text)
         local terms = {}
         for i, t in ipairs(triggers.groups[id] or {}) do
             local span = src.spans[t]
@@ -48,9 +51,9 @@ function M.report(src, res, triggers, text, file)
             end
             terms[1] = ('%s(%s)'):format((src.nodes[arg] --[[@as SrcId]]).name, table.concat(params, ', '))
         end
-        local line, col = arena.line_col(text, starts, src.spans[id].start)
+        local line, col = arena.line_col(text, starts[at], src.spans[id].start)
         local trigger = ('{ %s }%s'):format(table.concat(terms, ', '), triggers.marked[id] and ' (marked)' or '')
-        out[#out + 1] = ('%s:%d:%d: %s trigger: %s'):format(file, line, col, res.prelude[id], trigger)
+        out[#out + 1] = ('%s:%d:%d: %s trigger: %s'):format(files[at].name, line, col, res.prelude[id], trigger)
     end
     return out
 end

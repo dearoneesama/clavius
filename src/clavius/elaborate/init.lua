@@ -5,6 +5,7 @@ local arena = require 'clavius.ir.arena'
 local builder = require 'clavius.elaborate.builder'
 local coretypes = require 'clavius.coretypes'
 local expr = require 'clavius.elaborate.expr'
+local support = require 'clavius.ir.support'
 local typetab = require 'clavius.ir.typetab'
 
 local M = {}
@@ -12,8 +13,8 @@ local M = {}
 -- the sort of fuel: how often an axiom may unfold a spec function
 local FUEL = '$Fuel'
 
---- Forward declaration.
-local statement
+--- Forward declarations.
+local statement, lower_set
 
 --- Checks each `---@post` of the function being built, where it returns at `origin`. A parameter in a
 --- `---@post` means its value on entry.
@@ -89,7 +90,9 @@ local function loop_head(b, out, id)
         else
             builder.emit(b, out, { tag = 'Havoc', target = name }, id)
         end
-        local fact = builder.type_fact(b, ty, builder.add(b, { tag = 'Var', name = name }, id), id)
+        -- a ghost local's Seqs have no length bound
+        local exec = b.index.ghost[w.root] == 0
+        local fact = builder.type_fact(b, ty, builder.add(b, { tag = 'Var', name = name }, id), id, exec)
         if fact ~= nil then
             builder.assume(b, out, 'type_fact', fact, id)
         end
@@ -481,7 +484,7 @@ local function generalize_lemma(b, id, out)
     for i = #fn.params, 1, -1 do
         local p = fn.params[i]
         local value = builder.add(b, { tag = 'Var', name = builder.name_of(b, p) }, p)
-        local fact = builder.type_fact(b, b.typeinfo.types[p], value, p)
+        local fact = builder.type_fact(b, b.typeinfo.types[p], value, p, false)
         if fact ~= nil then
             body = builder.add(b, { tag = 'BinOp', op = '=>', lhs = fact, rhs = body }, p)
         end
@@ -546,29 +549,7 @@ function statement(b, id, out)
             end
         end
     elseif n.tag == 'Set' then
-        local terms = {}
-        for i, v in ipairs(n.values) do
-            terms[i] = expr.settle(b, n.values, i, expr.lower(b, v, out), out)
-            if b.ghost then
-                builder.narrow(b, out, b.typeinfo.types[n.targets[i]], b.typeinfo.types[v], terms[i], v)
-            end
-        end
-        if #n.targets == 1 then
-            -- a field's value goes into the local that holds it
-            builder.assign(b, out, assert(b.own.paths[n.targets[1]]), terms[1], id)
-            return
-        end
-        -- every value is evaluated before the first assignment
-        local temps = {}
-        for i, v in ipairs(n.values) do
-            temps[i] = builder.temp(b, coretypes.sort(b.tt, b.typeinfo.types[v]), v)
-            builder.emit(b, out, { tag = 'Assign', target = temps[i], value = terms[i] }, v)
-        end
-        -- the targets are distinct and none is inside another, so the order of the updates is free
-        for i, t in ipairs(n.targets) do
-            local value = builder.add(b, { tag = 'Var', name = temps[i] }, t)
-            builder.assign(b, out, assert(b.own.paths[t]), value, id)
-        end
+        lower_set(b, id, n, out)
     elseif n.tag == 'Block' then
         for _, s in ipairs(n.statements) do
             statement(b, s, out)
@@ -614,6 +595,111 @@ function statement(b, id, out)
         builder.emit(b, out, { tag = 'Exit', label = 'body' }, id)
     else
         error(('elaborate: unhandled statement %s'):format(n.tag))
+    end
+end
+
+--- Stores `value` at the target `t` of the assignment `id`. A plain write to a Seq's element first checks
+--- in exec code that its index is in the Seq. A push `t[#t + 1] = v` appends `v` and, in exec code,
+--- assumes the platform's bound on the new length; a pop `t[#t] = nil` checks that the Seq has an element
+--- and drops the last one. Only an assignment of one target is a push or a pop.
+--- @param b Builder
+--- @param out NodeId[]
+--- @param id NodeId the Set
+--- @param t NodeId
+--- @param v NodeId the value's node
+--- @param value NodeId|nil its term, nil for a pop
+--- @mut b
+--- @mut out
+local function store(b, out, id, t, v, value)
+    local n = b.src.nodes[id] --[[@as SrcSet]]
+    local path = assert(b.own.paths[t])
+    local last = path.steps[#path.steps]
+    if last == nil or type(last) == 'string' then
+        -- a field's value goes into the local that holds it
+        builder.assign(b, out, path, assert(value), id)
+        return
+    end
+
+    local container = { root = path.root, steps = { unpack(path.steps, 1, #path.steps - 1) } }
+    local ty = builder.path_type(b, container)
+    local seq = builder.read(b, container, t)
+    local idiom = #n.targets == 1 and support.seq_idiom(b.src, t, v) or nil
+    if idiom == 'push' then
+        local pushed = builder.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, ty, 'push'), args = { seq, assert(value) } }, t)
+        if not b.ghost then
+            -- keeps every exec Seq within `$wf`'s bound, which types `#t` as `int53` and lets `#t + 1` pass
+            -- its range check. LuaJIT raises an error before a table grows that long, so a run that gets
+            -- past the push has a shorter Seq. a ghost push never runs, so it gets no bound
+            builder.assume(b, out, 'type_fact', coretypes.within_bound(b.core, b.tt, ty, pushed, b.src.spans[t]), t)
+        end
+        builder.assign(b, out, container, pushed, id)
+        return
+    elseif idiom == 'pop' then
+        local len = builder.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, ty, 'len'), args = { seq } }, t)
+        if not b.ghost then
+            expr.check_index(b, out, ty, seq, len, t)
+        end
+        local one = builder.add(b, { tag = 'Int', text = '1' }, t)
+        local shorter = builder.add(b, { tag = 'BinOp', op = '-', lhs = len, rhs = one }, t)
+        local popped = builder.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, ty, 'sub'), args = { seq, one, shorter } }, t)
+        builder.assign(b, out, container, popped, id)
+        return
+    elseif not b.ghost then
+        expr.check_index(b, out, ty, seq, assert(b.key_terms[last]), t)
+    end
+    builder.assign(b, out, path, assert(value), id)
+end
+
+--- Lowers an assignment. Lua fixes the key of each target's index before it evaluates the values.
+--- @param b Builder
+--- @param id NodeId
+--- @param n SrcSet
+--- @param out NodeId[]
+--- @mut b
+--- @mut out
+function lower_set(b, id, n, out)
+    -- the keys, then the values, in the order Lua evaluates them
+    local order = {}
+    for _, t in ipairs(n.targets) do
+        for _, step in ipairs(assert(b.own.paths[t]).steps) do
+            if type(step) ~= 'string' then
+                order[#order + 1] = step
+            end
+        end
+    end
+    local key_count = #order
+    for _, v in ipairs(n.values) do
+        order[#order + 1] = v
+    end
+    for i = 1, key_count do
+        b.key_terms[order[i]] = expr.settle(b, order, i, expr.lower(b, order[i], out), out)
+    end
+
+    --- @type table<integer, NodeId>
+    local terms = {}
+    for i, v in ipairs(n.values) do
+        local vn = b.src.nodes[v]
+        -- a pop's `nil` is not a value
+        if not (vn.tag == 'Literal' and vn.kind == 'nil') then
+            terms[i] = expr.settle(b, order, key_count + i, expr.lower(b, v, out), out)
+            if b.ghost then
+                builder.narrow(b, out, b.typeinfo.types[n.targets[i]], b.typeinfo.types[v], terms[i], v)
+            end
+        end
+    end
+    if #n.targets == 1 then
+        store(b, out, id, n.targets[1], n.values[1], terms[1])
+        return
+    end
+    -- every value is evaluated before the first assignment
+    local temps = {}
+    for i, v in ipairs(n.values) do
+        temps[i] = builder.temp(b, coretypes.sort(b.tt, b.typeinfo.types[v]), v)
+        builder.emit(b, out, { tag = 'Assign', target = temps[i], value = terms[i] }, v)
+    end
+    -- the targets are distinct and none is inside another, so the order of the stores is free
+    for i, t in ipairs(n.targets) do
+        store(b, out, id, t, n.values[i], builder.add(b, { tag = 'Var', name = temps[i] }, t))
     end
 end
 
@@ -669,8 +755,8 @@ local function function_unit(b, binder)
         local ty = b.typeinfo.types[p]
         builder.var(b, builder.name_of(b, p), coretypes.sort(b.tt, ty), p)
         local value = builder.add(b, { tag = 'Var', name = builder.name_of(b, p) }, p)
-        local fact = builder.type_fact(b, ty, value, p)
-        if kind == 'exec' and typetab.is_struct(b.tt, ty) then
+        local fact = builder.type_fact(b, ty, value, p, kind == 'exec')
+        if kind == 'exec' and typetab.is_table(b.tt, ty) then
             -- what a table from outside verification is: a tree of its class's fields, and nothing else
             builder.assume(b, body, 'boundary', fact or builder.add(b, { tag = 'Bool', value = true }, p), p, decl)
         elseif fact ~= nil then
@@ -866,7 +952,7 @@ local function define_spec(b, spec)
     local defined = builder.add(b, { tag = 'BinOp', op = '==', lhs = more, rhs = value }, spec.id)
     -- only for arguments of the parameters' types
     for i = #fn.params, 1, -1 do
-        local fact = builder.type_fact(b, b.typeinfo.types[fn.params[i]], params[i], fn.params[i])
+        local fact = builder.type_fact(b, b.typeinfo.types[fn.params[i]], params[i], fn.params[i], false)
         if fact ~= nil then
             defined = builder.add(b, { tag = 'BinOp', op = '=>', lhs = fact, rhs = defined }, spec.id)
         end
@@ -878,7 +964,7 @@ local function define_spec(b, spec)
     local fact_vars, fact_params = bound(b, spec)
     local fuel = spec.recursive and builder.add(b, { tag = 'Var', name = '$fuel' }, spec.id) or nil
     local value_at = apply(b, spec, fuel, fact_params)
-    local fact = builder.type_fact(b, b.typeinfo.types[result], value_at, result)
+    local fact = builder.type_fact(b, b.typeinfo.types[result], value_at, result, false)
     if fact ~= nil then
         axiom(b, spec, fact_vars, value_at, fact)
     end

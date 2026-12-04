@@ -55,9 +55,10 @@ describe('trigger report', function()
     for _, input in ipairs(inputs) do
         it(input, function()
             local text = assert(utils.readfile(input, true))
-            local c = driver.run_until('triggers', text, 1, nil, nil, markers.with_stdlib(text))
+            local name = input:match '[^/]+$'
+            local c = driver.run_until('triggers', text, 1, nil, name, markers.with_stdlib(text))
             assert.are.same({}, messages.diags(c.diags, c.spans, text))
-            local lines = trigger_report.report(c.src, assert(c.res), assert(c.triggers), text, (input:match '[^/]+$'))
+            local lines = trigger_report.report(c.src, assert(c.res), assert(c.triggers), c.files)
             snapshot.check((input:gsub('%.lua$', '.triggers.txt')), table.concat(lines, '\n') .. '\n')
         end)
     end

@@ -569,7 +569,7 @@ describe('types', function()
             ---@clavius
             ---@param s string
             --! E-unsupported-type
-            ---@return Seq<int53>
+            ---@return table<int53, int53>
             --! E-unsupported-type
             local function f(s, untyped) --! E-unsupported-type
                 return 1
@@ -983,5 +983,158 @@ describe('types', function()
             'math.floor(a / b) int.floordiv 0 false',
             'q(1, 2) call 1 false',
         }, found)
+    end)
+    it('types `T[]` and `Seq<T>` as one Seq type of value elements', function()
+        local c = markers.expect_diags(
+            'types',
+            [=[
+            ---@clavius begin
+
+            ---@class P
+            ---@field on boolean
+
+            ---@param a integer[]
+            ---@param b Seq<integer>
+            ---@param c boolean[]
+            local function f(a, b, c)
+            end
+
+            ---@param p P[] --! E-unsupported-type
+            ---@param q integer[][] --! E-unsupported-type
+            ---@param r Int[] --! E-type-mismatch
+            local function g(p, q, r)
+            end
+
+            ---@clavius end
+            ]=]
+        )
+        local found = {}
+        for id, n in ipairs(c.src.nodes) do
+            if n.tag == 'Binder' and n.name:match '^[abc]$' then
+                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+            end
+        end
+        assert.are.same({ 'a int53[]', 'b int53[]', 'c boolean[]' }, found)
+    end)
+
+    it('reads lengths and elements of Seqs, by integer index', function()
+        local c = markers.expect_diags(
+            'types',
+            [=[
+            ---@clavius begin
+            ---@param t integer[]
+            ---@param n integer
+            ---@param on boolean
+            local function f(t, n, on)
+                local a = #t
+                local b = t[n]
+                local c = #n --! E-type-mismatch
+                local d = t[on] --! E-type-mismatch
+                local e = t.x --! E-type-mismatch
+                ---@ghost local g = #t
+            end
+            ---@clavius end
+            ]=]
+        )
+        local found = {}
+        for id, n in ipairs(c.src.nodes) do
+            if n.tag == 'Binder' and n.name:match '^[abg]$' then
+                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+            end
+        end
+        assert.are.same({ 'a int53', 'b int53', 'g Int' }, found)
+    end)
+
+    it('gives a table constructor a Seq type from where its value goes, and checks its items', function()
+        local c = markers.expect_diags(
+            'types',
+            [=[
+            ---@clavius begin
+            ---@type integer[]
+            local a = {}
+            ---@type integer[]
+            local b = { 1, 2, 3 }
+            ---@type integer[]
+            local c = { 1, x = 2 } --! E-type-mismatch
+            ---@type boolean[]
+            local d = { true, 1 } --! E-type-mismatch
+            ---@clavius end
+            ]=]
+        )
+        local found = {}
+        for id, n in ipairs(c.src.nodes) do
+            if n.tag == 'Binder' and n.name:match '^[ab]$' then
+                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+            end
+        end
+        assert.are.same({ 'a int53[]', 'b int53[]' }, found)
+    end)
+
+    it('stores `nil` into a Seq only as a pop, `t[#t] = nil`', function()
+        markers.expect_diags(
+            'types',
+            [=[
+            ---@clavius
+            ---@param t integer[]
+            ---@param n integer
+            ---@mut t
+            local function f(t, n)
+                t[#t] = nil
+                t[n] = nil --! E-type-mismatch
+                t[#t], n = nil, 1 --! E-type-mismatch
+            end
+            ]=]
+        )
+    end)
+
+    it('records `#t` and `t[i]` on a Seq as operations', function()
+        local text = [=[
+            ---@clavius
+            ---@param t integer[]
+            ---@pre #t > 0
+            ---@return integer
+            local function f(t)
+                return t[1]
+            end
+        ]=]
+        local c = driver.run_until('types', text, 1)
+        assert.are.same({}, c.diags)
+        local found = {}
+        for id, op in pairs(assert(c.typeinfo).ops) do
+            local s = c.src.spans[id]
+            found[#found + 1] = ('%s %s'):format(text:sub(s.start, s.finish), op.op)
+        end
+        table.sort(found)
+        assert.are.same({ '#t seq.len', 't[1] seq.at' }, found)
+    end)
+
+    it("infers a bound variable's type from the Seq element or the field it is compared with", function()
+        local c = driver.run_until(
+            'types',
+            [=[
+            ---@clavius begin
+            ---@class R
+            ---@field on boolean
+
+            ---@param t integer[]
+            ---@param u boolean[]
+            ---@param r R
+            ---@pre forall(function(x, k) return x == t[k] end)
+            ---@pre forall(function(p, k) return p == u[k] end)
+            ---@pre forall(function(y) return y == r.on end)
+            local function f(t, u, r)
+            end
+            ---@clavius end
+            ]=],
+            1
+        )
+        local res = assert(c.res)
+        local found = {}
+        for id, n in ipairs(c.src.nodes) do
+            if n.tag == 'Binder' and res.names[id]:match '^[xpy]%$' then
+                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+            end
+        end
+        assert.are.same({ 'x Int', 'p boolean', 'y boolean' }, found)
     end)
 end)

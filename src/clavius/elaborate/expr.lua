@@ -180,7 +180,7 @@ local function named_quantifier(b, id, fn_id)
     local call = apply(b, fn_id, terms, id)
     local body = call
     for i = #fn.params, 1, -1 do
-        local fact = builder.type_fact(b, b.typeinfo.types[fn.params[i]], terms[i], id)
+        local fact = builder.type_fact(b, b.typeinfo.types[fn.params[i]], terms[i], id, false)
         if fact ~= nil then
             body = builder.add(b, { tag = 'BinOp', op = forall and '=>' or 'and', lhs = fact, rhs = body }, id)
         end
@@ -258,7 +258,7 @@ function M.choose(b, id, out)
         local fn_id = b.res.functions[b.res.decl[arg]]
         local fn = b.src.nodes[fn_id] --[[@as SrcFunction]]
         cond = builder.add(b, { tag = 'BinOp', op = '=>', lhs = some, rhs = apply(b, fn_id, { w }, call) }, call)
-        local fact = builder.type_fact(b, b.typeinfo.types[fn.params[1]], w, call)
+        local fact = builder.type_fact(b, b.typeinfo.types[fn.params[1]], w, call, false)
         if fact ~= nil then
             cond = builder.add(b, { tag = 'BinOp', op = 'and', lhs = fact, rhs = cond }, call)
         end
@@ -361,18 +361,19 @@ end
 --- @param out NodeId[]
 --- @param ty TypeId
 --- @param trusted boolean
+--- @param exec boolean whether the callee is exec code, rather than a lemma
 --- @param id NodeId the call
 --- @param decl NodeId|nil the trusted callee
 --- @mut b
 --- @mut out
 --- @return NodeId value
 --- @return boolean assumed
-local function havoc_value(b, out, ty, trusted, id, decl)
+local function havoc_value(b, out, ty, trusted, exec, id, decl)
     local t = builder.temp(b, coretypes.sort(b.tt, ty), id)
     builder.emit(b, out, { tag = 'Havoc', target = t }, id)
     local value = builder.add(b, { tag = 'Var', name = t }, id)
-    local fact = builder.type_fact(b, ty, value, id)
-    if trusted and typetab.is_struct(b.tt, ty) then
+    local fact = builder.type_fact(b, ty, value, id, exec)
+    if trusted and typetab.is_table(b.tt, ty) then
         builder.assume(b, out, 'boundary', fact or builder.add(b, { tag = 'Bool', value = true }, id), id, decl)
         return value, true
     elseif fact ~= nil then
@@ -409,12 +410,13 @@ function M.call(b, id, out)
     check_decrease(b, id, fn_id, subst, out)
     local trusted = op.trusted
     local decl = trusted and fn_id or nil
+    local exec = b.res.kinds[fn_id] ~= 'lemma'
     local value = nil
     local assumed = false
     local r = arena.directives(b.src, fn, 'ClvReturn')[1]
     if r ~= nil then
         local assumes
-        value, assumes = havoc_value(b, out, b.typeinfo.types[r], trusted, id, decl)
+        value, assumes = havoc_value(b, out, b.typeinfo.types[r], trusted, exec, id, decl)
         assumed = assumed or assumes
         subst[r] = value
     end
@@ -423,12 +425,12 @@ function M.call(b, id, out)
     local lends = false
     for _, p in ipairs(fn.params) do
         if b.res.mut[p] then
-            local new, assumes = havoc_value(b, out, b.typeinfo.types[p], trusted, id, decl)
+            local new, assumes = havoc_value(b, out, b.typeinfo.types[p], trusted, exec, id, decl)
             assumed = assumed or assumes
             olds[p] = subst[p]
             subst[p] = new
         elseif not b.res.move[p] then
-            lends = lends or typetab.is_struct(b.tt, b.typeinfo.types[p])
+            lends = lends or typetab.is_table(b.tt, b.typeinfo.types[p])
         end
     end
     if trusted and lends then
@@ -559,31 +561,32 @@ function M.spec_call(b, id, out)
     end
     local app = apply(b, fn_id, terms, id)
     local r = arena.directives(b.src, fn, 'ClvReturn')[1]
-    local fact = recursive and builder.type_fact(b, b.typeinfo.types[r], app, id)
+    local fact = recursive and builder.type_fact(b, b.typeinfo.types[r], app, id, false)
     if fact then
         builder.assume(b, out, 'callee_post', fact, id)
     end
     return app
 end
 
---- Returns the term that reads the place at the end of a path.
+--- Checks, in exec code, that `key` is an index of the Seq `seq` of type `ty`: `1 <= key <= #seq`.
 --- @param b Builder
---- @param path FieldPath
+--- @param out NodeId[]
+--- @param ty TypeId
+--- @param seq NodeId
+--- @param key NodeId
 --- @param origin NodeId
 --- @mut b
---- @return NodeId
-local function path_term(b, path, origin)
-    local t = b.subst[path.root] or builder.add(b, { tag = 'Var', name = builder.name_of(b, path.root) }, origin)
-    local ty = b.typeinfo.types[path.root]
-    for _, step in ipairs(path.steps) do
-        t = builder.add(b, { tag = 'Field', name = coretypes.field(b.tt, ty, step), record = t }, origin)
-        ty = assert(typetab.field(b.tt, ty, step)).type
-    end
-    return t
+--- @mut out
+function M.check_index(b, out, ty, seq, key, origin)
+    local one = builder.add(b, { tag = 'Int', text = '1' }, origin)
+    local len = builder.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, ty, 'len'), args = { seq } }, origin)
+    local above = builder.add(b, { tag = 'BinOp', op = '<=', lhs = one, rhs = key }, origin)
+    local below = builder.add(b, { tag = 'BinOp', op = '<=', lhs = key, rhs = len }, origin)
+    builder.check(b, out, 'index', builder.add(b, { tag = 'BinOp', op = 'and', lhs = above, rhs = below }, origin), origin)
 end
 
---- Forward declaration.
-local constructor
+--- Forward declarations.
+local constructor, list
 
 --- Lowers an expression to a term and adds the statements it needs to `out`.
 --- @param b Builder
@@ -616,13 +619,13 @@ function M.lower(b, id, out)
         end
         local alias = b.own.aliases[decl]
         if alias ~= nil then
-            return path_term(b, alias, id)
+            return builder.read(b, alias, id)
         end
         return builder.add(b, { tag = 'Var', name = builder.name_of(b, id) }, id)
     elseif n.tag == 'Call' and b.res.prelude[id] == 'trigger' then
         return M.lower(b, n.args[1], out)
     elseif n.tag == 'Call' and b.res.prelude[id] == 'old' then
-        return assert(b.olds[b.res.decl[n.args[1]]], 'elaborate: `old` of a parameter with no snapshot')
+        return (assert(b.olds[b.res.decl[n.args[1]]], 'elaborate: `old` of a parameter with no snapshot'))
     elseif n.tag == 'Call' and b.res.prelude[id] == 'implies' then
         return short_circuit(b, id, '=>', n.args[1], n.args[2], out)
     elseif n.tag == 'Call' and b.res.prelude[id] ~= nil then
@@ -636,12 +639,25 @@ function M.lower(b, id, out)
         return assert(M.call(b, id, out))
     elseif n.tag == 'Paren' then
         return M.lower(b, n.expr, out)
+    elseif n.tag == 'Index' and op ~= nil and op.op == 'seq.at' then
+        local o = M.settle(b, { n.obj, n.key }, 1, M.lower(b, n.obj, out), out)
+        local k = M.lower(b, n.key, out)
+        local seq = b.typeinfo.types[n.obj]
+        if not b.spec and not b.ghost then
+            M.check_index(b, out, seq, o, k, id)
+        end
+        return builder.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, seq, 'at'), args = { o, k } }, id)
     elseif n.tag == 'Index' then
         local key = b.src.nodes[n.key] --[[@as SrcLiteral]]
         local field = coretypes.field(b.tt, b.typeinfo.types[n.obj], key.text)
         return builder.add(b, { tag = 'Field', name = field, record = M.lower(b, n.obj, out) }, id)
+    elseif n.tag == 'Table' and typetab.is_seq(b.tt, b.typeinfo.types[id]) then
+        return list(b, id, out)
     elseif n.tag == 'Table' then
         return constructor(b, id, out)
+    elseif n.tag == 'UnOp' and op ~= nil and op.op == 'seq.len' then
+        local seq = b.typeinfo.types[n.arg]
+        return builder.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, seq, 'len'), args = { M.lower(b, n.arg, out) } }, id)
     elseif n.tag == 'UnOp' and n.op == 'not' then
         return builder.add(b, { tag = 'Not', arg = M.lower(b, n.arg, out) }, id)
     elseif n.tag == 'UnOp' then
@@ -712,6 +728,33 @@ function constructor(b, id, out)
         args[i] = assert(values[field.name])
     end
     return builder.add(b, { tag = 'App', fn = coretypes.ctor(b.tt, ty), args = args }, id)
+end
+
+--- Lowers a table constructor of a Seq type to the empty Seq with each item pushed onto it in the order
+--- Lua evaluates them. Ghost code checks that each item fits the element type.
+--- @param b Builder
+--- @param id NodeId
+--- @param out NodeId[]
+--- @mut b
+--- @mut out
+--- @decrease id
+--- @return NodeId term
+function list(b, id, out)
+    local n = b.src.nodes[id] --[[@as SrcTable]]
+    local ty = b.typeinfo.types[id]
+    local ids = {}
+    for i, f in ipairs(n.fields) do
+        ids[i] = (b.src.nodes[f] --[[@as SrcTableField]]).value
+    end
+    local t = builder.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, ty, 'empty'), args = {} }, id)
+    for i, v in ipairs(ids) do
+        local value = M.settle(b, ids, i, M.lower(b, v, out), out)
+        if b.ghost then
+            builder.narrow(b, out, typetab.elem(b.tt, ty), b.typeinfo.types[v], value, v)
+        end
+        t = builder.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, ty, 'push'), args = { t, value } }, id)
+    end
+    return t
 end
 
 return M

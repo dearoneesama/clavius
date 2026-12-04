@@ -318,6 +318,32 @@ describe('validate', function()
         }, coverage(DIVISION, { [1] = true, [2] = true, [3] = true }, nil))
     end)
 
+    -- the obligations of Seq reads and writes that elaborate emits, by id
+    local SEQS = [=[
+        ---@clavius
+        ---@param t integer[]
+        ---@mut t
+        ---@pre #t >= 2
+        local function f(t)
+            local a = t[1] -- 1 (index)
+            t[2] = a -- 2 (index)
+            t[#t + 1] = a -- 3 (range): `#t + 1`, and none for the push
+            t[#t] = nil -- 4 (index): the pop's Seq has an element
+        end
+    ]=]
+
+    it('accepts the obligations of Seq reads and writes that elaborate emits', function()
+        assert.are.same({}, coverage(SEQS, {}, nil))
+    end)
+
+    it("reports a read, a write or a pop of a Seq's element whose index has no Check", function()
+        assert.are.same({
+            { 'E-internal-coverage', 'Index', 'index', 't[1]' },
+            { 'E-internal-coverage', 'Index', 'index', 't[2]' },
+            { 'E-internal-coverage', 'Index', 'index', 't[#t]' },
+        }, coverage(SEQS, { [1] = true, [2] = true, [4] = true }, nil))
+    end)
+
     -- the loop obligations that elaborate emits, by id
     local LOOPS = [=[
         ---@clavius begin

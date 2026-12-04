@@ -18,6 +18,9 @@
 --
 -- Neither loop writes z. The outer loop doesn't write y either, since each of its iterations declares
 -- a fresh one. Both write p, which holds p.x, and the outer loop lists both.
+--
+-- A write to an element of a Seq, `t[i] = v` or `s.ps[i].hp = 0`, writes the whole Seq, `t` or `s.ps`,
+-- since the index may differ in each iteration.
 
 --- @class Effects
 --- @field writes table<NodeId, FieldPath[]> what each loop in marked code writes of the locals declared outside it: what assignments write, then calls
@@ -52,6 +55,15 @@ end
 --- @mut out
 --- @mut seen
 local function record(src, idx, id, w, out, seen)
+    -- the Seq that holds the first index
+    local steps = {}
+    for _, step in ipairs(w.steps) do
+        if type(step) ~= 'string' then
+            break
+        end
+        steps[#steps + 1] = step
+    end
+    w = { root = w.root, steps = steps }
     local around = ancestors(idx, w.root)
     local key = ('%d.%s'):format(w.root, table.concat(w.steps, '.'))
     -- p: start from the node's parent and walk outwards

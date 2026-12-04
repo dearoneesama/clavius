@@ -190,7 +190,7 @@ local function run_lua(args, text, out, err)
     end
     local sections = { failures }
     if args.triggers then
-        sections[#sections + 1] = trigger_report.report(c.src, assert(c.res), assert(c.triggers), text, args.file)
+        sections[#sections + 1] = trigger_report.report(c.src, assert(c.res), assert(c.triggers), c.files)
     end
     -- empty unless asked for
     sections[#sections + 1] = profile_report.report(c.src, assert(c.res), prog, profile, c.files)

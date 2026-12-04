@@ -212,6 +212,30 @@ describe('triggers', function()
         assert.are.same({ false, true }, has_group)
     end)
 
+    it("takes a Seq's element as a term, through the fields it is read from", function()
+        local found = chosen [[
+            ---@class B
+            ---@field items integer[]
+
+            ---@param t integer[]
+            ---@param b B
+            ---@pre forall(function(k) return implies(1 <= k and k <= #t, t[k] > 0) end)
+            ---@pre forall(function(k) return b.items[k] > f(0) end)
+            local function h0(t, b) end
+        ]]
+        assert.are.same({ 't[k]', 'b.items[k]' }, found)
+    end)
+
+    it('takes the value of a `---@mut` parameter on entry as a term, `old(t)[k]`', function()
+        local found = chosen [[
+            ---@param t integer[]
+            ---@mut t
+            ---@post forall(function(k) return implies(1 <= k and k <= #old(t), old(t)[k] >= 0) end)
+            local function h0(t) end
+        ]]
+        assert.are.same({ 'old(t)[k]' }, found)
+    end)
+
     it('takes the terms that `trigger(e)` marks, together, in place of its own choice', function()
         local found = chosen [[
             ---@assert forall(function(i) return implies(p(i), trigger(q(i))) end)
@@ -220,8 +244,18 @@ describe('triggers', function()
             ---@assert forall(function(i) return trigger(f(i + 1)) > f(i) end)
             -- a mark sees through a body's locals and parentheses
             ---@assert forall(function(i) local d = f(i) return trigger(d) > 0 or trigger((p(i))) end)
+
+            ---@class B
+            ---@field items integer[]
+
+            ---@param t integer[]
+            ---@param b B
+            -- and elements of Seqs, through fields: without the marks, t[i] and f(k) would be the triggers
+            ---@pre forall(function(i) return implies(1 <= i and i < #t, trigger(t[i + 1]) >= t[i]) end)
+            ---@pre forall(function(k) return trigger(b.items[k]) > f(k) end)
+            local function h0(t, b) end
         ]]
-        assert.are.same({ 'q(i)', 'f(i) f(j)', 'f(i + 1)', 'd (p(i))' }, found)
+        assert.are.same({ 'q(i)', 'f(i) f(j)', 'f(i + 1)', 'd (p(i))', 't[i + 1]', 'b.items[k]' }, found)
     end)
 
     it('gives a mark to the innermost quantifier around it whose bound variables it mentions', function()

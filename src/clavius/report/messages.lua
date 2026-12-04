@@ -240,9 +240,10 @@ local PHRASES = {
         .. 'of its parameters, or by name a lemma with `---@post` and no `---@return`',
     ['choose-args'] = '`choose` should take a function literal or a spec function by name, of one parameter: `choose(function(i) return p(i) end)`',
     ['trigger-outside'] = "`trigger(e)` should be in a quantifier's body, since it marks a term of that quantifier's trigger",
-    ['trigger-term'] = 'a trigger term should be a spec function call that mentions a bound variable of a quantifier around it',
+    ['trigger-term'] = 'a trigger term should be a spec function call or an elem `t[i]` that mentions a bound variable of a quantifier around it',
     ['trigger-cover'] = "the terms this quantifier's `trigger(e)` marks should mention every one of its bound variables",
-    ['no-trigger'] = 'this quantifier has no trigger: no spec function call in it mentions every bound variable without arithmetic over it; '
+    ['no-trigger'] = 'this quantifier has no trigger: no spec function call or elem `t[i]` in it mentions every bound variable '
+        .. 'without arithmetic over it; '
         .. 'call one, or write nested quantifiers as one, `function(i, j)`',
 }
 
@@ -264,6 +265,15 @@ local FAILURES = {
     div_zero = 'the divisor of `%s` may be 0',
     mod_range = '`%s` may be computed inexactly, since the dividend minus the remainder may leave ±2^53',
     nat = '%s may be negative where a `Nat` is expected',
+}
+
+--- What a failing `index` obligation of an element `t[i]` means: a read, a plain write, or a pop
+--- `t[#t] = nil`.
+--- @type table<string, string>
+local INDEX_FAILURES = {
+    read = '`%s` may index outside its array',
+    write = '`%s` may write outside its array; to append, write `t[#t + 1] = v`',
+    pop = '`%s = nil` may pop an empty array',
 }
 
 --- What a failing obligation that the counter of a numeric `for` needs means. It has no clause.
@@ -316,17 +326,21 @@ end
 
 --- Formats the failing obligation `id` as `line:col: kind: message [O17]`. The clause it quotes may sit in
 --- another file of the run, such as a library spec's `---@pre`. With `opaque`, the message says that the
---- solver knows nothing about a product of two variables in its unit.
+--- solver knows nothing about a product of two variables in its unit. `stores` says which elements are
+--- assignment targets, a plain write or a pop.
 --- @param id integer
 --- @param o Obligation
 --- @param src SrcArena
 --- @param files table<FileId, SourceFile>
 --- @param opaque boolean|nil
+--- @param stores table<NodeId, 'write'|'pop'>
 --- @return string
-function M.failure(id, o, src, files, opaque)
+function M.failure(id, o, src, files, opaque, stores)
     local span = src.spans[o.node]
     local template = FAILURES[o.kind]
-    if src.nodes[o.node].tag == 'Call' and CALL_FAILURES[o.kind] then
+    if src.nodes[o.node].tag == 'Index' and o.kind == 'index' then
+        template = INDEX_FAILURES[stores[o.node] or 'read']
+    elseif src.nodes[o.node].tag == 'Call' and CALL_FAILURES[o.kind] then
         template = CALL_FAILURES[o.kind]
     elseif o.clause == nil and COUNTER_FAILURES[o.kind] then
         template = COUNTER_FAILURES[o.kind]
@@ -401,10 +415,11 @@ end
 --- @return string[]
 function M.failures(failed, prog, src, files, nonlinear)
     local opaque = nonlinear and {} or hints.opaque_products(prog.core, prog.units)
+    local stores = hints.stores(src)
     local list = {}
     for i, id in ipairs(failed) do
         local o = prog.obligations[id]
-        local message = M.failure(id, o, src, files, opaque[id])
+        local message = M.failure(id, o, src, files, opaque[id], stores)
         list[i] = { start = src.spans[o.node].start, key = ('%s %08d'):format(o.kind, id), text = message }
     end
     return in_order(list)

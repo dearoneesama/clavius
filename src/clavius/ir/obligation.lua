@@ -18,6 +18,7 @@
 --- | 'div_zero' # the divisor of `%` or of `math.floor(a / b)` isn't 0
 --- | 'mod_range' # `a - a % b` stays within ±2^53, so LuaJIT computes `a % b` exactly
 --- | 'nat' # a value that ghost code passes or returns as a `Nat` is non-negative
+--- | 'index' # the index of an element `t[i]` that exec code reads or writes is in `1..#t`, and a pop's Seq has an element
 
 --- Why an assumption may be made. Nothing proves a `trusted`, `boundary` or `assumed` one, so the trust report
 --- lists each. A table's shape is its class's fields, no other keys and no metatable, and no table shared
@@ -69,6 +70,7 @@ M.OBLIGATION_KINDS = {
     div_zero = true,
     mod_range = true,
     nat = true,
+    index = true,
 }
 
 --- The justifications an `Assume` may have as a set.

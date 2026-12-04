@@ -6,6 +6,7 @@ local hints = require 'clavius.report.hints'
 local messages = require 'clavius.report.messages'
 local profile = require 'clavius.report.profile'
 local stringx = require 'pl.stringx'
+local trigger_report = require 'clavius.report.triggers'
 
 describe('report.messages', function()
     it('formats failing obligations in source order', function()
@@ -344,5 +345,41 @@ describe('report.profile', function()
             'f.core.sexp:5:13: exists: 3 instances, depth 0',
             'f.core.sexp:2:8: forall: 2 instances, depth 1',
         }, profile.report(nil, nil, prog, runs, { { name = 'f.core.sexp', text = core, kind = 'module' } }))
+    end)
+end)
+
+describe('report.triggers', function()
+    it('lists each quantifier with its trigger, by file in the order the run reads them, then by position', function()
+        local text = stringx.dedent [=[
+            ---@clavius begin
+            ---@type integer[]
+            local t = { 1 }
+            host.fill(t)
+            host.check(t)
+            ---@assert forall(function(k) return implies(1 <= k and k <= #t, t[k] >= 0) end)
+            ---@clavius end
+        ]=]
+        local host = stringx.dedent [=[
+            ---@meta
+            ---@extern
+            ---@param t integer[]
+            ---@post forall(function(k) return implies(1 <= k and k <= #t, t[k] >= 0) end)
+            function host.fill(t) end
+        ]=]
+        local geo = stringx.dedent [=[
+            ---@meta
+            ---@extern
+            ---@param g integer[]
+            ---@pre forall(function(k) return implies(1 <= k and k <= #g, g[k] >= 0) end)
+            function host.check(g) end
+        ]=]
+        local metas = { { name = 'host.lua', text = host }, { name = 'geo.lua', text = geo } }
+        local c = driver.run_until('triggers', text, 1, metas, 'p.lua')
+        assert.are.same({}, c.diags)
+        assert.are.same({
+            'p.lua:6:12: forall trigger: { t[k] }',
+            'host.lua:4:10: forall trigger: { t[k] }',
+            'geo.lua:4:9: forall trigger: { g[k] }',
+        }, trigger_report.report(c.src, assert(c.res), assert(c.triggers), c.files))
     end)
 end)
