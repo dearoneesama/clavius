@@ -28,7 +28,7 @@
 --   (SortDecl Seq$int)
 --   (FunDecl Seq$int.len [(VarDecl x1 Seq$int)] int)
 --   (FunDecl Seq$int.at [(VarDecl x1 Seq$int) (VarDecl x2 int)] int)
---   ...                  -- `empty`, `push`, `update` and `sub`, then the axioms
+--   ...                  -- `empty`, `push`, `update`, `sub`, `concat`, `count`, `perm` and `equal`, then the axioms
 --   (FunDecl Seq$int53$wf [(VarDecl v Seq$int)] bool)
 --   (Axiom (Forall [(VarDecl v Seq$int)] [(Trigger [(App Seq$int53$wf [(Var v)])])]
 --     (BinOp == (App Seq$int53$wf [(Var v)])
@@ -301,8 +301,8 @@ local function fun(c, decls, name, params, sort, names)
     decls[#decls + 1] = arena.add_core(c.core, { tag = 'FunDecl', name = name, params = ids, sort = sort }, c.span)
 end
 
---- Declares the sort of a Seq type and its functions `len`, `at`, `empty`, `push`, `update` and `sub`, with
---- the axioms that say what each gives.
+--- Declares the sort of a Seq type and its functions `len`, `at`, `empty`, `push`, `update`, `sub`,
+--- `concat`, `count`, `perm` and `equal`, with the axioms that say what each gives.
 --- @param c CoreTermBuilder
 --- @param decls NodeId[]
 --- @param tt TypeTab
@@ -317,6 +317,10 @@ local function declare_seq(c, decls, tt, ty)
     local update = M.seq_fn(tt, ty, 'update')
     local sub = M.seq_fn(tt, ty, 'sub')
     local empty = M.seq_fn(tt, ty, 'empty')
+    local concat = M.seq_fn(tt, ty, 'concat')
+    local count = M.seq_fn(tt, ty, 'count')
+    local perm = M.seq_fn(tt, ty, 'perm')
+    local equal = M.seq_fn(tt, ty, 'equal')
     decls[#decls + 1] = arena.add_core(c.core, { tag = 'SortDecl', name = s }, c.span)
     fun(c, decls, len, { s }, 'int')
     fun(c, decls, at, { s, 'int' }, e)
@@ -324,6 +328,10 @@ local function declare_seq(c, decls, tt, ty)
     fun(c, decls, push, { s, e }, s)
     fun(c, decls, update, { s, 'int', e }, s)
     fun(c, decls, sub, { s, 'int', 'int' }, s)
+    fun(c, decls, concat, { s, s }, s)
+    fun(c, decls, count, { s, e }, 'int')
+    fun(c, decls, perm, { s, s }, 'bool')
+    fun(c, decls, equal, { s, s }, 'bool')
 
     -- 0 <= #s
     local len_s = app(c, len, { var(c, 's') })
@@ -373,6 +381,93 @@ local function declare_seq(c, decls, tt, ty)
     local from = bin(c, '-', bin(c, '+', var(c, 'i'), var(c, 'k')), int(c, '1'))
     local moved = bin(c, '==', at_cut, app(c, at, { var(c, 's'), from }))
     axiom(c, decls, { { 's', s }, { 'i', 'int' }, { 'j', 'int' }, { 'k', 'int' } }, { at_cut }, bin(c, '=>', in_cut, moved))
+
+    -- #concat(a, b) == #a + #b
+    local ab = { { 'a', s }, { 'b', s } }
+    local joined = app(c, concat, { var(c, 'a'), var(c, 'b') })
+    local sum = bin(c, '+', app(c, len, { var(c, 'a') }), app(c, len, { var(c, 'b') }))
+    axiom(c, decls, ab, { joined }, bin(c, '==', app(c, len, { joined }), sum))
+    -- k <= #a + #b ==> (k <= #a ==> concat(a, b)[k] == a[k]) and (k > #a ==> concat(a, b)[k] == b[k - #a])
+    local at_joined = app(c, at, { joined, var(c, 'k') })
+    local in_a = bin(c, '<=', var(c, 'k'), app(c, len, { var(c, 'a') }))
+    local in_joined = bin(c, '<=', var(c, 'k'), sum)
+    local in_b = app(c, at, { var(c, 'b'), bin(c, '-', var(c, 'k'), app(c, len, { var(c, 'a') })) })
+    local from_either = ite(c, in_a, app(c, at, { var(c, 'a'), var(c, 'k') }), in_b)
+    axiom(c, decls, { { 'a', s }, { 'b', s }, { 'k', 'int' } }, { at_joined }, bin(c, '=>', in_joined, bin(c, '==', at_joined, from_either)))
+
+    -- equal(a, b) == (#a == #b and (forall k: 1 <= k and k <= #a ==> a[k] == b[k]))
+    local eq = app(c, equal, { var(c, 'a'), var(c, 'b') })
+    local k = arena.add_core(c.core, { tag = 'VarDecl', name = 'k', sort = 'int' }, c.span)
+    local at_a = app(c, at, { var(c, 'a'), var(c, 'k') })
+    local at_b = app(c, at, { var(c, 'b'), var(c, 'k') })
+    local triggers = {
+        arena.add_core(c.core, { tag = 'Trigger', terms = { at_a } }, c.span),
+        arena.add_core(c.core, { tag = 'Trigger', terms = { at_b } }, c.span),
+    }
+    local in_both = between(c, int(c, '1'), var(c, 'k'), app(c, len, { var(c, 'a') }))
+    local body = bin(c, '=>', in_both, bin(c, '==', app(c, at, { var(c, 'a'), var(c, 'k') }), app(c, at, { var(c, 'b'), var(c, 'k') })))
+    local elementwise = arena.add_core(c.core, { tag = 'Forall', vars = { k }, triggers = triggers, body = body }, c.span)
+    local one_len = bin(c, '==', app(c, len, { var(c, 'a') }), app(c, len, { var(c, 'b') }))
+    axiom(c, decls, ab, { eq }, bin(c, '==', eq, bin(c, 'and', one_len, elementwise)))
+    -- equal(a, b) ==> a == b
+    local eq2 = app(c, equal, { var(c, 'a'), var(c, 'b') })
+    axiom(c, decls, ab, { eq2 }, bin(c, '=>', eq2, bin(c, '==', var(c, 'a'), var(c, 'b'))))
+
+    --- @param cond NodeId
+    --- @return NodeId
+    local function one_if(cond)
+        return ite(c, cond, int(c, '1'), int(c, '0'))
+    end
+
+    -- count(s, x) is how many elements of s equal x
+    -- count({}, x) == 0
+    local none = app(c, count, { app(c, empty, {}), var(c, 'x') })
+    axiom(c, decls, { { 'x', e } }, { none }, bin(c, '==', none, int(c, '0')))
+    -- count(push(s, v), x) == count(s, x) + (v == x and 1 or 0)
+    local count_pushed = app(c, count, { app(c, push, { var(c, 's'), var(c, 'v') }), var(c, 'x') })
+    local added = bin(c, '+', app(c, count, { var(c, 's'), var(c, 'x') }), one_if(bin(c, '==', var(c, 'v'), var(c, 'x'))))
+    axiom(c, decls, { { 's', s }, { 'v', e }, { 'x', e } }, { count_pushed }, bin(c, '==', count_pushed, added))
+    -- 1 <= i and i <= #s ==> count(update(s, i, v), x) == count(s, x) - (s[i] == x and 1 or 0) + (v == x and 1 or 0)
+    local count_updated = app(c, count, { app(c, update, { var(c, 's'), var(c, 'i'), var(c, 'v') }), var(c, 'x') })
+    local dropped =
+        bin(c, '-', app(c, count, { var(c, 's'), var(c, 'x') }), one_if(bin(c, '==', app(c, at, { var(c, 's'), var(c, 'i') }), var(c, 'x'))))
+    local replaced = bin(c, '+', dropped, one_if(bin(c, '==', var(c, 'v'), var(c, 'x'))))
+    local in_s3 = between(c, int(c, '1'), var(c, 'i'), app(c, len, { var(c, 's') }))
+    axiom(
+        c,
+        decls,
+        { { 's', s }, { 'i', 'int' }, { 'v', e }, { 'x', e } },
+        { count_updated },
+        bin(c, '=>', in_s3, bin(c, '==', count_updated, replaced))
+    )
+    -- count(concat(a, b), x) == count(a, x) + count(b, x)
+    local count_joined = app(c, count, { app(c, concat, { var(c, 'a'), var(c, 'b') }), var(c, 'x') })
+    local both = bin(c, '+', app(c, count, { var(c, 'a'), var(c, 'x') }), app(c, count, { var(c, 'b'), var(c, 'x') }))
+    axiom(c, decls, { { 'a', s }, { 'b', s }, { 'x', e } }, { count_joined }, bin(c, '==', count_joined, both))
+    -- 0 <= count(s, x) and count(s, x) <= #s
+    local count_s = app(c, count, { var(c, 's'), var(c, 'x') })
+    local bounded = bin(c, 'and', bin(c, '<=', int(c, '0'), count_s), bin(c, '<=', count_s, app(c, len, { var(c, 's') })))
+    axiom(c, decls, { { 's', s }, { 'x', e } }, { count_s }, bounded)
+    -- (1 <= count(s, x)) == exists(function(i) return 1 <= i and i <= #s and s[i] == x end)
+    local at_i = app(c, at, { var(c, 's'), var(c, 'i') })
+    local i_decl = arena.add_core(c.core, { tag = 'VarDecl', name = 'i', sort = 'int' }, c.span)
+    local found = bin(c, 'and', between(c, int(c, '1'), var(c, 'i'), app(c, len, { var(c, 's') })), bin(c, '==', at_i, var(c, 'x')))
+    local at_trigger = arena.add_core(c.core, { tag = 'Trigger', terms = { at_i } }, c.span)
+    local somewhere = arena.add_core(c.core, { tag = 'Exists', vars = { i_decl }, triggers = { at_trigger }, body = found }, c.span)
+    axiom(c, decls, { { 's', s }, { 'x', e } }, { count_s }, bin(c, '==', bin(c, '<=', int(c, '1'), count_s), somewhere))
+
+    -- perm(a, b) == forall(function(x) return count(a, x) == count(b, x) end)
+    local permuted = app(c, perm, { var(c, 'a'), var(c, 'b') })
+    local x_decl = arena.add_core(c.core, { tag = 'VarDecl', name = 'x', sort = e }, c.span)
+    local count_a = app(c, count, { var(c, 'a'), var(c, 'x') })
+    local count_b = app(c, count, { var(c, 'b'), var(c, 'x') })
+    local by_count = {
+        arena.add_core(c.core, { tag = 'Trigger', terms = { count_a } }, c.span),
+        arena.add_core(c.core, { tag = 'Trigger', terms = { count_b } }, c.span),
+    }
+    local same_counts =
+        arena.add_core(c.core, { tag = 'Forall', vars = { x_decl }, triggers = by_count, body = bin(c, '==', count_a, count_b) }, c.span)
+    axiom(c, decls, ab, { permuted }, bin(c, '==', permuted, same_counts))
 end
 
 --- Adds the predicate of a type whose values promise something: a FunDecl, and the axiom that it holds

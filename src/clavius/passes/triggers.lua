@@ -73,7 +73,8 @@ end
 -- the Seq operations, which are functions of the core as spec functions are
 local SEQ_OPS = { ['seq.len'] = true, ['seq.at'] = true }
 
---- Returns whether the node `id` is a call of a spec function, or a Seq operation: `t[i]` or `#t`.
+--- Returns whether the node `id` is a call of a spec function, or a Seq operation: `t[i]`, `#t` or a
+--- `Seq` function of the prelude.
 --- @param src SrcArena
 --- @param res Resolution
 --- @param typeinfo TypeInfo
@@ -82,6 +83,8 @@ local SEQ_OPS = { ['seq.len'] = true, ['seq.at'] = true }
 local function spec_call(src, res, typeinfo, id)
     local op = typeinfo.ops[id]
     if op ~= nil and SEQ_OPS[op.op] then
+        return true
+    elseif support.SEQ_FUNCTIONS[res.prelude[id]] then
         return true
     end
     return src.nodes[id].tag == 'Call' and op ~= nil and res.kinds[op.callee] == 'spec'
@@ -150,7 +153,8 @@ local function term(st, id)
         return t
     end
     local op = st.typeinfo.ops[id]
-    local keys = { (op and SEQ_OPS[op.op]) and op.op or is_call and st.res.names[st.res.decl[n.func]] or n.op }
+    local head = st.res.prelude[id] or (op and SEQ_OPS[op.op]) and op.op or is_call and st.res.names[st.res.decl[n.func]] or n.op
+    local keys = { head }
     for _, kid in ipairs(source_nodes.children(n)) do
         if kid ~= n.func then
             local k = term(st, kid)

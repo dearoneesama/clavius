@@ -106,9 +106,38 @@ M.META_DIRECTIVES = {
 }
 
 --- The spec functions that Clavius provides, which spec and proof code may call where no local of the
---- same name is in scope.
+--- same name, or of the name before the dot, is in scope.
 --- @type table<string, boolean>
-M.PRELUDE = { forall = true, exists = true, implies = true, trigger = true, choose = true, generalize = true, old = true }
+M.PRELUDE = {
+    forall = true,
+    exists = true,
+    implies = true,
+    trigger = true,
+    choose = true,
+    generalize = true,
+    old = true,
+    ['Seq.push'] = true,
+    ['Seq.update'] = true,
+    ['Seq.sub'] = true,
+    ['Seq.concat'] = true,
+    ['Seq.count'] = true,
+    ['Seq.perm'] = true,
+    ['Seq.drop_last'] = true,
+    ['Seq.last'] = true,
+}
+
+--- The prelude's functions on Seqs, by the number of arguments each takes.
+--- @type table<string, integer>
+M.SEQ_FUNCTIONS = {
+    ['Seq.push'] = 2,
+    ['Seq.update'] = 3,
+    ['Seq.sub'] = 3,
+    ['Seq.concat'] = 2,
+    ['Seq.count'] = 2,
+    ['Seq.perm'] = 2,
+    ['Seq.drop_last'] = 1,
+    ['Seq.last'] = 1,
+}
 
 --- The prelude functions that bind their function's parameters as bound variables, so each call has a
 --- trigger.

@@ -234,8 +234,7 @@ local function needed(source, id)
             add_clauses(keys, 'decrease', arena.directives(src, callee, 'ClvDecrease'))
         end
     elseif n.tag == 'Call' then
-        local callee = src.nodes[n.func]
-        local name = callee.tag == 'Id' and callee.name
+        local _, name = support.global_path(src, n.func)
         -- an `assume` proves nothing, and a prelude function is part of a term
         if name ~= 'assume' and not support.PRELUDE[name] then
             keys[1] = { kind = name == 'assert' and 'assert' or 'unreachable', clause = 0 }

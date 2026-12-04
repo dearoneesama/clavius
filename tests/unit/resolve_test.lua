@@ -956,6 +956,46 @@ describe('resolve', function()
         assert.are.same({ 'implies$1 nil' }, found)
     end)
 
+    it('resolves the `Seq` functions as prelude functions, which spec code calls with their arguments', function()
+        local c = markers.expect_diags(
+            'resolve',
+            [=[
+            ---@clavius begin
+
+            ---@param t integer[]
+            ---@post Seq.perm(t, Seq.push(t, 1)) == (Seq.count(Seq.update(t, 1, 2), 3) == 0)
+            ---@post Seq.concat(t, Seq.sub(t, 1, 1)) == {}
+            ---@post Seq.push(t) == t --! E-prelude-form
+            ---@post Seq.last(t, 1) == 1 --! E-prelude-form
+            ---@post { 1, 2 } == Seq.drop_last(t) and Seq.last(t) == 2
+            ---@post t == { x = 1 } --! E-unsupported-feature
+            local function f(t)
+                local u = Seq.push(t, 1) --! E-mode
+                ---@ghost local g = Seq.push
+                --! E-prelude-form
+                --[[@proof
+                    Seq.push(t, 1) --! E-prelude-form
+                ]]
+            end
+
+            ---@param Seq integer[]
+            ---@post Seq.push == 1
+            local function g(Seq) end
+
+            ---@clavius end
+            ]=]
+        )
+        local res = assert(c.res)
+        local found = {}
+        for id = 1, #c.src.nodes do
+            local name = res.prelude[id]
+            if name ~= nil then
+                found[#found + 1] = name
+            end
+        end
+        assert.are.same({ 'Seq.push', 'Seq.perm', 'Seq.update', 'Seq.count', 'Seq.sub', 'Seq.concat', 'Seq.drop_last', 'Seq.last' }, found)
+    end)
+
     it('lets `choose` give only the value of a `local` of one name, or of an assignment to one, in proof code', function()
         markers.expect_diags(
             'resolve',

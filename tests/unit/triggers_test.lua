@@ -236,6 +236,16 @@ describe('triggers', function()
         assert.are.same({ 'old(t)[k]' }, found)
     end)
 
+    it('takes a call of a `Seq` function as a term', function()
+        local found = chosen [[
+            ---@param t integer[]
+            ---@pre forall(function(x) return Seq.count(t, x) <= #t end)
+            ---@pre forall(function(i, j) return Seq.perm(Seq.push(t, i), Seq.push(t, j)) == (i == j) end)
+            local function h0(t) end
+        ]]
+        assert.are.same({ 'Seq.count(t, x)', 'Seq.perm(Seq.push(t, i), Seq.push(t, j))' }, found)
+    end)
+
     it('takes the terms that `trigger(e)` marks, together, in place of its own choice', function()
         local found = chosen [[
             ---@assert forall(function(i) return implies(p(i), trigger(q(i))) end)

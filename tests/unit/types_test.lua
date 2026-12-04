@@ -1087,6 +1087,66 @@ describe('types', function()
         )
     end)
 
+    it('types the `Seq` functions over the type of their first argument', function()
+        local c = markers.expect_diags(
+            'types',
+            [=[
+            ---@clavius begin
+            ---@param t integer[]
+            ---@param u boolean[]
+            ---@param n integer
+            local function f(t, u, n)
+                ---@ghost local a = Seq.push(t, 1)
+                ---@ghost local b = Seq.count(Seq.update(t, n, 2), 3)
+                ---@ghost local c = Seq.perm(Seq.sub(t, 1, n), Seq.concat(t, {}))
+                ---@ghost local d = Seq.push(n, 1)
+                --! E-type-mismatch
+                ---@ghost local e = Seq.push(u, 1)
+                --! E-type-mismatch
+                ---@ghost local g = Seq.update(t, true, 1)
+                --! E-type-mismatch
+                ---@ghost local h = Seq.concat(t, u)
+                --! E-type-mismatch
+                ---@ghost local k = t == {}
+                ---@ghost local o = {} == t
+                ---@ghost local l = Seq.last(u)
+                ---@ghost local m = Seq.drop_last(u)
+            end
+            ---@clavius end
+            ]=]
+        )
+        local found = {}
+        for id, n in ipairs(c.src.nodes) do
+            if n.tag == 'Binder' and n.name:match '^[abcklmo]$' then
+                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+            end
+        end
+        assert.are.same({ 'a int53[]', 'b Int', 'c boolean', 'k boolean', 'o boolean', 'l boolean', 'm boolean[]' }, found)
+    end)
+
+    it('infers a bound variable as an index or an element of the `Seq` function it is passed to', function()
+        local c = driver.run_until(
+            'types',
+            [=[
+            ---@clavius begin
+            ---@param t boolean[]
+            ---@pre forall(function(x, i) return Seq.count(Seq.update(t, i, x), x) >= 0 end)
+            ---@pre forall(function(y) return implies(y == Seq.last(t), Seq.count(t, y) >= 1) end)
+            local function f(t) end
+            ---@clavius end
+            ]=],
+            1
+        )
+        assert.are.same({}, c.diags)
+        local found = {}
+        for id, n in ipairs(c.src.nodes) do
+            if n.tag == 'Binder' and n.name:match '^[xiy]$' then
+                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+            end
+        end
+        assert.are.same({ 'x boolean', 'i Int', 'y boolean' }, found)
+    end)
+
     it('records `#t` and `t[i]` on a Seq as operations', function()
         local text = [=[
             ---@clavius

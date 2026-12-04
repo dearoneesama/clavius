@@ -588,6 +588,56 @@ end
 --- Forward declarations.
 local constructor, list
 
+-- the core function of each of the prelude's `Seq` functions but `Seq.last` and `Seq.drop_last`
+local SEQ_FNS = {
+    ['Seq.push'] = 'push',
+    ['Seq.update'] = 'update',
+    ['Seq.sub'] = 'sub',
+    ['Seq.concat'] = 'concat',
+    ['Seq.count'] = 'count',
+    ['Seq.perm'] = 'perm',
+}
+
+--- Lowers a call of a `Seq` function of the prelude:
+--- - `Seq.push`, `Seq.update`, `Seq.sub`, `Seq.concat`, `Seq.count`, `Seq.perm` -> the core function of
+---   that name
+--- - `Seq.last(s)` -> `s[#s]`
+--- - `Seq.drop_last(s)` -> `Seq.sub(s, 1, #s - 1)`
+---
+--- Ghost code checks that an element that `Seq.push` or `Seq.update` adds fits the element type, as
+--- ghost arithmetic is exact.
+--- @param b Builder
+--- @param id NodeId
+--- @param out NodeId[]
+--- @mut b
+--- @mut out
+--- @decrease id
+--- @return NodeId term
+local function seq_function(b, id, out)
+    local n = b.src.nodes[id] --[[@as SrcCall]]
+    local name = b.res.prelude[id]
+    local ty = b.typeinfo.types[n.args[1]]
+    local args = {}
+    for i, a in ipairs(n.args) do
+        args[i] = M.settle(b, n.args, i, M.lower(b, a, out), out)
+    end
+    if b.ghost and (name == 'Seq.push' or name == 'Seq.update') then
+        local v = n.args[#n.args]
+        builder.narrow(b, out, typetab.elem(b.tt, ty), b.typeinfo.types[v], args[#args], v)
+    end
+    if name == 'Seq.last' or name == 'Seq.drop_last' then
+        -- the element at the length, and the elements up to the one before it
+        local len = builder.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, ty, 'len'), args = { args[1] } }, id)
+        if name == 'Seq.last' then
+            return builder.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, ty, 'at'), args = { args[1], len } }, id)
+        end
+        local one = builder.add(b, { tag = 'Int', text = '1' }, id)
+        local before = builder.add(b, { tag = 'BinOp', op = '-', lhs = len, rhs = one }, id)
+        return builder.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, ty, 'sub'), args = { args[1], one, before } }, id)
+    end
+    return builder.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, ty, SEQ_FNS[name]), args = args }, id)
+end
+
 --- Lowers an expression to a term and adds the statements it needs to `out`.
 --- @param b Builder
 --- @param id NodeId
@@ -628,6 +678,8 @@ function M.lower(b, id, out)
         return (assert(b.olds[b.res.decl[n.args[1]]], 'elaborate: `old` of a parameter with no snapshot'))
     elseif n.tag == 'Call' and b.res.prelude[id] == 'implies' then
         return short_circuit(b, id, '=>', n.args[1], n.args[2], out)
+    elseif n.tag == 'Call' and support.SEQ_FUNCTIONS[b.res.prelude[id]] then
+        return seq_function(b, id, out)
     elseif n.tag == 'Call' and b.res.prelude[id] ~= nil then
         return M.quantifier(b, id)
     elseif n.tag == 'Call' and op.op == 'int.floordiv' then
@@ -680,6 +732,13 @@ function M.lower(b, id, out)
         M.lower(b, n.lhs, out)
         M.lower(b, n.rhs, out)
         return builder.add(b, { tag = 'Bool', value = b.own.same[id] == (n.op == 'eq') }, id)
+    elseif n.tag == 'BinOp' and (n.op == 'eq' or n.op == 'ne') and typetab.is_seq(b.tt, b.typeinfo.types[n.lhs]) then
+        -- spec and ghost code compare Seqs by their elements
+        local seq = b.typeinfo.types[n.lhs]
+        local l = M.settle(b, { n.lhs, n.rhs }, 1, M.lower(b, n.lhs, out), out)
+        local r = M.lower(b, n.rhs, out)
+        local eq = builder.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, seq, 'equal'), args = { l, r } }, id)
+        return n.op == 'eq' and eq or builder.add(b, { tag = 'Not', arg = eq }, id)
     elseif n.tag == 'BinOp' then
         local l = M.settle(b, { n.lhs, n.rhs }, 1, M.lower(b, n.lhs, out), out)
         local r = M.lower(b, n.rhs, out)

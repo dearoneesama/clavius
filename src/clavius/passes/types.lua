@@ -1,8 +1,8 @@
 -- The types pass: the type of every expression and local in marked code and in contracts. A number
 -- literal's type comes from its spelling, a local's from its `---@type` or its initializer, and a
 -- parameter's and a function's value from its `---@param` and `---@return`. A table constructor's
--- type, a class or a Seq, comes from where its value goes: a `---@type`, a parameter, a field or a
--- return. `T[]` and `Seq<T>` are one type, which messages write `T[]`. In spec and
+-- type, a class or a Seq, comes from where its value goes: a `---@type`, a parameter, a field, a
+-- return, the other side of `==` or a `Seq` function's argument. `T[]` and `Seq<T>` are one type, which messages write `T[]`. In spec and
 -- proof code, which never runs, arithmetic is exact and gives an `Int`, and so does a ghost local with
 -- an integer initializer. Integer types convert into each other, and `elaborate` checks where a value
 -- narrows.
@@ -538,6 +538,25 @@ local function infer(st, id, inf)
     elseif n.tag == 'Call' and st.res.prelude[id] == 'old' then
         -- a table, which is neither an integer nor a boolean
         return nil
+    elseif n.tag == 'Call' and support.SEQ_FUNCTIONS[st.res.prelude[id]] then
+        -- an index, a bound or an element after the Seq
+        local name = st.res.prelude[id]
+        local s = declared_type(st, n.args[1])
+        local elem = s and typetab.is_seq(st.tt, s) and hint_of(typetab.elem(st.tt, s)) or nil
+        for i, a in ipairs(n.args) do
+            local t = infer(st, a, inf)
+            local index = (name == 'Seq.update' and i == 2) or (name == 'Seq.sub' and i > 1)
+            local value = i == #n.args and (name == 'Seq.push' or name == 'Seq.update' or name == 'Seq.count')
+            if index then
+                need(inf, t, 'int')
+            elseif value and elem ~= nil then
+                need(inf, t, elem)
+            end
+        end
+        if name == 'Seq.last' then
+            return elem
+        end
+        return (name == 'Seq.count' and 'int') or (name == 'Seq.perm' and 'boolean') or nil
     elseif n.tag == 'Call' and st.res.prelude[id] ~= nil then
         -- an inner quantifier, whose own bound variables are typed when it is
         for _, a in ipairs(n.args) do
@@ -724,6 +743,61 @@ local function list(st, id, want)
     return ok and want or nil
 end
 
+--- Types a call of a `Seq` function of the prelude, and returns its type:
+--- - `Seq.count` -> `Int`
+--- - `Seq.perm` -> `boolean`
+--- - `Seq.last` -> the element type
+--- - others -> the type of the first argument
+---
+--- The first argument is a Seq, an index or a bound is an integer, an element is a value of the element
+--- type, and `Seq.concat` and `Seq.perm` take two Seqs of one type.
+--- @param st TypesState
+--- @param id NodeId
+--- @mut st
+--- @decrease id
+--- @return TypeId|nil
+local function seq_function(st, id)
+    local n = st.src.nodes[id] --[[@as SrcCall]]
+    local name = st.res.prelude[id]
+    local s = expression(st, n.args[1])
+    if s ~= nil and not typetab.is_seq(st.tt, s) then
+        report(st, 'E-type-mismatch', n.args[1], { 'an array', typetab.text(st.tt, s) })
+        s = nil
+    end
+    local ok = s ~= nil
+    local two_seqs = name == 'Seq.concat' or name == 'Seq.perm'
+    for i = 2, #n.args do
+        local a = n.args[i]
+        local index = (name == 'Seq.update' and i == 2) or name == 'Seq.sub'
+        --- @type TypeId|nil
+        local want = nil
+        if two_seqs then
+            want = s
+        elseif s ~= nil and not index then
+            want = typetab.elem(st.tt, s)
+        end
+        local ty = expression(st, a, want)
+        if index then
+            ok = want_int(st, a, ty) and ok
+        elseif ty ~= nil and want ~= nil and not fits(want, ty) then
+            mismatch(st, a, want, ty)
+            ok = false
+        else
+            ok = ok and ty ~= nil
+        end
+    end
+    if not ok then
+        return nil
+    elseif name == 'Seq.count' then
+        return typetab.INT
+    elseif name == 'Seq.perm' then
+        return typetab.BOOLEAN
+    elseif name == 'Seq.last' then
+        return typetab.elem(st.tt, assert(s))
+    end
+    return s
+end
+
 --- Returns the type of an expression. A type error is reported and gives nil. `want` is the type that
 --- the place its value goes to expects, which a table constructor takes as its class.
 --- @param st TypesState
@@ -778,6 +852,8 @@ function expression(st, id, want)
         ty = expression(st, n.args[1])
     elseif n.tag == 'Call' and st.res.prelude[id] == 'old' then
         ty = expression(st, n.args[1])
+    elseif n.tag == 'Call' and support.SEQ_FUNCTIONS[st.res.prelude[id]] then
+        ty = seq_function(st, id)
     elseif n.tag == 'Call' and st.res.prelude[id] ~= nil then
         ty = quantifier(st, id)
     elseif n.tag == 'Call' then
@@ -835,8 +911,17 @@ function expression(st, id, want)
             ty = typetab.BOOLEAN
         end
     elseif n.tag == 'BinOp' then
-        local l = expression(st, n.lhs)
-        local r = expression(st, n.rhs)
+        -- a side of `==` or `~=` may be `{}`, which takes its type from the other
+        local compare = n.op == 'eq' or n.op == 'ne'
+        --- @type TypeId|nil, TypeId|nil
+        local l, r
+        if compare and st.src.nodes[n.lhs].tag == 'Table' then
+            r = expression(st, n.rhs)
+            l = expression(st, n.lhs, r)
+        else
+            l = expression(st, n.lhs)
+            r = expression(st, n.rhs, compare and l or nil)
+        end
         if support.ARITH[n.op] or ORDER[n.op] then
             local ok_l = want_int(st, n.lhs, l)
             local ok_r = want_int(st, n.rhs, r)

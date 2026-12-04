@@ -146,9 +146,10 @@ local PHRASES = {
     ['function-name'] = "a function's name used other than to call it",
     ['return-outside-function'] = '`return` outside a function',
     ['multiple-returns'] = 'more than one return value',
-    ['clause-table'] = 'a table constructor in a contract, a loop annotation or a measure',
+    ['clause-table'] = "a table constructor with keys, a class's, in a contract, a loop annotation or a measure",
     ['write-target'] = 'an assignment to a field of anything but a local or a field of one',
-    ['untyped-table'] = 'a table constructor with no class to take from a `---@type`, a parameter, a field or a return',
+    ['untyped-table'] = 'a table constructor with no class or Seq type to take from a `---@type`, a parameter, a field, a return, '
+        .. "the other side of `==` or a `Seq` function's argument",
     ['computed-key'] = 'a table key other than a field name',
     ['repeated-key'] = 'a table constructor that gives a field twice',
     ['recursive-class'] = 'a class whose fields lead back to it',
@@ -202,9 +203,9 @@ local PHRASES = {
     ['choose-place'] = '`choose` should be the value of a `local` of one name, or of an assignment to one, in proof code: '
         .. '`local w = choose(function(i) return p(i) end)`',
     ['quantifier-recursion'] = "a call in a quantifier's body that stays in its caller's cycle of recursive calls",
-    ['prelude-value'] = '`forall`, `exists`, `implies`, `trigger`, `choose`, `generalize` and `old` should only be called, '
-        .. 'as in `forall(function(i) return p(i) end)`',
-    ['prelude-statement'] = 'an `exists`, `implies`, `trigger` or `choose` call should be used as a value: as a statement it does nothing',
+    ['prelude-value'] = '`forall`, `exists`, `implies`, `trigger`, `choose`, `generalize`, `old` and the `Seq` functions should only be '
+        .. 'called, as in `forall(function(i) return p(i) end)`',
+    ['prelude-statement'] = 'an `exists`, `implies`, `trigger`, `choose` or `Seq` call should be used as a value: as a statement it does nothing',
     ['old-place'] = '`old(p)` should be in a `---@post` or a loop invariant',
     -- ownership
     ['borrowed-write'] = 'a write through a parameter without `---@mut`, which the caller lends read-only',
@@ -236,6 +237,14 @@ local PHRASES = {
     ['quantifier-binders'] = "a quantifier's function should name its bound variables as parameters: at least one, and no `...`",
     ['implies-args'] = '`implies` should take two conditions: `implies(p, q)` says `q` holds wherever `p` does',
     ['trigger-args'] = '`trigger` should take one term: `trigger(f(i))`',
+    ['seq-args-push'] = '`Seq.push` should take a Seq and an element: `Seq.push(s, v)`',
+    ['seq-args-update'] = '`Seq.update` should take a Seq, an index and an element: `Seq.update(s, i, v)`',
+    ['seq-args-sub'] = '`Seq.sub` should take a Seq and two indices: `Seq.sub(s, i, j)`',
+    ['seq-args-concat'] = '`Seq.concat` should take two Seqs: `Seq.concat(a, b)`',
+    ['seq-args-count'] = '`Seq.count` should take a Seq and an element: `Seq.count(s, x)`',
+    ['seq-args-perm'] = '`Seq.perm` should take two Seqs: `Seq.perm(a, b)`',
+    ['seq-args-drop_last'] = '`Seq.drop_last` should take one Seq: `Seq.drop_last(s)`',
+    ['seq-args-last'] = '`Seq.last` should take one Seq: `Seq.last(s)`',
     ['generalize-args'] = '`generalize` should take one function literal, whose body proves its claim for arbitrary values '
         .. 'of its parameters, or by name a lemma with `---@post` and no `---@return`',
     ['choose-args'] = '`choose` should take a function literal or a spec function by name, of one parameter: `choose(function(i) return p(i) end)`',

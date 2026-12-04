@@ -3,7 +3,8 @@
 -- its elements, and for an exec value the platform's bound on its length too; a ghost value's
 -- predicate, `$gwf`, leaves the bound out. A class with a Seq field has both. A read or plain write of
 -- an element checks its index in exec code. A push appends and assumes the bound on the new length, and
--- a pop checks that the Seq has an element and drops the last one.
+-- a pop checks that the Seq has an element and drops the last one. The `Seq` functions of the prelude
+-- are the sort's functions.
 
 ---@class elaborate.seqs.Bag
 ---@field items integer[]
@@ -30,6 +31,16 @@ local function count(b)
     local flags = { true, false }
     return #b.items + #flags
 end
+
+-- how `Seq` functions are lowered to the sort's functions.
+---@param a integer[]
+---@param b integer[]
+---@param i integer
+---@post (a == Seq.concat(b, {})) == Seq.perm(a, b)
+---@post Seq.count(Seq.push(a, 1), 1) >= 1
+---@post Seq.update(a, i, 2) ~= Seq.sub(b, 1, i)
+---@post Seq.last(a) == Seq.last(Seq.drop_last(b))
+local function specs(a, b, i) end
 
 -- a lemma's Seq parameter has its elements' facts but no length bound
 --[[@lemma

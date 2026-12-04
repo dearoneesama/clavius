@@ -25,7 +25,10 @@ local support = require 'clavius.ir.support'
 --- @field outer_reads PendingUse[] the reads in marked code of a local from outside its unit, which only a constant may be
 
 --- A spec function that Clavius provides.
---- @alias PreludeName 'forall' | 'exists' | 'implies' | 'trigger' | 'choose' | 'generalize' | 'old'
+--- @alias PreludeName 'forall' | 'exists' | 'implies' | 'trigger' | 'choose' | 'generalize' | 'old' | SeqFunctionName
+
+--- A function of the prelude's `Seq` namespace.
+--- @alias SeqFunctionName 'Seq.push' | 'Seq.update' | 'Seq.sub' | 'Seq.concat' | 'Seq.count' | 'Seq.perm' | 'Seq.drop_last' | 'Seq.last'
 
 --- What a function is: a spec function, a lemma, or an exec function.
 --- @alias FunctionKind 'spec' | 'lemma' | 'exec'
@@ -156,7 +159,7 @@ end
 --- @mut st
 local function report_global(st, id, base, path)
     local use = support.global_use(base, path)
-    if base == path and support.PRELUDE[path] then
+    if support.PRELUDE[path] then
         report(st, 'E-prelude-form', id, { 'prelude-value' })
     elseif st.iface ~= nil and st.iface.functions[path] ~= nil then
         report(st, 'E-unsupported-feature', id, { 'library-value' })
@@ -584,6 +587,9 @@ local function visit_prelude(st, id, name, scope, unit, is_statement)
             wrong = { 'E-prelude-form', 'implies-args' }
         elseif name == 'trigger' and #n.args ~= 1 then
             wrong = { 'E-prelude-form', 'trigger-args' }
+        elseif support.SEQ_FUNCTIONS[name] and #n.args ~= support.SEQ_FUNCTIONS[name] then
+            -- the phrase of `Seq.push` is `seq-args-push`
+            wrong = { 'E-prelude-form', 'seq-args-' .. name:sub(#'Seq.' + 1) }
         end
         if wrong ~= nil then
             report(st, wrong[1], id, { wrong[2] })
@@ -624,7 +630,7 @@ local function visit_call(st, id, scope, unit, is_statement)
     if n.method == nil then
         base, path = global_name(st, n.func, scope)
     end
-    if path ~= nil and path == base and support.PRELUDE[path] then
+    if path ~= nil and support.PRELUDE[path] then
         visit_prelude(st, id, path --[[@as PreludeName]], scope, unit, is_statement)
         return
     end
@@ -1141,7 +1147,11 @@ function visit(st, id, scope, unit)
         elseif n.tag == 'UnOp' and not support.UNOPS[n.op] then
             report(st, 'E-unsupported-feature', id, { n.op })
             unit = 0
-        elseif n.tag == 'Table' and st.in_clause then
+        elseif
+            n.tag == 'Table'
+            and st.in_clause
+            and M.keyed(st.src, n --[[@as SrcTable]])
+        then
             report(st, 'E-unsupported-feature', id, { 'clause-table' })
             unit = 0
         elseif n.tag == 'Local' and #n.values ~= #n.names and not st.forward[id] and not M.valueless(st, n) then
@@ -1266,6 +1276,21 @@ function visit(st, id, scope, unit)
     for _, kid in ipairs(source_nodes.children(n)) do
         visit(st, kid, child_scope, child_unit)
     end
+end
+
+--- Returns whether a table constructor gives a field a key, as a class's constructor does, rather than
+--- listing a Seq's elements.
+--- @param src SrcArena
+--- @param n SrcTable
+--- @return boolean
+function M.keyed(src, n)
+    for _, f in ipairs(n.fields) do
+        local field = src.nodes[f] --[[@as SrcTableField]]
+        if field.key ~= nil then
+            return true
+        end
+    end
+    return false
 end
 
 --- Returns the Id at the root of an assignment target: the target itself, or `p` in `p.a.b`. Returns nil
