@@ -22,6 +22,9 @@
 --   end
 --
 --   f(s, s.q)         -- rejected when `s.q` is a table: `f` writes `s`, which holds it
+--
+-- Two paths through Seqs name one place when their indices are equal, which only the solver can decide.
+-- Where a rule needs two such paths apart, it leaves a pending obligation that some pair of indices differs.
 
 local diag = require 'clavius.ir.diag'
 local source_nodes = require 'clavius.ir.source_nodes'
@@ -49,10 +52,30 @@ local typetab = require 'clavius.ir.typetab'
 --- @field root NodeId the statement or condition it is in
 --- @field returned boolean whether it is the value of a `return`
 
+--- A condition that a checking pass leaves for the solver, checked where its node runs: two paths that a
+--- rule needs apart aren't one place, or are but harmlessly. For example:
+---
+---   f(ps[i], ps[j])     -- differ {{i, j}}: i ~= j
+---   t[i], t[j] = x, y   -- differ {{i, j}}, values {x, y}: i ~= j or x == y
+---   ps[a], ps[b], ps[c], ps[d] = ps[c], ps[d], ps[a], ps[b]
+---                       -- for the moves of ps[c] and ps[d]: differ {{d, c}}, same {{b, a}}: d ~= c or b == a
+---
+--- When every pair in `same` is equal, the moved tables go to one place, so a table that moves twice
+--- still ends up in one. When the `values` are equal, the order of the stores doesn't matter.
+--- @class PendingObligation
+--- @field id integer its number among those at its node
+--- @field kind 'disjoint'
+--- @field node NodeId the assignment or call where it is checked
+--- @field places NodeId[] the two nodes whose places may be one, the one it is reported at last
+--- @field differ NodeId[][] the key pairs where the two paths line up: one must differ
+--- @field same NodeId[][]|nil for a move, the key pairs of the two targets: all equal is fine too
+--- @field values NodeId[]|nil for two targets, their two values: equal is fine too
+
 --- @class Ownership
 --- @field paths table<NodeId, FieldPath> the place that each assignment target in marked code names, and each argument of a `---@mut` parameter in exec code
 --- @field aliases table<NodeId, FieldPath> the path that each alias in exec code names, by its Binder
---- @field same table<NodeId, boolean> whether the operands of each exec `==` and `~=` on tables are one table
+--- @field same table<NodeId, boolean|NodeId[][]> whether the operands of each exec `==` on tables are one table, or the key pairs that decide it
+--- @field pending_at table<NodeId, PendingObligation[]> the pending obligations of each assignment and call
 
 --- @class OwnershipState
 --- @field src SrcArena
@@ -130,40 +153,104 @@ function M.path_of(st, id)
     return nil
 end
 
---- Returns whether two steps of paths may name the same place.
---- @param x PathStep
---- @param y PathStep
+--- Returns whether two keys are equal wherever they are evaluated in one statement: the same number,
+--- or the same local.
+--- @param st OwnershipState
+--- @param a NodeId
+--- @param b NodeId
 --- @return boolean
-local function same_step(x, y)
-    if type(x) == 'string' or type(y) == 'string' then
-        return x == y
+local function same_key(st, a, b)
+    local x = st.src.nodes[a]
+    local y = st.src.nodes[b]
+    if x.tag == 'Literal' and y.tag == 'Literal' then
+        return x.kind == 'number' and x.text == y.text
+    elseif x.tag == 'Id' and y.tag == 'Id' then
+        local decl = st.res.decl[a]
+        return decl ~= nil and decl == st.res.decl[b]
     end
-    return true
+    return false
 end
 
---- Returns whether the path `a` may be a prefix of `b`, or the same path when `strict` is false.
+--- Compares the first `n` steps of two paths. Returns nil when they name different places there, and
+--- otherwise the pairs of index keys that must all be equal for them to name one. With `within`, both
+--- paths are evaluated in one statement, so equal keys there pair nothing.
+--- @param st OwnershipState
+--- @param a FieldPath
+--- @param b FieldPath
+--- @param n integer
+--- @param within boolean
+--- @return NodeId[][]|nil
+local function pairs_to(st, a, b, n, within)
+    if a.root ~= b.root then
+        return nil
+    end
+    local out = {}
+    for i = 1, n do
+        local x = a.steps[i]
+        local y = b.steps[i]
+        if type(x) == 'string' or type(y) == 'string' then
+            if x ~= y then
+                return nil
+            end
+        elseif not (within and same_key(st, x, y)) then
+            out[#out + 1] = { x, y }
+        end
+    end
+    return out
+end
+
+--- Returns the pairs of index keys that must all be equal for the path `a` to be a prefix of `b`, or the
+--- same path when `strict` is false, or nil when it never is.
+--- @param st OwnershipState
 --- @param a FieldPath
 --- @param b FieldPath
 --- @param strict boolean
---- @return boolean
-local function is_prefix(a, b, strict)
-    if a.root ~= b.root or #a.steps > #b.steps or (strict and #a.steps == #b.steps) then
-        return false
+--- @param within boolean
+--- @return NodeId[][]|nil
+local function prefix_pairs(st, a, b, strict, within)
+    if #a.steps > #b.steps or (strict and #a.steps == #b.steps) then
+        return nil
     end
-    for i, s in ipairs(a.steps) do
-        if not same_step(s, b.steps[i]) then
-            return false
-        end
-    end
-    return true
+    return pairs_to(st, a, b, #a.steps, within)
 end
 
---- Returns whether two paths may name the same place.
+--- Returns the pairs of index keys that must all be equal for one path to be a prefix of the other, or
+--- the same, so that they share a table, or nil when they never do.
+--- @param st OwnershipState
 --- @param a FieldPath
 --- @param b FieldPath
+--- @param within boolean
+--- @return NodeId[][]|nil
+local function overlap_pairs(st, a, b, within)
+    return pairs_to(st, a, b, math.min(#a.steps, #b.steps), within)
+end
+
+--- Returns whether the places of `id` and `other` clash, given the key `pairs` that would make them one,
+--- and reports the error `key` if so: when they surely are one, or when no `node` takes a pending
+--- obligation. Otherwise leaves one there.
+--- @param st OwnershipState
+--- @param pairs NodeId[][]|nil
+--- @param id NodeId
+--- @param key string
+--- @param other NodeId
+--- @param node NodeId|nil
+--- @param same NodeId[][]|nil
+--- @param values NodeId[]|nil
+--- @mut st
 --- @return boolean
-local function same_path(a, b)
-    return #a.steps == #b.steps and is_prefix(a, b, false)
+local function clash(st, pairs, id, key, other, node, same, values)
+    if pairs == nil then
+        return false
+    elseif #pairs == 0 or node == nil then
+        report(st, 'E-ownership', id, key, { other })
+        return true
+    end
+    local at = st.out.pending_at[node] or {}
+    st.out.pending_at[node] = at
+    --- @type PendingObligation
+    local p = { id = #at + 1, kind = 'disjoint', node = node, places = { other, id }, differ = pairs, same = same, values = values }
+    at[#at + 1] = p
+    return false
 end
 
 --- Returns whether the Binder `binder` is a parameter that its function is lent, and whether it is a
@@ -230,14 +317,6 @@ local function reads_binder(st, id, binder, skip)
     return false
 end
 
---- Returns whether one path is a prefix of the other, or both are the same: then they share a table.
---- @param a FieldPath
---- @param b FieldPath
---- @return boolean
-local function overlap(a, b)
-    return is_prefix(a, b, false) or is_prefix(b, a, false)
-end
-
 --- Adds the calls under `id` that pass a `---@mut` argument to `out`, as their arguments' nodes.
 --- @param st OwnershipState
 --- @param id NodeId
@@ -284,7 +363,8 @@ local function overwrites(st, root, path)
     end
     for _, t in ipairs(n.targets) do
         local target = st.out.paths[t]
-        if target ~= nil and is_prefix(target, path, false) then
+        local pairs = target and prefix_pairs(st, target, path, false, true)
+        if pairs ~= nil and #pairs == 0 then
             return true
         end
     end
@@ -331,7 +411,7 @@ local function reads_place(st, id, path, skip)
             up = st.idx.parent[top]
         end
         local read = M.path_of(st, top)
-        if read ~= nil and overlap(read, path) then
+        if read ~= nil and overlap_pairs(st, read, path, true) ~= nil then
             return true
         end
     end
@@ -385,13 +465,35 @@ local function check_move(st, m)
     end
 end
 
+--- Returns the place that a value of the assignment `root` goes to, when the value is one of its values
+--- rather than inside one.
+--- @param st OwnershipState
+--- @param root NodeId
+--- @param value NodeId
+--- @return FieldPath|nil
+local function target_of(st, root, value)
+    local n = st.src.nodes[root]
+    if n.tag ~= 'Set' then
+        return nil
+    end
+    for i, v in ipairs(n.values) do
+        if v == value then
+            return st.out.paths[n.targets[i]]
+        end
+    end
+    return nil
+end
+
 --- Checks the moves of one statement or condition: each table moves once, and nothing in it writes a
---- table that moves.
+--- table that moves. Two moved tables of an assignment whose indices may be equal are apart, or go to
+--- the same place, as in a swap.
 --- @param st OwnershipState
 --- @param root NodeId
 --- @param moves TableMove[] its moves
 --- @mut st
 local function check_moves_together(st, root, moves)
+    local n = st.src.nodes[root]
+    local pending = n.tag == 'Set' and root or nil
     --- @type FieldPath[]
     local paths = {}
     --- @type NodeId[]
@@ -399,9 +501,14 @@ local function check_moves_together(st, root, moves)
     for _, m in ipairs(moves) do
         local path = M.path_of(st, m.node)
         if path ~= nil then
-            for _, other in ipairs(paths) do
-                if overlap(path, other) then
-                    report(st, 'E-ownership', m.node, 'moved-twice')
+            local to = target_of(st, root, m.node)
+            for i, other in ipairs(paths) do
+                local other_to = target_of(st, root, moved[i])
+                local same = nil
+                if to ~= nil and other_to ~= nil and #to.steps == #other_to.steps then
+                    same = pairs_to(st, to, other_to, #to.steps, true)
+                end
+                if clash(st, overlap_pairs(st, path, other, true), m.node, 'moved-twice', moved[i], pending, same) then
                     break
                 end
             end
@@ -409,7 +516,6 @@ local function check_moves_together(st, root, moves)
             moved[#moved + 1] = m.node
         end
     end
-    local n = st.src.nodes[root]
     --- @type NodeId[]
     local writes = {}
     if n.tag == 'Set' then
@@ -423,12 +529,13 @@ local function check_moves_together(st, root, moves)
         local above = st.idx.parent[w]
         if written ~= nil then
             for i, path in ipairs(paths) do
-                -- a target that replaces the moved table, or a table holding it, is how a field's table moves
-                local replaces = n.tag == 'Set' and st.src.nodes[above].tag == 'Set' and is_prefix(written, path, false)
+                -- a target that replaces the moved table, or a table holding it, is how a field's table moves;
+                -- one that may only by its indices replaces it when they are equal, and is apart otherwise
+                local covers = prefix_pairs(st, written, path, false, true)
+                local replaces = n.tag == 'Set' and st.src.nodes[above].tag == 'Set' and covers ~= nil
                 -- an argument that shares a table with a moved one of the same call is `call-overlap`'s
                 local same_call = st.src.nodes[above].tag == 'Call' and above == st.idx.parent[moved[i]]
-                if overlap(written, path) and not replaces and not same_call then
-                    report(st, 'E-ownership', w, 'moved-write')
+                if not replaces and not same_call and clash(st, overlap_pairs(st, written, path, true), w, 'moved-write', moved[i], pending) then
                     break
                 end
             end
@@ -447,8 +554,9 @@ local function check_alias_writes(st, id, t)
     local after = st.live.after[id]
     for _, binder in ipairs(st.aliased) do
         local alias = st.out.aliases[binder]
-        if after[binder] and target ~= nil and is_prefix(target, alias, false) then
-            report(st, 'E-ownership', t, 'alias-write', { binder })
+        -- the alias's keys were evaluated when it was declared, so the same local here may hold another value
+        local pairs = (after[binder] and target ~= nil) and prefix_pairs(st, target, alias, false, false) or nil
+        if clash(st, pairs, t, 'alias-write', binder, id) then
             return
         end
     end
@@ -466,11 +574,18 @@ local function check_targets(st, id)
         local b = st.out.paths[t]
         for i = 1, j - 1 do
             local a = st.out.paths[n.targets[i]]
-            if a ~= nil and b ~= nil and same_path(a, b) then
+            local same = (a ~= nil and b ~= nil and #a.steps == #b.steps) and pairs_to(st, a, b, #a.steps, true) or nil
+            local inside = nil
+            if a ~= nil and b ~= nil then
+                inside = prefix_pairs(st, a, b, true, true) or prefix_pairs(st, b, a, true, true)
+            end
+            if same ~= nil and #same == 0 then
                 report(st, 'E-unsupported-feature', t, 'repeated-target')
                 break
-            elseif a ~= nil and b ~= nil and (is_prefix(a, b, true) or is_prefix(b, a, true)) then
-                report(st, 'E-ownership', t, 'target-overlap', { n.targets[i] })
+            elseif same ~= nil then
+                -- one place may get both values, which must then be equal
+                clash(st, same, t, 'repeated-target', n.targets[i], id, nil, { n.values[i], n.values[j] })
+            elseif clash(st, inside, t, 'target-overlap', n.targets[i], id) then
                 break
             end
         end
@@ -486,8 +601,7 @@ local function check_targets(st, id)
             local target = st.out.paths[t]
             if written ~= nil and target ~= nil and #target.steps > 0 then
                 local into = { root = target.root, steps = { unpack(target.steps, 1, #target.steps - 1) } }
-                if is_prefix(written, into, true) then
-                    report(st, 'E-ownership', a, 'target-call', { t })
+                if clash(st, prefix_pairs(st, written, into, true, true), a, 'target-call', t, id) then
                     break
                 end
             end
@@ -566,8 +680,8 @@ local function check_alias_calls(st, id, a)
         -- the call's own args are read before the callee runs
         -- conservative: a read before the call counts too, as in `q.on and f(p)`
         local used = after[binder] or reads_binder(st, root, binder, args)
-        if used and is_prefix(path, st.out.aliases[binder], true) then
-            report(st, 'E-ownership', a, 'alias-call', { binder })
+        local pairs = used and prefix_pairs(st, path, st.out.aliases[binder], true, false) or nil
+        if clash(st, pairs, a, 'alias-call', binder, id) then
             return
         end
     end
@@ -607,8 +721,8 @@ local function check_call(st, id)
     for j, b in ipairs(paths) do
         for i = 1, j - 1 do
             local a = paths[i]
-            if (muts[i] or muts[j]) and a and b and overlap(a, b) then
-                report(st, 'E-ownership', n.args[j], 'call-overlap', { n.args[i] })
+            local pairs = ((muts[i] or muts[j]) and a and b) and overlap_pairs(st, a, b, true) or nil
+            if clash(st, pairs, n.args[j], 'call-overlap', n.args[i], id) then
                 break
             end
         end
@@ -627,7 +741,13 @@ local function check_eq(st, id, n)
     if l.path == nil or r.path == nil then
         st.out.same[id] = false
     elseif l.path.root == r.path.root then
-        st.out.same[id] = same_path(l.path, r.path)
+        -- one table when every pair of indices is equal
+        local pairs = #l.path.steps == #r.path.steps and pairs_to(st, l.path, r.path, #l.path.steps, true) or nil
+        if pairs == nil then
+            st.out.same[id] = false
+        else
+            st.out.same[id] = #pairs == 0 or pairs
+        end
     elseif l.param and not l.mut and r.param and not r.mut then
         -- a caller may pass one table as both
         report(st, 'E-ownership', id, 'borrowed-eq')
@@ -656,7 +776,7 @@ function M.run(src, idx, res, typeinfo, tt, live)
         live = live,
         aliased = {},
         moves = {},
-        out = { paths = {}, aliases = {}, same = {} },
+        out = { paths = {}, aliases = {}, same = {}, pending_at = {} },
         diags = {},
     }
     -- an alias's value is at a path that names no alias declared after it

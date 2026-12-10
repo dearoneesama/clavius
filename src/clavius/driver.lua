@@ -230,7 +230,13 @@ end
 --- @return Diag[]
 local function run_validate(c)
     local prog = assert(c.prog)
-    local source = { src = c.src, index = assert(c.index), ops = assert(c.typeinfo).ops, cycle = assert(c.termination).cycle }
+    local source = {
+        src = c.src,
+        index = assert(c.index),
+        ops = assert(c.typeinfo).ops,
+        cycle = assert(c.termination).cycle,
+        pending = assert(c.ownership).pending_at,
+    }
     return validate.run(prog.core, prog.decls, prog.units, prog.obligations, prog.assumptions, source)
 end
 

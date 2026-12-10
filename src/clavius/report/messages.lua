@@ -134,7 +134,7 @@ local PHRASES = {
     -- forms
     ['local-values'] = 'a `local` whose names and values differ in number',
     ['assign-values'] = 'an assignment whose targets and values differ in number',
-    ['repeated-target'] = 'assigning a local or field twice in one assignment',
+    ['repeated-target'] = 'assigning a local, field or element twice in one assignment',
     ['call'] = 'a call of anything but `assert`, `error`, a `local function` by its name, or a function that a `---@meta` file declares',
     ['call-args'] = "a call whose arguments and the callee's parameters differ in number",
     ['call-in-contract'] = 'a call of anything but a spec function in a contract or a loop annotation',
@@ -219,7 +219,7 @@ local PHRASES = {
     ['alias-write'] = 'this replaces a table that an alias still names, which would keep the old table: '
         .. 'replace it after the alias is last used',
     ['use-after-move'] = 'this moves the table to another place, so its old place should not be used afterwards',
-    ['path-move'] = 'a table taken from a field should be moved by an assignment that also replaces that field, '
+    ['path-move'] = 'a table taken from a field or element should be moved by an assignment that also replaces it, '
         .. 'as in `x, s.q = s.q, { … }`, or from a local that is not used afterwards, so that it stays in one place',
     ['moved-twice'] = 'a statement should move each table once, and not a table together with one inside it',
     ['moved-write'] = 'this writes a table that the same statement moves to another place',
@@ -274,6 +274,7 @@ local FAILURES = {
     div_zero = 'the divisor of `%s` may be 0',
     mod_range = '`%s` may be computed inexactly, since the dividend minus the remainder may leave ±2^53',
     nat = '%s may be negative where a `Nat` is expected',
+    disjoint = '`%s` and `%s` may be one place, since their indices may be equal',
 }
 
 --- What a failing `index` obligation of an element `t[i]` means: a read, a plain write, or a pop
@@ -333,6 +334,14 @@ function M.diag(d, spans, text)
     return out
 end
 
+--- Returns the node that a failing obligation is reported at: the later of a `disjoint` one's two places,
+--- or the node it covers.
+--- @param o Obligation
+--- @return NodeId
+function M.location(o)
+    return o.places and o.places[2] or o.node
+end
+
 --- Formats the failing obligation `id` as `line:col: kind: message [O17]`. The clause it quotes may sit in
 --- another file of the run, such as a library spec's `---@pre`. With `opaque`, the message says that the
 --- solver knows nothing about a product of two variables in its unit. `stores` says which elements are
@@ -345,7 +354,7 @@ end
 --- @param stores table<NodeId, 'write'|'pop'>
 --- @return string
 function M.failure(id, o, src, files, opaque, stores)
-    local span = src.spans[o.node]
+    local span = src.spans[M.location(o)]
     local template = FAILURES[o.kind]
     if src.nodes[o.node].tag == 'Index' and o.kind == 'index' then
         template = INDEX_FAILURES[stores[o.node] or 'read']
@@ -365,8 +374,18 @@ function M.failure(id, o, src, files, opaque, stores)
             quoted = src.spans[clause.cond]
         end
     end
-    local snippet = files[quoted.file].text:sub(quoted.start, quoted.finish):gsub('%s+', ' ')
-    local message = assert(template, ('messages: no message for %s'):format(o.kind)):format(snippet)
+    --- @param q Span
+    --- @return string
+    local function quote(q)
+        return (files[q.file].text:sub(q.start, q.finish):gsub('%s+', ' '))
+    end
+    template = assert(template, ('messages: no message for %s'):format(o.kind))
+    local message
+    if o.places ~= nil then
+        message = template:format(quote(src.spans[o.places[1]]), quote(src.spans[o.places[2]]))
+    else
+        message = template:format(quote(quoted))
+    end
     if opaque then
         message = ('%s; hint: %s'):format(message, OPAQUE_PRODUCT)
     end
@@ -429,7 +448,7 @@ function M.failures(failed, prog, src, files, nonlinear)
     for i, id in ipairs(failed) do
         local o = prog.obligations[id]
         local message = M.failure(id, o, src, files, opaque[id], stores)
-        list[i] = { start = src.spans[o.node].start, key = ('%s %08d'):format(o.kind, id), text = message }
+        list[i] = { start = src.spans[M.location(o)].start, key = ('%s %08d'):format(o.kind, id), text = message }
     end
     return in_order(list)
 end

@@ -11,6 +11,7 @@
 local arena = require 'clavius.ir.arena'
 local driver = require 'clavius.driver'
 local luassert = require 'luassert'
+local messages = require 'clavius.report.messages'
 local stringx = require 'pl.stringx'
 
 --- A diagnostic code or obligation kind on a line.
@@ -92,7 +93,7 @@ function M.failures(c, failed)
     local out = {}
     for i, id in ipairs(failed) do
         local o = prog.obligations[id]
-        out[i] = { line = line_of(c.files[c.file].text, c.src.spans[o.node].start), name = o.kind }
+        out[i] = { line = line_of(c.files[c.file].text, c.src.spans[messages.location(o)].start), name = o.kind }
     end
     return sorted(out)
 end

@@ -92,11 +92,13 @@ end
 --- @field index NodeIndex
 --- @field ops table<NodeId, ResolvedOp> the operations that `types` resolved
 --- @field cycle table<NodeId, NodeId> the smallest Function id in each recursive Function's cycle
+--- @field pending table<NodeId, PendingObligation[]> the pending obligations that `ownership` left at each node
 
---- One obligation that a source node needs: its kind, and the clause for a contract kind or 0.
+--- One obligation that a source node needs, keyed as the `Obligation` that meets it.
 --- @class NeededKey
 --- @field kind ObligationKind
---- @field clause NodeId
+--- @field clause NodeId|nil the clause, for a contract kind
+--- @field pending integer|nil the number of the pending obligation, for `disjoint`
 
 --- The `Block` labels of one unit.
 --- @class ValidateLabels
@@ -210,20 +212,20 @@ local function needed(source, id)
     local keys = {}
     local op = source.ops[id]
     if n.tag == 'BinOp' and op ~= nil and op.op == 'int.mod' and not ghost then
-        keys[1] = { kind = 'div_zero', clause = 0 }
-        keys[2] = { kind = 'mod_range', clause = 0 }
+        keys[1] = { kind = 'div_zero' }
+        keys[2] = { kind = 'mod_range' }
     elseif n.tag == 'BinOp' and support.ARITH[n.op] and not ghost then
-        keys[1] = { kind = 'range', clause = 0 }
+        keys[1] = { kind = 'range' }
     elseif n.tag == 'Index' and op ~= nil and op.op == 'seq.at' then
         -- a push writes past the end, and every other read or write of an element is checked
         local set = src.nodes[source.index.parent[id]]
         local push = set.tag == 'Set' and #set.targets == 1 and set.targets[1] == id and support.seq_idiom(src, id, set.values[1]) == 'push'
         if not ghost and not push then
-            keys[1] = { kind = 'index', clause = 0 }
+            keys[1] = { kind = 'index' }
         end
     elseif n.tag == 'Call' and op ~= nil and op.op == 'int.floordiv' then
         if not ghost then
-            keys[1] = { kind = 'div_zero', clause = 0 }
+            keys[1] = { kind = 'div_zero' }
         end
     elseif n.tag == 'Call' and op ~= nil then
         local callee = src.nodes[assert(op.callee)] --[[@as SrcFunction]]
@@ -237,36 +239,39 @@ local function needed(source, id)
         local _, name = support.global_path(src, n.func)
         -- an `assume` proves nothing, and a prelude function is part of a term
         if name ~= 'assume' and not support.PRELUDE[name] then
-            keys[1] = { kind = name == 'assert' and 'assert' or 'unreachable', clause = 0 }
+            keys[1] = { kind = name == 'assert' and 'assert' or 'unreachable' }
         end
     elseif n.tag == 'Return' and enclosing_function(source, id) == source.index.unit[id] then
         -- skip returns in func literals in quantifier calls, in fn
         local fn = src.nodes[source.index.unit[id]] --[[@as SrcFunction]]
         add_clauses(keys, 'post', arena.directives(src, fn, 'ClvPost'))
     elseif n.tag == 'ClvAssert' then
-        keys[1] = { kind = 'assert', clause = 0 }
+        keys[1] = { kind = 'assert' }
     elseif n.tag == 'Function' and ghost and src.nodes[source.index.ghost[id]].tag == 'ClvSpec' then -- luacheck: ignore 542
         -- every path through a spec function returns
     elseif n.tag == 'Function' and arena.has_directive(src, n, 'ClvReturn') then
-        keys[1] = { kind = 'missing_return', clause = 0 }
+        keys[1] = { kind = 'missing_return' }
     elseif n.tag == 'Function' then
         add_clauses(keys, 'post', arena.directives(src, n, 'ClvPost'))
     elseif n.tag == 'While' or n.tag == 'Repeat' or n.tag == 'Fornum' then
         if n.tag == 'Fornum' then
             if n.step ~= nil and arena.nonzero_literal(src, n.step) == nil then
-                keys[#keys + 1] = { kind = 'for_step', clause = 0 }
+                keys[#keys + 1] = { kind = 'for_step' }
             end
             -- the counter's range is an invariant too, with no clause
             if not ghost then
-                keys[#keys + 1] = { kind = 'for_bound', clause = 0 }
+                keys[#keys + 1] = { kind = 'for_bound' }
             end
-            keys[#keys + 1] = { kind = 'invariant_entry', clause = 0 }
-            keys[#keys + 1] = { kind = 'invariant_preserved', clause = 0 }
+            keys[#keys + 1] = { kind = 'invariant_entry' }
+            keys[#keys + 1] = { kind = 'invariant_preserved' }
         end
         local invariants = arena.directives(src, n, 'ClvInvariant')
         add_clauses(keys, 'invariant_entry', invariants)
         add_clauses(keys, 'invariant_preserved', invariants)
         add_clauses(keys, 'decrease', arena.directives(src, n, 'ClvDecrease'))
+    end
+    for _, p in ipairs(source.pending[id] or {}) do
+        keys[#keys + 1] = { kind = p.kind, pending = p.id }
     end
     return keys
 end
@@ -279,22 +284,22 @@ end
 --- @param diags Diag[]
 --- @mut diags
 local function check_coverage(source, tables, checked, diags)
-    -- node -> kind -> clause, or 0 -> present
-    --- @type table<NodeId, table<string, table<NodeId, boolean>>>
+    -- node -> kind -> clause or pending number, or 0 -> present
+    --- @type table<NodeId, table<string, table<integer, boolean>>>
     local have = {}
     for id, o in ipairs(tables.obligations) do
         if checked[id] then
             have[o.node] = have[o.node] or {}
             have[o.node][o.kind] = have[o.node][o.kind] or {}
-            have[o.node][o.kind][o.clause or 0] = true
+            have[o.node][o.kind][o.clause or o.pending or 0] = true
         end
     end
-    for _, tag in ipairs { 'BinOp', 'Call', 'Index', 'Return', 'While', 'Repeat', 'Fornum', 'ClvAssert' } do
+    for _, tag in ipairs { 'BinOp', 'Call', 'Index', 'Set', 'Return', 'While', 'Repeat', 'Fornum', 'ClvAssert' } do
         for _, id in ipairs(source.index.by_tag[tag] or {}) do
             if source.index.unit[id] ~= 0 then
                 for _, key in ipairs(needed(source, id)) do
                     local kinds = have[id] and have[id][key.kind]
-                    if not (kinds and kinds[key.clause]) then
+                    if not (kinds and kinds[key.clause or key.pending or 0]) then
                         diags[#diags + 1] = diag.at_span('E-internal-coverage', source.src.spans[id], { tag, key.kind })
                     end
                 end
@@ -306,7 +311,7 @@ local function check_coverage(source, tables, checked, diags)
         if source.index.unit[source.src.nodes[id].body] == id then
             for _, key in ipairs(needed(source, id)) do
                 local kinds = have[id] and have[id][key.kind]
-                if not (kinds and kinds[key.clause]) then
+                if not (kinds and kinds[key.clause or key.pending or 0]) then
                     diags[#diags + 1] = diag.at_span('E-internal-coverage', source.src.spans[id], { 'Function', key.kind })
                 end
             end

@@ -14,7 +14,7 @@ local M = {}
 local FUEL = '$Fuel'
 
 --- Forward declarations.
-local statement, lower_set
+local statement, lower_set, snapshot_keys
 
 --- Checks each `---@post` of the function being built, where it returns at `origin`. A parameter in a
 --- `---@post` means its value on entry.
@@ -530,12 +530,15 @@ function statement(b, id, out)
         --- @type table<integer, NodeId>
         local terms = {}
         for i, v in ipairs(n.values) do
-            -- an alias reads its path wherever it is used, and that path names no call
-            if b.own.aliases[n.names[i]] == nil then
-                terms[i] = expr.settle(b, n.values, i, expr.lower(b, v, out), out)
+            local alias = b.own.aliases[n.names[i]]
+            local t = expr.settle(b, n.values, i, expr.lower(b, v, out), out)
+            if alias == nil then
+                terms[i] = t
                 if b.ghost then
                     builder.narrow(b, out, b.typeinfo.types[n.names[i]], b.typeinfo.types[v], terms[i], v)
                 end
+            else
+                snapshot_keys(b, out, alias)
             end
         end
         -- the names are fresh, so the values can't refer to them. one without a value is read only
@@ -598,6 +601,43 @@ function statement(b, id, out)
     end
 end
 
+--- Keeps the indices of an alias's path as they are now: each key that no snapshot holds yet goes into
+--- a temporary. The alias reads its path wherever it is used, and that path names no call.
+--- @param b Builder
+--- @param out NodeId[]
+--- @param alias FieldPath
+--- @mut b
+--- @mut out
+function snapshot_keys(b, out, alias)
+    for _, step in ipairs(alias.steps) do
+        local key = b.key_terms[step]
+        if type(step) ~= 'string' and not b.snapped[step] then
+            local name = builder.temp(b, 'int', step)
+            builder.emit(b, out, { tag = 'Assign', target = name, value = assert(key, 'elaborate: an index with no term') }, step)
+            b.key_terms[step] = builder.add(b, { tag = 'Var', name = name }, step)
+            b.snapped[step] = true
+        end
+    end
+end
+
+--- Returns the Index node of a target whose key is `key`: the target itself, or one inside it.
+--- @param b Builder
+--- @param t NodeId
+--- @param key NodeId
+--- @return NodeId
+local function step_index(b, t, key)
+    local id = t
+    local n = b.src.nodes[id]
+    while n.tag == 'Index' do
+        if n.key == key then
+            return id
+        end
+        id = n.obj
+        n = b.src.nodes[id]
+    end
+    return t
+end
+
 --- Stores `value` at the target `t` of the assignment `id`. A plain write to a Seq's element first checks
 --- in exec code that its index is in the Seq. A push `t[#t + 1] = v` appends `v` and, in exec code,
 --- assumes the platform's bound on the new length; a pop `t[#t] = nil` checks that the Seq has an element
@@ -613,6 +653,14 @@ end
 local function store(b, out, id, t, v, value)
     local n = b.src.nodes[id] --[[@as SrcSet]]
     local path = assert(b.own.paths[t])
+    -- an index on the way to the place is read, so it must be in its Seq; an alias's is checked already
+    for i = 1, #path.steps - 1 do
+        local step = path.steps[i]
+        if type(step) ~= 'string' and not b.ghost and not b.snapped[step] then
+            local up = { root = path.root, steps = { unpack(path.steps, 1, i - 1) } }
+            expr.check_index(b, out, builder.path_type(b, up), builder.read(b, up, t), assert(b.key_terms[step]), step_index(b, t, step))
+        end
+    end
     local last = path.steps[#path.steps]
     if last == nil or type(last) == 'string' then
         -- a field's value goes into the local that holds it
@@ -662,7 +710,8 @@ function lower_set(b, id, n, out)
     local order = {}
     for _, t in ipairs(n.targets) do
         for _, step in ipairs(assert(b.own.paths[t]).steps) do
-            if type(step) ~= 'string' then
+            -- an alias's key keeps its snapshot
+            if type(step) ~= 'string' and not b.snapped[step] then
                 order[#order + 1] = step
             end
         end
@@ -677,16 +726,21 @@ function lower_set(b, id, n, out)
 
     --- @type table<integer, NodeId>
     local terms = {}
+    --- @type table<NodeId, NodeId>
+    local values = {}
     for i, v in ipairs(n.values) do
         local vn = b.src.nodes[v]
         -- a pop's `nil` is not a value
         if not (vn.tag == 'Literal' and vn.kind == 'nil') then
             terms[i] = expr.settle(b, order, key_count + i, expr.lower(b, v, out), out)
+            values[v] = terms[i]
             if b.ghost then
                 builder.narrow(b, out, b.typeinfo.types[n.targets[i]], b.typeinfo.types[v], terms[i], v)
             end
         end
     end
+    -- the places that must be apart, now that every key and value is known
+    expr.disjoint(b, out, id, values)
     if #n.targets == 1 then
         store(b, out, id, n.targets[1], n.values[1], terms[1])
         return

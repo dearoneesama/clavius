@@ -711,4 +711,119 @@ describe('ownership', function()
         ]=]
         )
     end)
+
+    it('leaves the solver what indices decide: that paths a rule needs apart differ in some index', function()
+        local text = CLASSES
+            .. [=[
+            ---@clavius begin
+
+            ---@param s P
+            ---@mut s
+            local function g(s) end
+
+            ---@param a P
+            ---@param b Q
+            ---@mut a
+            ---@mut b
+            ---@return boolean
+            local function two(a, b) return true end
+
+            ---@param ps P[]
+            ---@param t integer[]
+            ---@param i integer
+            ---@param j integer
+            ---@mut ps
+            ---@mut t
+            local function f(ps, t, i, j)
+                local p = ps[i].q
+                ps[j] = ps[#ps] -- alias-write, and moving `ps[#ps]` replaced by no target is path-move's
+                --! E-ownership
+                g(ps[j]) -- alias-call
+                p.on = true
+                local on = two(ps[i], ps[j].q) -- call-overlap
+                t[i], t[j] = 1, 2 -- repeated-target, unless the values are equal
+                ps[i], ps[j] = ps[j], ps[i] -- repeated-target, and moved-twice unless the targets are one
+                ps[i], ps[j].q = { x = 1, q = { on = true }, r = { on = true } }, { on = true } -- target-overlap
+                ps[i].q.on = two(ps[j], ps[i].r) -- call-overlap and target-call
+                t[i], t[i] = 1, 2 --! E-unsupported-feature
+                t[1], t[1] = 1, 2 --! E-unsupported-feature
+                on = two(ps[i], ps[i].q) --! E-ownership
+                ---@type P[]
+                local qs = {}
+                ---@type Q
+                local x = { on = false }
+                x, qs[j].q.on = qs[i].q, true -- moved-write
+            end
+
+            ---@clavius end
+        ]=]
+        local c = markers.expect_diags('ownership', text)
+        text = c.files[c.file].text
+        local own = assert(c.ownership)
+        local found = {}
+        local pending = {}
+        for id in ipairs(c.src.nodes) do
+            for _, p in ipairs(own.pending_at[id] or {}) do
+                pending[#pending + 1] = p
+            end
+        end
+        for _, p in ipairs(pending) do
+            local span = c.src.spans[p.node]
+            local line = text:sub(span.start, span.finish):match '^[^\n]*'
+            local parts = {}
+            for _, pair in ipairs(p.differ) do
+                local a = c.src.spans[pair[1]]
+                local b = c.src.spans[pair[2]]
+                parts[#parts + 1] = ('%s~=%s'):format(text:sub(a.start, a.finish), text:sub(b.start, b.finish))
+            end
+            local extra = (p.same and ' or same' or '') .. (p.values and ' or values' or '')
+            found[#found + 1] = ('%s: %s%s'):format(line, table.concat(parts, ' '), extra)
+        end
+        assert.are.same({
+            'ps[j] = ps[#ps]: j~=i',
+            'g(ps[j]): j~=i',
+            'two(ps[i], ps[j].q): i~=j',
+            't[i], t[j] = 1, 2: i~=j or values',
+            'ps[i], ps[j] = ps[j], ps[i]: i~=j or values',
+            'ps[i], ps[j] = ps[j], ps[i]: i~=j or same',
+            'ps[i], ps[j].q = { x = 1, q = { on = true }, r = { on = true } }, { on = true }: i~=j',
+            'two(ps[j], ps[i].r): j~=i',
+            'ps[i].q.on = two(ps[j], ps[i].r): j~=i',
+            'x, qs[j].q.on = qs[i].q, true: j~=i',
+        }, found)
+    end)
+
+    it('decides `==` on elements of one Seq by their indices', function()
+        local text = CLASSES
+            .. [=[
+            ---@clavius begin
+            ---@param ps P[]
+            ---@param i integer
+            ---@param j integer
+            local function f(ps, i, j)
+                local a = ps[i] == ps[j]
+                local b = ps[i] == ps[i]
+                local c = ps[i].q == ps[j].r
+            end
+            ---@clavius end
+        ]=]
+        local c = markers.expect_diags('ownership', text)
+        text = c.files[c.file].text
+        local found = {}
+        for id, n in ipairs(c.src.nodes) do
+            local same = assert(c.ownership).same[id]
+            if n.tag == 'BinOp' and same ~= nil then
+                local span = c.src.spans[id]
+                local pairs = {}
+                for _, pair in ipairs(type(same) == 'table' and same or {}) do
+                    local x = c.src.spans[pair[1]]
+                    local y = c.src.spans[pair[2]]
+                    pairs[#pairs + 1] = ('%s==%s'):format(text:sub(x.start, x.finish), text:sub(y.start, y.finish))
+                end
+                local value = type(same) == 'boolean' and tostring(same) or table.concat(pairs, ' ')
+                found[#found + 1] = ('%s: %s'):format(text:sub(span.start, span.finish), value)
+            end
+        end
+        assert.are.same({ 'ps[i] == ps[j]: i==j', 'ps[i] == ps[i]: true', 'ps[i].q == ps[j].r: false' }, found)
+    end)
 end)

@@ -241,7 +241,13 @@ describe('validate', function()
             prog.obligations[relabel].kind = 'assert'
         end
         local out = {}
-        local source = { src = c.src, index = assert(c.index), ops = assert(c.typeinfo).ops, cycle = assert(c.termination).cycle }
+        local source = {
+            src = c.src,
+            index = assert(c.index),
+            ops = assert(c.typeinfo).ops,
+            cycle = assert(c.termination).cycle,
+            pending = assert(c.ownership).pending_at,
+        }
         for i, d in ipairs(validate.run(prog.core, prog.decls, prog.units, prog.obligations, prog.assumptions, source)) do
             local s = assert(d.span)
             out[i] = { d.code, d.args[1], d.args[2], program:sub(s.start, s.finish):match '^[^\n]*' }
@@ -331,6 +337,24 @@ describe('validate', function()
             t[#t] = nil -- 4 (index): the pop's Seq has an element
         end
     ]=]
+
+    -- the pending obligation of a swap that `ownership` leaves, by id
+    local SWAP = [=[
+        ---@clavius
+        ---@param t integer[]
+        ---@param i integer
+        ---@param j integer
+        ---@mut t
+        ---@pre 1 <= i and i <= #t and 1 <= j and j <= #t
+        local function swap(t, i, j)
+            t[i], t[j] = t[j], t[i] -- 1, 2 (index) for the values; 3 (disjoint); 4, 5 (index) for the stores
+        end
+    ]=]
+
+    it('reports an assignment whose pending obligation has no Check', function()
+        assert.are.same({}, coverage(SWAP, {}, nil))
+        assert.are.same({ { 'E-internal-coverage', 'Set', 'disjoint', 't[i], t[j] = t[j], t[i]' } }, coverage(SWAP, { [3] = true }, nil))
+    end)
 
     it('accepts the obligations of Seq reads and writes that elaborate emits', function()
         assert.are.same({}, coverage(SEQS, {}, nil))

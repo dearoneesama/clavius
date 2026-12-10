@@ -146,6 +146,39 @@ describe('report.messages', function()
         }, messages.failures({ 1, 2 }, prog, c.src, c.files))
     end)
 
+    it('names the two places of a failing `disjoint` obligation, and sits at the later one', function()
+        local text = stringx.dedent [=[
+            ---@clavius begin
+            ---@class P
+            ---@field x integer
+
+            ---@param t integer[]
+            ---@param ps P[]
+            ---@param i integer
+            ---@param j integer
+            ---@param k integer
+            ---@mut t
+            ---@mut ps
+            ---@pre 1 <= i and i <= #t and 1 <= j and j <= #t and 1 <= k and k <= #t and i <= #ps
+            local function f(t, ps, i, j, k)
+                t[i], t[j], t[k] = t[j], t[k], t[i]
+                local p = ps[i]
+                ps[j] = { x = 0 }
+                p.x = 1
+            end
+            ---@clavius end
+        ]=]
+        local c = driver.run_until('validate', text, 1)
+        assert.are.same({}, c.diags)
+        local prog = assert(c.prog)
+        assert.are.same({
+            '14:11: disjoint: `t[i]` and `t[j]` may be one place, since their indices may be equal [O4]',
+            '14:17: disjoint: `t[i]` and `t[k]` may be one place, since their indices may be equal [O5]',
+            '14:17: disjoint: `t[j]` and `t[k]` may be one place, since their indices may be equal [O6]',
+            '16:5: disjoint: `p` and `ps[j]` may be one place, since their indices may be equal [O11]',
+        }, messages.failures({ 4, 5, 6, 11 }, prog, c.src, c.files))
+    end)
+
     it('says when a product of two variables in the failing unit is opaque', function()
         local text = stringx.dedent [=[
             ---@clavius begin

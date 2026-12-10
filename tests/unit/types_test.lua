@@ -984,7 +984,8 @@ describe('types', function()
             'q(1, 2) call 1 false',
         }, found)
     end)
-    it('types `T[]` and `Seq<T>` as one Seq type of value elements', function()
+
+    it('types `T[]` and `Seq<T>` as one Seq type, of elements of any type', function()
         local c = markers.expect_diags(
             'types',
             [=[
@@ -999,8 +1000,8 @@ describe('types', function()
             local function f(a, b, c)
             end
 
-            ---@param p P[] --! E-unsupported-type
-            ---@param q integer[][] --! E-unsupported-type
+            ---@param p P[]
+            ---@param q integer[][]
             ---@param r Int[] --! E-type-mismatch
             local function g(p, q, r)
             end
@@ -1010,11 +1011,11 @@ describe('types', function()
         )
         local found = {}
         for id, n in ipairs(c.src.nodes) do
-            if n.tag == 'Binder' and n.name:match '^[abc]$' then
+            if n.tag == 'Binder' and n.name:match '^[abcpq]$' then
                 found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
             end
         end
-        assert.are.same({ 'a int53[]', 'b int53[]', 'c boolean[]' }, found)
+        assert.are.same({ 'a int53[]', 'b int53[]', 'c boolean[]', 'p P[]', 'q int53[][]' }, found)
     end)
 
     it('reads lengths and elements of Seqs, by integer index', function()

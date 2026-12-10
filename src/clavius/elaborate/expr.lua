@@ -403,6 +403,7 @@ function M.call(b, id, out)
     local fn_id = assert(op.callee)
     local fn = b.src.nodes[fn_id] --[[@as SrcFunction]]
     local subst = arguments(b, n, fn, out)
+    M.disjoint(b, out, id, {})
     for _, pre in ipairs(arena.directives(b.src, fn, 'ClvPre')) do
         local cond = (b.src.nodes[pre] --[[@as SrcClvPre]]).cond
         builder.check(b, out, 'pre', M.clause(b, cond, subst), id, pre)
@@ -588,6 +589,50 @@ end
 --- Forward declarations.
 local constructor, list
 
+--- Returns the term that every pair of index keys in `pairs` is equal, whose terms `b.key_terms` holds.
+--- @param b Builder
+--- @param pairs NodeId[][]
+--- @param origin NodeId
+--- @mut b
+--- @return NodeId
+local function all_equal(b, pairs, origin)
+    --- @type NodeId|nil
+    local t = nil
+    for _, pair in ipairs(pairs) do
+        local x = assert(b.key_terms[pair[1]], 'elaborate: an index with no term')
+        local y = assert(b.key_terms[pair[2]], 'elaborate: an index with no term')
+        local eq = builder.add(b, { tag = 'BinOp', op = '==', lhs = x, rhs = y }, origin)
+        t = t and builder.add(b, { tag = 'BinOp', op = 'and', lhs = t, rhs = eq }, origin) or eq
+    end
+    return t or builder.add(b, { tag = 'Bool', value = true }, origin)
+end
+
+--- Checks the pending obligations that `ownership` left at the assignment or call `node`, once its keys
+--- are evaluated: some pair of keys differs, or every pair of its places' keys is equal, or its two
+--- values are equal. `values` gives the term of each value of an assignment.
+--- @param b Builder
+--- @param out NodeId[]
+--- @param node NodeId
+--- @param values table<NodeId, NodeId>
+--- @mut b
+--- @mut out
+function M.disjoint(b, out, node, values)
+    for _, p in ipairs(b.own.pending_at[node] or {}) do
+        -- not all_equal(differ) or all_equal(same) or values[1] == values[2]
+        local differ = builder.add(b, { tag = 'Not', arg = all_equal(b, p.differ, node) }, node)
+        if p.same ~= nil then
+            differ = builder.add(b, { tag = 'BinOp', op = 'or', lhs = differ, rhs = all_equal(b, p.same, node) }, node)
+        end
+        if p.values ~= nil then
+            local x = assert(values[p.values[1]], 'elaborate: a value with no term')
+            local y = assert(values[p.values[2]], 'elaborate: a value with no term')
+            local eq = builder.add(b, { tag = 'BinOp', op = '==', lhs = x, rhs = y }, node)
+            differ = builder.add(b, { tag = 'BinOp', op = 'or', lhs = differ, rhs = eq }, node)
+        end
+        builder.check_pending(b, out, differ, p)
+    end
+end
+
 -- the core function of each of the prelude's `Seq` functions but `Seq.last` and `Seq.drop_last`
 local SEQ_FNS = {
     ['Seq.push'] = 'push',
@@ -694,6 +739,7 @@ function M.lower(b, id, out)
     elseif n.tag == 'Index' and op ~= nil and op.op == 'seq.at' then
         local o = M.settle(b, { n.obj, n.key }, 1, M.lower(b, n.obj, out), out)
         local k = M.lower(b, n.key, out)
+        b.key_terms[n.key] = k
         local seq = b.typeinfo.types[n.obj]
         if not b.spec and not b.ghost then
             M.check_index(b, out, seq, o, k, id)
@@ -727,11 +773,17 @@ function M.lower(b, id, out)
     elseif n.tag == 'BinOp' and op ~= nil and op.op == 'int.mod' then
         return mod(b, id, n, out)
     elseif n.tag == 'BinOp' and b.own.same[id] ~= nil then
-        -- exec code compares tables by identity, which ownership decided; the operands are evaluated
-        -- for what their calls do
+        -- exec code compares tables by identity, which ownership decided up to the indices of their
+        -- paths; the operands are evaluated for what their calls do and for those indices
         M.lower(b, n.lhs, out)
         M.lower(b, n.rhs, out)
-        return builder.add(b, { tag = 'Bool', value = b.own.same[id] == (n.op == 'eq') }, id)
+        local same = b.own.same[id]
+        if type(same) == 'boolean' then
+            return builder.add(b, { tag = 'Bool', value = same == (n.op == 'eq') }, id)
+        end
+        --- @cast same NodeId[][]
+        local t = all_equal(b, same, id)
+        return n.op == 'eq' and t or builder.add(b, { tag = 'Not', arg = t }, id)
     elseif n.tag == 'BinOp' and (n.op == 'eq' or n.op == 'ne') and typetab.is_seq(b.tt, b.typeinfo.types[n.lhs]) then
         -- spec and ghost code compare Seqs by their elements
         local seq = b.typeinfo.types[n.lhs]

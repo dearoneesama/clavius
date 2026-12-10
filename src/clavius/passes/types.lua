@@ -275,13 +275,7 @@ function declared(st, id, kind)
         return nil
     end
     local elem = declared(st, elem_node, kind)
-    if elem == nil then
-        return nil
-    elseif typetab.is_table(st.tt, elem) then
-        report(st, 'E-unsupported-type', id, { type_text(st, id) })
-        return nil
-    end
-    return typetab.seq(st.tt, elem, id)
+    return elem and typetab.seq(st.tt, elem, id)
 end
 
 --- Gives a function's parameters and value their declared types. A parameter with no `---@param` has

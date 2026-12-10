@@ -60,7 +60,8 @@ local typetab = require 'clavius.ir.typetab'
 --- @field olds table<NodeId, NodeId> what `old` gives for each `---@mut` parameter
 --- @field writes table<NodeId, boolean> the source nodes with a call in them that writes a `---@mut` argument
 --- @field inline table<NodeId, NodeId>|nil while a trigger is being lowered, the value that stands for each `local` of a quantifier's body
---- @field key_terms table<NodeId, NodeId> source key node of a Seq index lowered so far -> its core term
+--- @field key_terms table<NodeId, NodeId> source key node of a Seq index lowered so far -> its core term, or its snapshot for an alias's key
+--- @field snapped table<NodeId, boolean> the index keys of aliases' paths that hold their snapshots
 
 local M = {}
 
@@ -127,6 +128,7 @@ function M.new(src, index, res, consts, typeinfo, tt, own, effects, termination,
         key_terms = {},
         writes = writes,
         inline = nil,
+        snapped = {},
     }
 end
 
@@ -164,6 +166,18 @@ end
 function M.check(b, out, kind, cond, origin, clause)
     b.obligations[#b.obligations + 1] = { kind = kind, node = origin, clause = clause }
     M.emit(b, out, { tag = 'Check', obligation = #b.obligations, cond = cond }, origin)
+end
+
+--- Adds a check of `cond` to `out` for the pending obligation `p` of a checking pass.
+--- @param b Builder
+--- @param out NodeId[]
+--- @param cond NodeId
+--- @param p PendingObligation
+--- @mut b
+--- @mut out
+function M.check_pending(b, out, cond, p)
+    b.obligations[#b.obligations + 1] = { kind = p.kind, node = p.node, pending = p.id, places = p.places }
+    M.emit(b, out, { tag = 'Check', obligation = #b.obligations, cond = cond }, p.node)
 end
 
 --- Adds an assumption of `cond` to `out`, justified by `kind`, from the source node `origin`. A trusted

@@ -19,6 +19,7 @@
 --- | 'mod_range' # `a - a % b` stays within ±2^53, so LuaJIT computes `a % b` exactly
 --- | 'nat' # a value that ghost code passes or returns as a `Nat` is non-negative
 --- | 'index' # the index of an element `t[i]` that exec code reads or writes is in `1..#t`, and a pop's Seq has an element
+--- | 'disjoint' # two paths through Seqs that the ownership rules need apart have different indices
 
 --- Why an assumption may be made. Nothing proves a `trusted`, `boundary` or `assumed` one, so the trust report
 --- lists each. A table's shape is its class's fields, no other keys and no metatable, and no table shared
@@ -45,6 +46,8 @@
 --- @field kind ObligationKind
 --- @field node NodeId the source node it covers
 --- @field clause NodeId|nil the ClvPre, ClvPost, ClvInvariant or ClvDecrease it is for
+--- @field pending integer|nil the number of the pending obligation of a checking pass at `node` that it checks
+--- @field places NodeId[]|nil for a `disjoint` one, the two nodes whose places may be one; it is reported at the last
 
 --- @class Assumption
 --- @field kind Justification
@@ -71,6 +74,7 @@ M.OBLIGATION_KINDS = {
     mod_range = true,
     nat = true,
     index = true,
+    disjoint = true,
 }
 
 --- The justifications an `Assume` may have as a set.
