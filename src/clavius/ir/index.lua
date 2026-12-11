@@ -24,7 +24,7 @@ local M = {}
 --- @return NodeId
 local function child_unit(src, p, unit_of_p, child, above)
     local n = src.nodes[p]
-    if n.tag == 'ClvRegion' or n.tag == 'While' or n.tag == 'Repeat' or n.tag == 'Fornum' or n.tag == 'Forin' or n.tag == 'Function' then
+    if n.tag == 'ClvRegion' or n.tag == 'Function' or support.LOOPS[n.tag] then
         -- keeps a function's contract, a loop's annotations and a region's directives out of the unit
         for _, d in ipairs(n.directives) do
             if d == child then

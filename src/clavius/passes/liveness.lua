@@ -227,6 +227,29 @@ function statement(st, id, after)
             head = next_head
         until done
         return head
+    elseif n.tag == 'Forin' then
+        -- scan until the head stops changing: the head is the exit or the body, without the loop
+        -- variables, which each iteration sets, plus the Seq, which each iteration reads, and what the
+        -- directives refer to
+        local source = assert(st.res.ipairs[id])
+        local head = {}
+        repeat
+            st.breaks[#st.breaks + 1] = after
+            local body_in = statement(st, n.body, head)
+            st.breaks[#st.breaks] = nil
+            local next_head = copy(st, after)
+            add_all(st, next_head, body_in)
+            for _, b in ipairs(n.names) do
+                next_head[b] = nil
+            end
+            reads(st, source, next_head)
+            directive_reads(st, n.directives, next_head)
+            local done = same(st, next_head, head)
+            head = next_head
+        until done
+        -- the Seq is evaluated once, right before the head
+        st.out.after[n.iters[1]] = head
+        return head
     elseif n.tag == 'Fornum' then
         -- scan until the head stops changing: the head is the exit or the body, without the
         -- loop variable, which each iteration sets, plus what the directives refer to

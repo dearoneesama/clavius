@@ -104,7 +104,7 @@ end
 
 --- Reports the reads in a loop's invariants and measure, which hold when it starts.
 --- @param st AssignmentState
---- @param loop SrcWhile|SrcRepeat|SrcFornum
+--- @param loop SrcWhile|SrcRepeat|SrcFornum|SrcForin
 --- @param state AssignedState
 --- @mut st
 local function check_loop_reads(st, loop, state)
@@ -254,6 +254,12 @@ function assigned_after(st, id, state)
             return breaks
         end
         return meet(st, after, breaks)
+    elseif n.tag == 'Forin' then
+        -- the Seq may be empty, so the body may never run
+        check_reads(st, assert(st.res.ipairs[id]), state)
+        check_loop_reads(st, n, state)
+        loop_body(st, n.body, state)
+        return state
     elseif n.tag == 'Fornum' then
         check_reads(st, n.start, state)
         check_reads(st, n.limit, state)

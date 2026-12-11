@@ -1027,6 +1027,49 @@ describe('resolve', function()
         assert.are.same({ 'table.insert', 'table.insert', 'table.remove', 'table.maxn' }, found)
     end)
 
+    it('takes a generic `for` loop only as `for i, v in ipairs(t)`, whose names the body may not assign', function()
+        local c = markers.expect_diags(
+            'resolve',
+            [=[
+            ---@clavius begin
+
+            ---@param t integer[]
+            local function f(t)
+                for i, x in ipairs(t) do
+                    x = i --! E-unsupported-feature
+                    i = 1 --! E-unsupported-feature
+                end
+                for i in ipairs(t) do
+                end
+                for i, x in pairs(t) do --! E-unsupported-feature
+                end
+                for i, x, y in ipairs(t) do --! E-unsupported-feature
+                end
+                for i, x in ipairs(t, t) do --! E-unsupported-feature
+                end
+                for i, x in ipairs(t), 1 do --! E-unsupported-feature
+                end
+                for i, x in ipairs:m(t) do --! E-unsupported-feature
+                end
+            end
+
+            ---@param ipairs integer
+            local function g(ipairs)
+                for i, x in ipairs(1) do --! E-unsupported-feature
+                end
+            end
+
+            ---@clavius end
+            ]=]
+        )
+        local res = assert(c.res)
+        local found = 0
+        for _ in pairs(res.ipairs) do
+            found = found + 1
+        end
+        assert.are.equal(2, found)
+    end)
+
     it('lets `choose` give only the value of a `local` of one name, or of an assignment to one, in proof code', function()
         markers.expect_diags(
             'resolve',

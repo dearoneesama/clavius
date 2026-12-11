@@ -93,6 +93,7 @@ end
 --- @field ops table<NodeId, ResolvedOp> the operations that `types` resolved
 --- @field cycle table<NodeId, NodeId> the smallest Function id in each recursive Function's cycle
 --- @field pending table<NodeId, PendingObligation[]> the pending obligations that `ownership` left at each node
+--- @field ipairs table<NodeId, NodeId> the Seq that each `ipairs` loop iterates
 
 --- One obligation that a source node needs, keyed as the `Obligation` that meets it.
 --- @class NeededKey
@@ -245,8 +246,9 @@ local function needed(source, id)
         end
     elseif n.tag == 'Call' then
         local _, name = support.global_path(src, n.func)
-        -- an `assume` proves nothing, and a prelude function is part of a term
-        if name ~= 'assume' and not support.PRELUDE[name] then
+        -- an `assume` proves nothing, a prelude function is part of a term, and `ipairs` is only an
+        -- `ipairs` loop's
+        if name ~= 'assume' and name ~= 'ipairs' and not support.PRELUDE[name] then
             keys[1] = { kind = name == 'assert' and 'assert' or 'unreachable' }
         end
     elseif n.tag == 'Return' and enclosing_function(source, id) == source.index.unit[id] then
@@ -261,8 +263,15 @@ local function needed(source, id)
         keys[1] = { kind = 'missing_return' }
     elseif n.tag == 'Function' then
         add_clauses(keys, 'post', arena.directives(src, n, 'ClvPost'))
-    elseif n.tag == 'While' or n.tag == 'Repeat' or n.tag == 'Fornum' then
-        if n.tag == 'Fornum' then
+    elseif support.LOOPS[n.tag] then
+        if n.tag == 'Forin' then
+            -- the counter's range, and the bound of its last value
+            if not ghost then
+                keys[#keys + 1] = { kind = 'for_bound' }
+            end
+            keys[#keys + 1] = { kind = 'invariant_entry' }
+            keys[#keys + 1] = { kind = 'invariant_preserved' }
+        elseif n.tag == 'Fornum' then
             if n.step ~= nil and arena.nonzero_literal(src, n.step) == nil then
                 keys[#keys + 1] = { kind = 'for_step' }
             end
@@ -302,7 +311,7 @@ local function check_coverage(source, tables, checked, diags)
             have[o.node][o.kind][o.clause or o.pending or 0] = true
         end
     end
-    for _, tag in ipairs { 'BinOp', 'Call', 'Index', 'Set', 'Return', 'While', 'Repeat', 'Fornum', 'ClvAssert' } do
+    for _, tag in ipairs { 'BinOp', 'Call', 'Index', 'Set', 'Return', 'While', 'Repeat', 'Fornum', 'Forin', 'ClvAssert' } do
         for _, id in ipairs(source.index.by_tag[tag] or {}) do
             if source.index.unit[id] ~= 0 then
                 for _, key in ipairs(needed(source, id)) do
@@ -310,6 +319,17 @@ local function check_coverage(source, tables, checked, diags)
                     if not (kinds and kinds[key.clause or key.pending or 0]) then
                         diags[#diags + 1] = diag.at_span('E-internal-coverage', source.src.spans[id], { tag, key.kind })
                     end
+                end
+            end
+        end
+    end
+    -- the length of an `ipairs` loop's Seq is a generated invariant, at the Seq
+    for _, loop in ipairs(source.index.by_tag.Forin or {}) do
+        local seq = source.ipairs[loop]
+        if seq ~= nil and source.index.unit[loop] ~= 0 then
+            for _, kind in ipairs { 'invariant_entry', 'invariant_preserved' } do
+                if not (have[seq] and have[seq][kind] and have[seq][kind][0]) then
+                    diags[#diags + 1] = diag.at_span('E-internal-coverage', source.src.spans[seq], { 'Forin', kind })
                 end
             end
         end

@@ -140,6 +140,18 @@ describe('liveness', function()
         ]=]
     end)
 
+    it("evaluates an `ipairs` loop's Seq once, and reads it in each iteration", function()
+        expect_live [=[
+            ---@type integer[]
+            local t = {} -- live: t
+            local s = 0 -- live: s t
+            for i, x in ipairs(t) do -- live: s t
+                s = s + x -- live: s t
+            end
+            local r = s -- live: -
+        ]=]
+    end)
+
     it("reads a numeric `for`'s step, and the invariants of a `for` and a `repeat` at their heads", function()
         expect_live [=[
             local d = 1 -- live: d

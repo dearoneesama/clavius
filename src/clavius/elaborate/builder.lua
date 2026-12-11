@@ -61,7 +61,7 @@ local typetab = require 'clavius.ir.typetab'
 --- @field writes table<NodeId, boolean> the source nodes with a call in them that writes a `---@mut` argument
 --- @field inline table<NodeId, NodeId>|nil while a trigger is being lowered, the value that stands for each `local` of a quantifier's body
 --- @field key_terms table<NodeId, NodeId> source key node of a Seq index lowered so far -> its core term, or its snapshot for an alias's key
---- @field snapped table<NodeId, boolean> the index keys of aliases' paths that hold their snapshots
+--- @field snapped table<NodeId, boolean> the index keys of aliases' paths that hold their snapshots, and the counters of `ipairs` loops
 
 local M = {}
 

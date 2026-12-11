@@ -276,7 +276,8 @@ describe('report.messages', function()
 
     it('names features in plain words', function()
         local d = diag.at_span('E-unsupported-feature', arena.span(1, 1, 1), { 'Forin' })
-        local expected = "1:1: E-unsupported-feature: a generic `for` loop isn't supported in this version; leave this code unmarked"
+        local expected = '1:1: E-unsupported-feature: a generic `for` loop other than `for i, v in ipairs(t)` '
+            .. "isn't supported in this version; leave this code unmarked"
         assert.are.equal(expected, messages.diag(d, {}, 'x'))
     end)
 

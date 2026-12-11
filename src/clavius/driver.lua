@@ -236,6 +236,7 @@ local function run_validate(c)
         ops = assert(c.typeinfo).ops,
         cycle = assert(c.termination).cycle,
         pending = assert(c.ownership).pending_at,
+        ipairs = assert(c.res).ipairs,
     }
     return validate.run(prog.core, prog.decls, prog.units, prog.obligations, prog.assumptions, source)
 end

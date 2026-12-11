@@ -23,11 +23,15 @@
 --
 --   f(s, s.q)         -- rejected when `s.q` is a table: `f` writes `s`, which holds it
 --
+-- The body of `for i, v in ipairs(t)` neither replaces nor resizes `t`, nor replaces a table above it,
+-- and a table `v` is an alias of `t[i]` for one iteration.
+--
 -- Two paths through Seqs name one place when their indices are equal, which only the solver can decide.
 -- Where a rule needs two such paths apart, it leaves a pending obligation that some pair of indices differs.
 
 local diag = require 'clavius.ir.diag'
 local source_nodes = require 'clavius.ir.source_nodes'
+local support = require 'clavius.ir.support'
 local typetab = require 'clavius.ir.typetab'
 
 --- A step of a path: a field's name, or the key node of an index into a Seq.
@@ -76,6 +80,7 @@ local typetab = require 'clavius.ir.typetab'
 --- @field aliases table<NodeId, FieldPath> the path that each alias in exec code names, by its Binder
 --- @field same table<NodeId, boolean|NodeId[][]> whether the operands of each exec `==` on tables are one table, or the key pairs that decide it
 --- @field pending_at table<NodeId, PendingObligation[]> the pending obligations of each assignment and call
+--- @field iterated table<NodeId, FieldPath> the place of each exec `ipairs` loop's Seq, unless it is a temporary
 
 --- @class OwnershipState
 --- @field src SrcArena
@@ -153,27 +158,39 @@ function M.path_of(st, id)
     return nil
 end
 
---- Returns whether two keys are equal wherever they are evaluated in one statement: the same number,
---- or the same local.
+--- Returns the local that a key names: an Id's Binder, or the Binder of an `ipairs` loop's counter,
+--- which is the key of its element alias.
+--- @param st OwnershipState
+--- @param id NodeId
+--- @return NodeId|nil
+local function key_local(st, id)
+    local n = st.src.nodes[id]
+    if n.tag == 'Id' then
+        return st.res.decl[id]
+    end
+    return n.tag == 'Binder' and id or nil
+end
+
+--- Returns whether two keys are surely equal: the same number, or the same local. With `within`, both
+--- are evaluated in one statement; otherwise the local must be one that no assignment changes.
 --- @param st OwnershipState
 --- @param a NodeId
 --- @param b NodeId
+--- @param within boolean
 --- @return boolean
-local function same_key(st, a, b)
+local function same_key(st, a, b, within)
     local x = st.src.nodes[a]
     local y = st.src.nodes[b]
     if x.tag == 'Literal' and y.tag == 'Literal' then
         return x.kind == 'number' and x.text == y.text
-    elseif x.tag == 'Id' and y.tag == 'Id' then
-        local decl = st.res.decl[a]
-        return decl ~= nil and decl == st.res.decl[b]
     end
-    return false
+    local decl = key_local(st, a)
+    return decl ~= nil and decl == key_local(st, b) and (within or not st.res.assigned[decl])
 end
 
 --- Compares the first `n` steps of two paths. Returns nil when they name different places there, and
---- otherwise the pairs of index keys that must all be equal for them to name one. With `within`, both
---- paths are evaluated in one statement, so equal keys there pair nothing.
+--- otherwise the pairs of index keys that must all be equal for them to name one. Surely equal keys pair
+--- nothing, and `within` says both paths are evaluated in one statement.
 --- @param st OwnershipState
 --- @param a FieldPath
 --- @param b FieldPath
@@ -192,7 +209,7 @@ local function pairs_to(st, a, b, n, within)
             if x ~= y then
                 return nil
             end
-        elseif not (within and same_key(st, x, y)) then
+        elseif not same_key(st, x, y, within) then
             out[#out + 1] = { x, y }
         end
     end
@@ -550,6 +567,67 @@ local function check_moves_together(st, root, moves)
     end
 end
 
+--- Returns the `ipairs` loops around a node that iterate a Seq at a place.
+--- @param st OwnershipState
+--- @param id NodeId
+--- @return NodeId[]
+local function iterated_around(st, id)
+    local out = {}
+    local p = st.idx.parent[id]
+    while p ~= 0 do
+        if st.out.iterated[p] ~= nil then
+            out[#out + 1] = p
+        end
+        p = st.idx.parent[p]
+    end
+    return out
+end
+
+--- Checks that the place `path`, which the assignment or call `node` writes at `at`, is neither the Seq
+--- of an `ipairs` loop around it nor above it. Reports `same` or `above`, or leaves a pending obligation
+--- when only indices decide it. Without `above`, a place above the Seq is fine.
+--- @param st OwnershipState
+--- @param at NodeId
+--- @param path FieldPath
+--- @param node NodeId
+--- @param same string
+--- @param above string|nil
+--- @mut st
+local function keep_iterated(st, at, path, node, same, above)
+    for _, loop in ipairs(iterated_around(st, at)) do
+        local seq = st.out.iterated[loop]
+        local key = #path.steps == #seq.steps and same or above
+        if key ~= nil then
+            -- the Seq's keys are as they were when the loop started
+            local pairs = prefix_pairs(st, path, seq, false, false)
+            if clash(st, pairs, at, key, assert(st.res.ipairs[loop]), node) then
+                return
+            end
+        end
+    end
+end
+
+--- Checks that the target `t` of the assignment `id` neither replaces nor resizes the Seq of an
+--- `ipairs` loop around it. A push or a pop on a Seq above it is a write of the element it adds or
+--- removes.
+--- @param st OwnershipState
+--- @param id NodeId
+--- @param t NodeId
+--- @param target FieldPath|nil
+--- @mut st
+local function check_iterated(st, id, t, target)
+    if target == nil then
+        return
+    end
+    local n = st.src.nodes[id] --[[@as SrcSet]]
+    if #n.targets == 1 and support.seq_idiom(st.src, t, n.values[1]) ~= nil then
+        local seq = { root = target.root, steps = { unpack(target.steps, 1, #target.steps - 1) } }
+        local resized = (st.src.nodes[t] --[[@as SrcIndex]]).obj
+        keep_iterated(st, resized, seq, id, 'frozen-length', nil)
+    end
+    keep_iterated(st, t, target, id, 'iterated-write', 'iterated-write')
+end
+
 --- Checks that no alias live after the assignment `id` names a path that its target `t` replaces: the
 --- alias would keep the table that was there.
 --- @param st OwnershipState
@@ -558,6 +636,7 @@ end
 --- @mut st
 local function check_alias_writes(st, id, t)
     local target = st.out.paths[t]
+    check_iterated(st, id, t, target)
     local after = st.live.after[id]
     for _, binder in ipairs(st.aliased) do
         local alias = st.out.aliases[binder]
@@ -660,6 +739,27 @@ local function find_aliases(st, id)
     end
 end
 
+--- Records the place of the `ipairs` loop `id`'s Seq and, for table elements, its element variable as
+--- an alias of `t[i]`. A temporary Seq has no place, so its element variable holds the element.
+--- @param st OwnershipState
+--- @param id NodeId
+--- @mut st
+local function find_iterated(st, id)
+    local n = st.src.nodes[id] --[[@as SrcForin]]
+    local path = M.path_of(st, assert(st.res.ipairs[id]))
+    if path == nil then
+        return
+    end
+    st.out.iterated[id] = path
+    local v = n.names[2]
+    if v ~= nil and is_table(st, v) then
+        local steps = { unpack(path.steps) }
+        steps[#steps + 1] = n.names[1]
+        st.out.aliases[v] = { root = path.root, steps = steps }
+        st.aliased[#st.aliased + 1] = v
+    end
+end
+
 --- Checks that the `---@mut` argument `a` of the call `id` replaces no table that a live alias names: one
 --- at a path below the argument's. The callee may write the argument's fields, but not replace it.
 --- @param st OwnershipState
@@ -717,6 +817,7 @@ local function check_table_call(st, id, name)
     end
     local seq = assert(v.path)
     st.out.paths[a] = seq
+    keep_iterated(st, a, seq, id, 'iterated-call', 'iterated-call')
     local inserted = name == 'table.insert' and n.args[#n.args] or nil
     if inserted ~= nil then
         add_move(st, inserted, false)
@@ -756,6 +857,8 @@ local function check_call(st, id)
         elseif mut then
             st.out.paths[a] = v.path
             check_alias_calls(st, id, a)
+            -- the callee may replace or resize what is below its argument
+            keep_iterated(st, a, assert(v.path), id, 'iterated-call', 'iterated-call')
         end
     end
 
@@ -817,13 +920,18 @@ function M.run(src, idx, res, typeinfo, tt, live)
         live = live,
         aliased = {},
         moves = {},
-        out = { paths = {}, aliases = {}, same = {}, pending_at = {} },
+        out = { paths = {}, aliases = {}, same = {}, pending_at = {}, iterated = {} },
         diags = {},
     }
     -- an alias's value is at a path that names no alias declared after it
     for _, id in ipairs(idx.by_tag.Local or {}) do
         if is_exec(st, id) then
             find_aliases(st, id)
+        end
+    end
+    for _, id in ipairs(idx.by_tag.Forin or {}) do
+        if is_exec(st, id) then
+            find_iterated(st, id)
         end
     end
     for _, id in ipairs(idx.by_tag.Set or {}) do

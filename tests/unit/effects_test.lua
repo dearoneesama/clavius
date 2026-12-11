@@ -1,4 +1,5 @@
 local driver = require 'clavius.driver'
+local support = require 'clavius.ir.support'
 
 --- Runs the stages up to `effects` on `text` and returns, for each loop in id order, its kind and the
 --- places it writes, each the unique name of its local and the fields below it.
@@ -11,7 +12,7 @@ local function writes(text)
     local effects = assert(c.effects)
     local out = {}
     for id, n in ipairs(c.src.nodes) do
-        if n.tag == 'While' or n.tag == 'Repeat' or n.tag == 'Fornum' then
+        if support.LOOPS[n.tag] then
             local names = { n.tag }
             for _, w in ipairs(effects.writes[id] or {}) do
                 --- @type PathStep[]
@@ -98,5 +99,19 @@ describe('effects', function()
             ---@clavius end
         ]=]
         assert.are.same({ 'Fornum t$2 b$3.items' }, writes(text))
+    end)
+
+    it('gives an `ipairs` loop what its body writes, but not its own names', function()
+        local text = [=[
+            ---@clavius begin
+            ---@type integer[]
+            local t = {}
+            local s = 0
+            for i, x in ipairs(t) do
+                s = s + x
+            end
+            ---@clavius end
+        ]=]
+        assert.are.same({ 'Forin s$2' }, writes(text))
     end)
 end)

@@ -12,6 +12,31 @@ local CLASSES = [=[
 
 ]=]
 
+--- Returns each pending obligation of a run as the first line of its node, then the key pairs that must
+--- differ and what else would do.
+--- @param c CompilerContext
+--- @return string[]
+local function pending_lines(c)
+    local text = c.files[c.file].text
+    local own = assert(c.ownership)
+    local found = {}
+    for id in ipairs(c.src.nodes) do
+        for _, p in ipairs(own.pending_at[id] or {}) do
+            local span = c.src.spans[p.node]
+            local line = text:sub(span.start, span.finish):match '^[^\n]*'
+            local parts = {}
+            for _, pair in ipairs(p.differ) do
+                local a = c.src.spans[pair[1]]
+                local b = c.src.spans[pair[2]]
+                parts[#parts + 1] = ('%s~=%s'):format(text:sub(a.start, a.finish), text:sub(b.start, b.finish))
+            end
+            local extra = (p.same and ' or same' or '') .. (p.values and ' or values' or '')
+            found[#found + 1] = ('%s: %s%s'):format(line, table.concat(parts, ' '), extra)
+        end
+    end
+    return found
+end
+
 describe('ownership', function()
     it('writes a table only through a local or a `---@mut` parameter', function()
         markers.expect_diags('ownership', CLASSES .. [=[
@@ -758,27 +783,6 @@ describe('ownership', function()
             ---@clavius end
         ]=]
         local c = markers.expect_diags('ownership', text)
-        text = c.files[c.file].text
-        local own = assert(c.ownership)
-        local found = {}
-        local pending = {}
-        for id in ipairs(c.src.nodes) do
-            for _, p in ipairs(own.pending_at[id] or {}) do
-                pending[#pending + 1] = p
-            end
-        end
-        for _, p in ipairs(pending) do
-            local span = c.src.spans[p.node]
-            local line = text:sub(span.start, span.finish):match '^[^\n]*'
-            local parts = {}
-            for _, pair in ipairs(p.differ) do
-                local a = c.src.spans[pair[1]]
-                local b = c.src.spans[pair[2]]
-                parts[#parts + 1] = ('%s~=%s'):format(text:sub(a.start, a.finish), text:sub(b.start, b.finish))
-            end
-            local extra = (p.same and ' or same' or '') .. (p.values and ' or values' or '')
-            found[#found + 1] = ('%s: %s%s'):format(line, table.concat(parts, ' '), extra)
-        end
         assert.are.same({
             'ps[j] = ps[#ps]: j~=i',
             'g(ps[j]): j~=i',
@@ -790,7 +794,7 @@ describe('ownership', function()
             'two(ps[j], ps[i].r): j~=i',
             'ps[i].q.on = two(ps[j], ps[i].r): j~=i',
             'x, qs[j].q.on = qs[i].q, true: j~=i',
-        }, found)
+        }, pending_lines(c))
     end)
 
     it('decides `==` on elements of one Seq by their indices', function()
@@ -872,5 +876,171 @@ describe('ownership', function()
             end
             ---@clavius end
             ]=])
+    end)
+
+    it('keeps the Seq of an `ipairs` loop, with its length, and aliases a table element for an iteration', function()
+        local c = markers.expect_diags('ownership', CLASSES .. [=[
+            ---@clavius begin
+
+            ---@param p P
+            ---@mut p
+            local function g(p) end
+
+            ---@param ps P[]
+            ---@mut ps
+            local function grow(ps) end
+
+            ---@param s P[]
+            ---@param t integer[]
+            ---@param ps P[]
+            ---@mut ps
+            ---@mut t
+            local function f(s, t, ps)
+                for i, p in ipairs(ps) do
+                    p.x = 1
+                    g(p)
+                    ps[i].x = 2
+                    t[#t + 1] = 1
+                    ps[#ps + 1] = p --! E-ownership E-ownership
+                    ps = s --! E-ownership E-ownership
+                    grow(ps) --! E-ownership
+                    table.insert(ps, { x = 1, q = { on = true }, r = { on = true } }) --! E-ownership
+                end
+                for _, x in ipairs(t) do
+                    t[1] = x
+                    t[#t] = nil --! E-ownership
+                end
+            end
+
+            ---@clavius end
+        ]=])
+        local own = assert(c.ownership)
+        local found = {}
+        for id, n in ipairs(c.src.nodes) do
+            if n.tag == 'Binder' and own.aliases[id] ~= nil then
+                local alias = own.aliases[id]
+                local steps = {}
+                for i, step in ipairs(alias.steps) do
+                    steps[i] = type(step) == 'string' and step or (c.src.nodes[step] --[[@as SrcBinder]]).name
+                end
+                found[#found + 1] = ('%s %s[%s]'):format(n.name, (c.src.nodes[alias.root] --[[@as SrcBinder]]).name, table.concat(steps, ']['))
+            end
+        end
+        assert.are.same({ 'p ps[i]' }, found)
+    end)
+
+    it("leaves a pending obligation where a write may be at the place of an `ipairs` loop's Seq", function()
+        local c = markers.expect_diags('ownership', CLASSES .. [=[
+            ---@clavius begin
+
+            ---@param ps P[]
+            ---@mut ps
+            local function grow(ps) end
+
+            ---@param qs P[][]
+            ---@param j integer
+            ---@param k integer
+            ---@mut qs
+            local function f(qs, j, k)
+                for _, p in ipairs(qs[k]) do
+                    qs[j] = {}
+                    qs[j][#qs[j] + 1] = { x = 1, q = { on = true }, r = { on = true } }
+                    grow(qs[j])
+                    table.remove(qs[j])
+                    qs[k] = {}
+                    k = j
+                end
+            end
+
+            ---@clavius end
+        ]=])
+        assert.are.same({
+            'qs[j] = {}: j~=k',
+            'qs[j][#qs[j] + 1] = { x = 1, q = { on = true }, r = { on = true } }: j~=k',
+            'grow(qs[j]): j~=k',
+            'table.remove(qs[j]): j~=k',
+            -- the loop's `k` is the one when it started
+            'qs[k] = {}: k~=k',
+        }, pending_lines(c))
+    end)
+
+    it("resizes no `ipairs` loop's Seq, and pushes or pops on a Seq above it only past the loop's element, never by a call", function()
+        local c = markers.expect_diags(
+            'ownership',
+            [=[
+            ---@clavius begin
+
+            ---@param t integer[]
+            ---@param ts integer[][]
+            ---@param k integer
+            ---@mut t
+            ---@mut ts
+            local function f(t, ts, k)
+                for _, x in ipairs(t) do
+                    t[#t + 1] = x --! E-ownership
+                    table.insert(t, x) --! E-ownership
+                end
+                for _, x in ipairs(ts[k]) do
+                    ts[#ts + 1] = {}
+                    ts[#ts] = nil
+                    table.insert(ts, {}) --! E-ownership
+                    table.remove(ts) --! E-ownership
+                end
+            end
+
+            ---@clavius end
+        ]=]
+        )
+        local keys = {}
+        for i, d in ipairs(c.diags) do
+            keys[i] = d.args[1]
+        end
+        assert.are.same({ 'frozen-length', 'iterated-call', 'iterated-call', 'iterated-call' }, keys)
+        assert.are.same({ 'ts[#ts + 1] = {}: #ts + 1~=k', 'ts[#ts] = nil: #ts~=k' }, pending_lines(c))
+    end)
+
+    it('takes a key that no assignment changes as equal to itself across statements', function()
+        local c = markers.expect_diags('ownership', CLASSES .. [=[
+            ---@clavius begin
+
+            ---@param ts integer[][][]
+            ---@param ps P[]
+            ---@param a integer
+            ---@param b integer
+            ---@mut ts
+            ---@mut ps
+            local function f(ts, ps, a, b)
+                for _, x in ipairs(ts[a][b]) do
+                    ts[a][b][#ts[a][b] + 1] = 1 --! E-ownership
+                    ts[a][#ts[a] + 1] = {}
+                end
+                for i, p in ipairs(ps) do
+                    ps[i] = { x = 1, q = { on = true }, r = { on = true } } --! E-ownership
+                    p.x = 1
+                end
+                local q = ps[a]
+                local c = b
+                ps[a] = { x = 1, q = { on = true }, r = { on = true } } --! E-ownership
+                local r = ps[c]
+                c = 1
+                ps[c] = { x = 1, q = { on = true }, r = { on = true } }
+                q.x = r.x
+            end
+
+            ---@clavius end
+        ]=])
+        local text = c.files[c.file].text
+        local found = {}
+        for i, d in ipairs(c.diags) do
+            local span = c.src.spans[d.node]
+            found[i] = ('%s %s'):format(d.args[1], text:sub(span.start, span.finish))
+        end
+        assert.are.same({ 'frozen-length ts[a][b]', 'alias-write ps[i]', 'alias-write ps[a]' }, found)
+        assert.are.same({
+            'ts[a][#ts[a] + 1] = {}: #ts[a] + 1~=b',
+            'ps[c] = { x = 1, q = { on = true }, r = { on = true } }: c~=a',
+            -- `r` took `c` before it was assigned
+            'ps[c] = { x = 1, q = { on = true }, r = { on = true } }: c~=c',
+        }, pending_lines(c))
     end)
 end)

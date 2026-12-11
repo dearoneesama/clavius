@@ -60,7 +60,7 @@ end
 --- @mut b
 --- @mut out
 local function check_invariants(b, out, kind, id)
-    local loop = b.src.nodes[id] --[[@as SrcWhile|SrcRepeat|SrcFornum]]
+    local loop = b.src.nodes[id] --[[@as SrcWhile|SrcRepeat|SrcFornum|SrcForin]]
     for _, inv in ipairs(arena.directives(b.src, loop, 'ClvInvariant')) do
         local cond = (b.src.nodes[inv] --[[@as SrcClvInvariant]]).cond
         builder.check(b, out, kind, expr.clause(b, cond, {}), id, inv)
@@ -78,7 +78,7 @@ end
 --- @mut out
 --- @return string[]|nil top
 local function loop_head(b, out, id)
-    local loop = b.src.nodes[id] --[[@as SrcWhile|SrcRepeat|SrcFornum]]
+    local loop = b.src.nodes[id] --[[@as SrcWhile|SrcRepeat|SrcFornum|SrcForin]]
     for _, w in ipairs(b.effects.writes[id] or {}) do
         local name = builder.name_of(b, w.root)
         local ty = builder.path_type(b, w)
@@ -125,7 +125,7 @@ end
 local function loop_back(b, out, id, top)
     check_invariants(b, out, 'invariant_preserved', id)
     if top ~= nil then
-        local loop = b.src.nodes[id] --[[@as SrcWhile|SrcRepeat|SrcFornum]]
+        local loop = b.src.nodes[id] --[[@as SrcWhile|SrcRepeat|SrcFornum|SrcForin]]
         local d = arena.directives(b.src, loop, 'ClvDecrease')[1]
         local decrease = b.src.nodes[d] --[[@as SrcClvDecrease]]
         -- m_top, the values at the head, and m_next, the measure lowered again here, after the body
@@ -430,6 +430,141 @@ local function lower_fornum(b, id, n, out)
     builder.emit(b, out, { tag = 'Branch', cond = guard, then_body = runs, else_body = {} }, id)
 end
 
+--- Lowers `for i, v in ipairs(t) do body end`: `n = #t` is read once, and the body runs for `i` from 1
+--- to `n` with `v` the element at `i`, or an alias of it for tables. The generated invariants
+--- `1 <= i <= n + 1` and `#t == n` are checked like written ones. A temporary `t` gets a variable of its
+--- own.
+--- e.g.
+---
+---     for i, x in ipairs(t) do
+---         s = s + x
+---     end
+---
+--- becomes this core, where R stands for the counter's range
+--- `(BinOp and (BinOp <= (Int 1) (Var i)) (BinOp <= (Var i) (BinOp + (Var $t1) (Int 1))))` and L for
+--- the length's `(BinOp == (App Seq$int.len [(Var t)]) (Var $t1))`:
+---
+---     (Assign $t1 (App Seq$int.len [(Var t)]))                ; n, read once
+---     (Check 1 (int53 (BinOp + (Var $t1) (Int 1))))           ; for_bound
+---     (Branch
+---       (BinOp <= (Int 1) (Var $t1))
+---       [(Assign i (Int 1))
+---        (Check 2 R)                                          ; invariant_entry
+---        (Check 3 L)                                          ; invariant_entry
+---        (Block loop$1
+---          [(Havoc i)
+---           (Assume 1 R)                                      ; invariant
+---           (Havoc s) ...                                     ; what the loop writes
+---           (Assume 3 L)                                      ; invariant
+---           (Branch
+---             (BinOp <= (Var i) (Var $t1))
+---             [(Assign x (App Seq$int.at [(Var t) (Var i)]))
+---              ... the body ...
+---              (Assign i (BinOp + (Var i) (Int 1)))
+---              (Check 5 R)                                    ; invariant_preserved
+---              (Check 6 L)                                    ; invariant_preserved
+---              (Assume 4 (Bool false))]                       ; back_edge
+---             [])])]
+---       [])
+--- @param b Builder
+--- @param id NodeId
+--- @param n SrcForin
+--- @param out NodeId[]
+--- @mut b
+--- @mut out
+local function lower_forin(b, id, n, out)
+    local source = assert(b.res.ipairs[id])
+    local ty = b.typeinfo.types[source]
+    local path = b.own.iterated[id]
+    local first = expr.lower(b, source, out)
+    local held = nil -- the variable of a temporary Seq
+    if path ~= nil then
+        -- the loop keeps the table it was given, though the body may assign the locals of its indices
+        snapshot_keys(b, out, path)
+    else
+        held = builder.temp(b, coretypes.sort(b.tt, ty), source)
+        builder.emit(b, out, { tag = 'Assign', target = held, value = first }, source)
+    end
+
+    --- @return NodeId
+    local function current()
+        if held ~= nil then
+            return builder.add(b, { tag = 'Var', name = held }, source)
+        end
+        return builder.read(b, assert(path), source)
+    end
+
+    --- @param text string
+    --- @return NodeId
+    local function int(text)
+        return builder.add(b, { tag = 'Int', text = text }, id)
+    end
+
+    local size = builder.temp(b, 'int', source)
+    builder.emit(
+        b,
+        out,
+        { tag = 'Assign', target = size, value = builder.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, ty, 'len'), args = { first } }, source) },
+        source
+    )
+    local len = builder.add(b, { tag = 'Var', name = size }, source)
+    local last = builder.add(b, { tag = 'BinOp', op = '+', lhs = len, rhs = int '1' }, id)
+    if not b.ghost then
+        builder.check(b, out, 'for_bound', builder.is_int53(b, last, id), id)
+    end
+
+    local i = builder.name_of(b, n.names[1])
+    builder.var(b, i, 'int', n.names[1])
+    local counter = builder.add(b, { tag = 'Var', name = i }, n.names[1])
+    -- an element alias's index, as a snapshot is
+    b.key_terms[n.names[1]] = counter
+    b.snapped[n.names[1]] = true
+    local above = builder.add(b, { tag = 'BinOp', op = '<=', lhs = int '1', rhs = counter }, id)
+    local below = builder.add(b, { tag = 'BinOp', op = '<=', lhs = counter, rhs = last }, id)
+    local range = builder.add(b, { tag = 'BinOp', op = 'and', lhs = above, rhs = below }, id)
+
+    --- @return NodeId
+    local function same_length()
+        local now = builder.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, ty, 'len'), args = { current() } }, source)
+        return builder.add(b, { tag = 'BinOp', op = '==', lhs = now, rhs = len }, source)
+    end
+
+    local runs = {}
+    builder.emit(b, runs, { tag = 'Assign', target = i, value = int '1' }, n.names[1])
+    builder.check(b, runs, 'invariant_entry', range, id)
+    builder.check(b, runs, 'invariant_entry', same_length(), source)
+    check_invariants(b, runs, 'invariant_entry', id)
+
+    local label = builder.loop_label(b)
+    local inner = {}
+    builder.emit(b, inner, { tag = 'Havoc', target = i }, id)
+    builder.assume(b, inner, 'invariant', range, id)
+    local top = loop_head(b, inner, id)
+    builder.assume(b, inner, 'invariant', same_length(), source)
+
+    local again = {}
+    local v = n.names[2]
+    if v ~= nil and b.own.aliases[v] == nil then
+        local name = builder.name_of(b, v)
+        builder.var(b, name, coretypes.sort(b.tt, b.typeinfo.types[v]), v)
+        local element = builder.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, ty, 'at'), args = { current(), counter } }, v)
+        builder.emit(b, again, { tag = 'Assign', target = name, value = element }, v)
+    end
+    loop_body(b, n.body, label, again)
+    local stepped = builder.add(b, { tag = 'BinOp', op = '+', lhs = counter, rhs = int '1' }, id)
+    builder.emit(b, again, { tag = 'Assign', target = i, value = stepped }, id)
+    builder.check(b, again, 'invariant_preserved', range, id)
+    builder.check(b, again, 'invariant_preserved', same_length(), source)
+    loop_back(b, again, id, top)
+
+    local cond = builder.add(b, { tag = 'BinOp', op = '<=', lhs = counter, rhs = len }, id)
+    builder.emit(b, inner, { tag = 'Branch', cond = cond, then_body = again, else_body = {} }, id)
+    builder.emit(b, runs, { tag = 'Block', label = label, body = inner }, id)
+    -- an empty Seq runs nothing and checks nothing
+    local guard = builder.add(b, { tag = 'BinOp', op = '<=', lhs = int '1', rhs = len }, id)
+    builder.emit(b, out, { tag = 'Branch', cond = guard, then_body = runs, else_body = {} }, id)
+end
+
 --- Lowers `generalize` over a function literal: its parameters are havoc'd, so that its body runs for arbitrary values of
 --- them, and its claim checked at its end. The code after it then knows the claim for every value.
 --- @param b Builder
@@ -565,6 +700,8 @@ function statement(b, id, out)
         lower_repeat(b, id, n, out)
     elseif n.tag == 'Fornum' then
         lower_fornum(b, id, n, out)
+    elseif n.tag == 'Forin' then
+        lower_forin(b, id, n, out)
     elseif n.tag == 'Break' then
         builder.emit(b, out, { tag = 'Exit', label = assert(b.breaks[#b.breaks]) }, id)
     elseif n.tag == 'Call' and b.res.generalize_claims[id] ~= nil then
@@ -712,7 +849,7 @@ function lower_set(b, id, n, out)
     local order = {}
     for _, t in ipairs(n.targets) do
         for _, step in ipairs(assert(b.own.paths[t]).steps) do
-            -- an alias's key keeps its snapshot
+            -- an alias's key keeps its snapshot, and an `ipairs` loop's counter its variable
             if type(step) ~= 'string' and not b.snapped[step] then
                 order[#order + 1] = step
             end

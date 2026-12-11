@@ -1183,6 +1183,35 @@ describe('types', function()
         assert.are.same({ 'a int53', 'b int53', 'c int53' }, found)
     end)
 
+    it("gives an `ipairs` loop's names an index and the element there", function()
+        local c = markers.expect_diags(
+            'types',
+            [=[
+            ---@clavius begin
+            ---@param t boolean[]
+            ---@param n integer
+            local function f(t, n)
+                for i, x in ipairs(t) do
+                end
+                for j in ipairs(n) do --! E-type-mismatch
+                end
+                --[[@proof
+                for k, y in ipairs(t) do
+                end
+                ]]
+            end
+            ---@clavius end
+            ]=]
+        )
+        local found = {}
+        for id, n in ipairs(c.src.nodes) do
+            if n.tag == 'Binder' and n.name:match '^[ixky]$' then
+                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+            end
+        end
+        assert.are.same({ 'i int53', 'x boolean', 'k Int', 'y boolean' }, found)
+    end)
+
     it('records `#t` and `t[i]` on a Seq as operations', function()
         local text = [=[
             ---@clavius

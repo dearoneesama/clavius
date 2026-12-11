@@ -247,6 +247,7 @@ describe('validate', function()
             ops = assert(c.typeinfo).ops,
             cycle = assert(c.termination).cycle,
             pending = assert(c.ownership).pending_at,
+            ipairs = assert(c.res).ipairs,
         }
         for i, d in ipairs(validate.run(prog.core, prog.decls, prog.units, prog.obligations, prog.assumptions, source)) do
             local s = assert(d.span)
@@ -380,6 +381,29 @@ describe('validate', function()
         }, coverage(TABLES, { [1] = true, [2] = true, [3] = true }, nil))
     end)
 
+    -- the obligations of an `ipairs` loop that elaborate emits, by id
+    local IPAIRS = [=[
+        ---@clavius
+        ---@param t integer[]
+        local function f(t)
+            -- 1 (for_bound): `#t + 1`; 2, 4 (invariant_entry, invariant_preserved): the counter's range; 3, 5:
+            -- the same for the length of `t`
+            for i, x in ipairs(t) do
+            end
+        end
+    ]=]
+
+    it('reports an `ipairs` loop whose generated invariants have no Check', function()
+        assert.are.same({}, coverage(IPAIRS, {}, nil))
+        assert.are.same({
+            { 'E-internal-coverage', 'Forin', 'for_bound', 'for i, x in ipairs(t) do' },
+            { 'E-internal-coverage', 'Forin', 'invariant_entry', 'for i, x in ipairs(t) do' },
+            { 'E-internal-coverage', 'Forin', 'invariant_preserved', 'for i, x in ipairs(t) do' },
+            { 'E-internal-coverage', 'Forin', 'invariant_entry', 't' },
+            { 'E-internal-coverage', 'Forin', 'invariant_preserved', 't' },
+        }, coverage(IPAIRS, { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true }, nil))
+    end)
+
     it('accepts the obligations of Seq reads and writes that elaborate emits', function()
         assert.are.same({}, coverage(SEQS, {}, nil))
     end)
@@ -452,6 +476,21 @@ describe('validate', function()
         ]=]
         assert.are.same({}, coverage(program, {}, nil))
         assert.are.same({ { 'E-internal-coverage', 'ClvAssert', 'assert', '---@assert g == 2' } }, coverage(program, { [1] = true }, nil))
+    end)
+
+    it('needs no `for_bound` of an `ipairs` loop in ghost code', function()
+        local program = [=[
+            ---@clavius begin
+            ---@param t integer[]
+            local function f(t)
+                --[[@proof
+                for i, x in ipairs(t) do
+                end
+                ]]
+            end
+            ---@clavius end
+        ]=]
+        assert.are.same({}, coverage(program, {}, nil))
     end)
 
     it('reports a numeric `for` with a variable step whose step has no Check', function()

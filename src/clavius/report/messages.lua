@@ -2,6 +2,7 @@
 
 local arena = require 'clavius.ir.arena'
 local hints = require 'clavius.report.hints'
+local support = require 'clavius.ir.support'
 
 local M = {}
 
@@ -124,7 +125,7 @@ local PHRASES = {
     -- node kinds
     Index = 'indexing',
     Table = 'a table constructor',
-    Forin = 'a generic `for` loop',
+    Forin = 'a generic `for` loop other than `for i, v in ipairs(t)`',
     Dots = '`...`',
     -- operators
     div = 'the `/` operator, other than in `math.floor(a / b)`,',
@@ -166,7 +167,7 @@ local PHRASES = {
     ['error-args'] = '`error` with arguments that are not literals',
     ['outer-local'] = 'a local declared outside this region',
     ['truthiness'] = 'a condition or an operand of `and`, `or` or `not` that is not a boolean',
-    ['loop-variable-write'] = "assigning a numeric `for` loop's variable",
+    ['loop-variable-write'] = "assigning a `for` loop's variable",
     ['ghost-outside'] = 'ghost code belongs in marked code: a region or the body of a marked function',
     ['not-top-level'] = 'a `--[[@spec` or `--[[@lemma` block belongs between top-level statements',
     ['ghost-in-ghost'] = 'this is already ghost code, so write it without the tag: `assert(e)` for `---@assert e` and `assume(e)` for `---@assume e`',
@@ -229,6 +230,10 @@ local PHRASES = {
         .. 'which a caller may pass as one table: compare an index or an `id` field instead',
     ['alias-call'] = 'this call may replace a table that an alias still names, which would keep the old table: '
         .. 'pass the alias, or call after the alias is last used',
+    ['iterated-write'] = 'this replaces the table that an `ipairs` loop around it iterates, or one that holds it',
+    ['iterated-call'] = 'this call may replace the table that an `ipairs` loop around it iterates, or change its length',
+    ['frozen-length'] = 'this changes the length of an array that an `ipairs` loop around it iterates: '
+        .. 'collect the changes, and make them after the loop',
     ['old-args'] = '`old` should take one `---@mut` parameter: `old(p)`, with its fields written `old(p).f`',
     ['forall-statement'] = 'a `forall` call should be used as a value: as a statement it does nothing, '
         .. 'and `generalize(function(n) … assert(claim) end)` proves a `forall`',
@@ -292,6 +297,14 @@ local INDEX_FAILURES = {
 local COUNTER_FAILURES = {
     invariant_entry = "the loop counter's range may not hold when the loop starts",
     invariant_preserved = "the loop counter's range may not hold again after an iteration",
+}
+
+--- What a failing generated invariant that an `ipairs` loop's Seq keeps its length means. It has no
+--- clause, and sits at the Seq.
+--- @type table<string, string>
+local ITERATED_FAILURES = {
+    invariant_entry = 'the length of `%s` may not be what the loop starts with',
+    invariant_preserved = 'the length of `%s` may change in an iteration',
 }
 
 --- What a failing obligation on a call that stays in its caller's cycle of recursive calls means.
@@ -361,8 +374,10 @@ function M.failure(id, o, src, files, opaque, stores)
         template = INDEX_FAILURES[stores[o.node] or 'read']
     elseif src.nodes[o.node].tag == 'Call' and CALL_FAILURES[o.kind] then
         template = CALL_FAILURES[o.kind]
-    elseif o.clause == nil and COUNTER_FAILURES[o.kind] then
+    elseif o.clause == nil and COUNTER_FAILURES[o.kind] and support.LOOPS[src.nodes[o.node].tag] then
         template = COUNTER_FAILURES[o.kind]
+    elseif o.clause == nil and ITERATED_FAILURES[o.kind] then
+        template = ITERATED_FAILURES[o.kind]
     end
     -- a clause is quoted without its tag
     local quoted = span

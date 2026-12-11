@@ -365,4 +365,22 @@ describe('assignment', function()
             ]=]
         )
     end)
+
+    it('reads the Seq of an `ipairs` loop before it, whose body may never run', function()
+        markers.expect_diags(
+            'assignment',
+            [=[
+            ---@clavius begin
+            ---@type integer[]
+            local t
+            ---@type integer
+            local y
+            for _, x in ipairs(t) do --! E-unassigned
+                y = x
+            end
+            local z = y --! E-unassigned
+            ---@clavius end
+            ]=]
+        )
+    end)
 end)

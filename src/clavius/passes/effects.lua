@@ -22,13 +22,12 @@
 -- A write to an element of a Seq, `t[i] = v` or `s.ps[i].hp = 0`, writes the whole Seq, `t` or `s.ps`,
 -- since the index may differ in each iteration.
 
+local support = require 'clavius.ir.support'
+
 --- @class Effects
 --- @field writes table<NodeId, FieldPath[]> what each loop in marked code writes of the locals declared outside it: what assignments write, then calls
 
 local M = {}
-
--- the loops that marked code may have
-local LOOPS = { While = true, Repeat = true, Fornum = true }
 
 --- Returns the nodes from `id` up to the root, as a set.
 --- @param idx NodeIndex
@@ -70,7 +69,7 @@ local function record(src, idx, id, w, out, seen)
     local p = idx.parent[id]
     while p ~= 0 and not around[p] do
         -- not around[p] = loop p is not around the local's original declaration => loop writes to it
-        if LOOPS[src.nodes[p].tag] then
+        if support.LOOPS[src.nodes[p].tag] then
             seen[p] = seen[p] or {}
             out.writes[p] = out.writes[p] or {}
             if not seen[p][key] then

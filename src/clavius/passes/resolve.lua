@@ -18,6 +18,7 @@ local support = require 'clavius.ir.support'
 --- @field library table<NodeId, NodeId> the `---@meta` Function that each library or host call calls
 --- @field floordiv table<NodeId, boolean> the calls that are `math.floor(a / b)`, integer division
 --- @field table_calls table<NodeId, string> the `table` function, such as `table.insert`, that each call of one in exec code calls
+--- @field ipairs table<NodeId, NodeId> the Seq that each `for i, v in ipairs(t)` loop in marked code iterates, `t`
 --- @field kinds table<NodeId, FunctionKind> the kind of each Function node
 --- @field fuel table<NodeId, NodeId> the spec function's Function that each `---@reveal_with_fuel` names
 --- @field prelude table<NodeId, PreludeName> the prelude function that each call of one in marked code calls
@@ -56,7 +57,7 @@ local support = require 'clavius.ir.support'
 --- @field forward table<NodeId, boolean> the `local`s without values that declare only functions
 --- @field gapped table<NodeId, boolean> forward-declared functions that may be called while still nil
 --- @field verified table<NodeId, boolean> the Function nodes whose bodies are marked code
---- @field loop_vars table<NodeId, boolean> the Binders of numeric `for` loops, which marked code may not assign
+--- @field loop_vars table<NodeId, boolean> the Binders of `for` loops, which marked code may not assign
 --- @field fn NodeId|nil the Binder of the function definition whose body is being visited, or the Function of a quantifier's body
 --- @field in_clause boolean whether a contract clause is being visited
 --- @field old_place boolean whether a `---@post` or a loop invariant is being visited, where `old` may be
@@ -760,7 +761,7 @@ local function visit_set(st, id, scope, unit)
         if target.tag == 'Id' and decl ~= nil then
             st.out.assigned[decl] = true
         end
-        if unit ~= 0 and decl ~= nil and st.loop_vars[decl] then
+        if unit ~= 0 and target.tag == 'Id' and decl ~= nil and st.loop_vars[decl] then
             report(st, 'E-unsupported-feature', t, { 'loop-variable-write' })
         elseif unit ~= 0 and decl ~= nil and st.mode ~= 'exec' and not st.ghost[decl] then
             -- erased code that changed an exec local would change what the verified code means
@@ -978,7 +979,7 @@ end
 
 --- Resolves a loop's directives in `scope`. A loop has at most one measure.
 --- @param st ResolveState
---- @param loop SrcWhile|SrcRepeat|SrcFornum
+--- @param loop SrcWhile|SrcRepeat|SrcFornum|SrcForin
 --- @param scope integer
 --- @param unit NodeId
 --- @mut st
@@ -1192,6 +1193,9 @@ function visit(st, id, scope, unit)
         elseif n.tag == 'Return' and #n.values > 1 then
             report(st, 'E-unsupported-feature', id, { 'multiple-returns' })
             unit = 0
+        elseif n.tag == 'Forin' and M.ipairs_source(st, n, scope) == nil then
+            report(st, 'E-unsupported-feature', id, { 'Forin' })
+            unit = 0
         end
     end
 
@@ -1200,7 +1204,7 @@ function visit(st, id, scope, unit)
     if n.tag == 'Local' and unit == 0 and st.top_statements[id] then
         record_aliases(st, n --[[@as SrcLocal]], scope)
     end
-    if n.tag == 'Block' or n.tag == 'Forin' then
+    if n.tag == 'Block' then
         child_scope = open(st, scope)
     elseif n.tag == 'ClvRegion' then
         child_unit = id
@@ -1268,6 +1272,27 @@ function visit(st, id, scope, unit)
         count_loop(st, -1)
         visit(st, n.cond, s, unit)
         return
+    elseif n.tag == 'Forin' then
+        -- the iterators don't see the loop variables, and the directives do
+        local source = M.ipairs_source(st, n, scope)
+        if unit ~= 0 then
+            st.out.ipairs[id] = assert(source)
+            visit(st, source, scope, unit)
+        else
+            for _, it in ipairs(n.iters) do
+                visit(st, it, scope, unit)
+            end
+        end
+        local s = open(st, scope)
+        for _, b in ipairs(n.names) do
+            visit(st, b, s, unit)
+            st.loop_vars[b] = true
+        end
+        visit_loop_directives(st, n, s, unit)
+        count_loop(st, 1)
+        visit(st, n.body, s, unit)
+        count_loop(st, -1)
+        return
     elseif n.tag == 'Fornum' then
         -- the bounds don't see the loop variable (e.g. for i=i,i), and the directives do
         visit(st, n.start, scope, unit)
@@ -1307,6 +1332,21 @@ function M.keyed(src, n)
         end
     end
     return false
+end
+
+--- Returns `t` when a generic `for` loop has the form `for i, v in ipairs(t)`, with one or two names and
+--- the global `ipairs`, and nil otherwise.
+--- @param st ResolveState
+--- @param n SrcForin
+--- @param scope integer
+--- @return NodeId|nil
+function M.ipairs_source(st, n, scope)
+    local call = #n.iters == 1 and st.src.nodes[n.iters[1]] or nil
+    if call == nil or call.tag ~= 'Call' or call.method ~= nil or #call.args ~= 1 or #n.names > 2 then
+        return nil
+    end
+    local _, path = global_name(st, call.func, scope)
+    return path == 'ipairs' and call.args[1] or nil
 end
 
 --- Returns the Id at the root of an assignment target: the target itself, or `p` in `p.a.b`. Returns nil
@@ -1447,6 +1487,7 @@ local function new_resolution()
         library = {},
         floordiv = {},
         table_calls = {},
+        ipairs = {},
         prelude = {},
         generalize_claims = {},
         generalize_lemmas = {},

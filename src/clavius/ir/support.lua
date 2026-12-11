@@ -17,6 +17,7 @@ M.KINDS = {
     While = true,
     Repeat = true,
     Fornum = true,
+    Forin = true,
     Break = true,
     Set = true,
     Call = true,
@@ -38,6 +39,10 @@ M.KINDS = {
     ClvAssert = true,
     ClvAssume = true,
 }
+
+--- The loop kinds.
+--- @type table<string, boolean>
+M.LOOPS = { While = true, Repeat = true, Fornum = true, Forin = true }
 
 --- Source kinds that marked code must never use.
 --- @type table<string, boolean>

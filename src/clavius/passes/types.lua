@@ -1021,7 +1021,7 @@ end
 
 --- Types a loop's directives: an invariant is a boolean and each expression of a measure an integer.
 --- @param st TypesState
---- @param loop SrcWhile|SrcRepeat|SrcFornum
+--- @param loop SrcWhile|SrcRepeat|SrcFornum|SrcForin
 --- @mut st
 local function loop_directives(st, loop)
     for _, d in ipairs(loop.directives) do
@@ -1173,6 +1173,19 @@ function statement(st, id)
             want_int(st, n.step, expression(st, n.step))
         end
         st.out.types[n.var] = st.ghost and typetab.INT or typetab.INT53
+        loop_directives(st, n)
+        statement(st, n.body)
+    elseif n.tag == 'Forin' then
+        -- `for i, v in ipairs(t)`: an index of `t`, and its element
+        local source = st.res.ipairs[id]
+        local s = expression(st, source)
+        if s ~= nil and not typetab.is_seq(st.tt, s) then
+            report(st, 'E-type-mismatch', source, { 'an array', typetab.text(st.tt, s) })
+        end
+        st.out.types[n.names[1]] = st.ghost and typetab.INT or typetab.INT53
+        if n.names[2] ~= nil and s ~= nil and typetab.is_seq(st.tt, s) then
+            st.out.types[n.names[2]] = local_type(st, typetab.elem(st.tt, s))
+        end
         loop_directives(st, n)
         statement(st, n.body)
     elseif n.tag == 'Break' then -- luacheck: ignore 542
