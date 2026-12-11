@@ -17,6 +17,7 @@ local support = require 'clavius.ir.support'
 --- @field move table<NodeId, boolean> the Binders of `---@move` parameters
 --- @field library table<NodeId, NodeId> the `---@meta` Function that each library or host call calls
 --- @field floordiv table<NodeId, boolean> the calls that are `math.floor(a / b)`, integer division
+--- @field table_calls table<NodeId, string> the `table` function, such as `table.insert`, that each call of one in exec code calls
 --- @field kinds table<NodeId, FunctionKind> the kind of each Function node
 --- @field fuel table<NodeId, NodeId> the spec function's Function that each `---@reveal_with_fuel` names
 --- @field prelude table<NodeId, PreludeName> the prelude function that each call of one in marked code calls
@@ -650,6 +651,21 @@ local function visit_call(st, id, scope, unit, is_statement)
         st.out.floordiv[id] = true
         visit(st, q.lhs, scope, unit)
         visit(st, q.rhs, scope, unit)
+        return
+    end
+    local builtin = path ~= nil and support.TABLE_FUNCTIONS[path]
+    if unit ~= 0 and builtin and not st.in_clause then
+        if st.mode ~= 'exec' then
+            report(st, 'E-mode', id, { 'ghost-exec-call' })
+            unit = 0
+        elseif #n.args < builtin.min or #n.args > builtin.max then
+            report(st, 'E-unsupported-feature', id, { 'call-args' })
+        else
+            st.out.table_calls[id] = path
+        end
+        for _, a in ipairs(n.args) do
+            visit(st, a, scope, unit)
+        end
         return
     end
     local declared = path ~= nil and st.iface and st.iface.functions[path]
@@ -1430,6 +1446,7 @@ local function new_resolution()
         fuel = {},
         library = {},
         floordiv = {},
+        table_calls = {},
         prelude = {},
         generalize_claims = {},
         generalize_lemmas = {},

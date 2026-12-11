@@ -462,6 +462,103 @@ function M.call(b, id, out)
     return value
 end
 
+--- Lowers a call of a built-in `table` function on a Seq `t`, as the specs written out in the shipped
+--- `---@meta` file of `table` say:
+--- - `table.insert(t, v)` -> `t = Seq.push(t, v)`
+--- - `table.insert(t, pos, v)` -> `t = Seq.concat(Seq.push(Seq.sub(t, 1, pos - 1), v), Seq.sub(t, pos, #t))`
+--- - `table.remove(t)` -> `t[#t]`, then `t = Seq.sub(t, 1, #t - 1)`
+--- - `table.remove(t, pos)` -> `t[pos]`, then `t = Seq.concat(Seq.sub(t, 1, pos - 1), Seq.sub(t, pos + 1, #t))`
+--- - `table.maxn(t)` -> `#t`
+---
+--- A position is checked to be in `t`, or one past its end for an insert, and `table.remove(t)` checks
+--- that `t` has an element. A Seq that grows gets the platform's length bound. Returns the value's term,
+--- nil for `table.insert`.
+--- @param b Builder
+--- @param id NodeId
+--- @param out NodeId[]
+--- @mut b
+--- @mut out
+--- @decrease id
+--- @return NodeId|nil term
+function M.table_call(b, id, out)
+    local n = b.src.nodes[id] --[[@as SrcCall]]
+    local name = b.res.table_calls[id]
+    local ty = b.typeinfo.types[n.args[1]]
+    local args = {}
+    for i, a in ipairs(n.args) do
+        args[i] = M.settle(b, n.args, i, M.lower(b, a, out), out)
+    end
+    --- @param fn string
+    --- @param fn_args NodeId[]
+    --- @return NodeId
+    local function seq(fn, fn_args)
+        return builder.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, ty, fn), args = fn_args }, id)
+    end
+    --- @param text string
+    --- @return NodeId
+    local function int(text)
+        return builder.add(b, { tag = 'Int', text = text }, id)
+    end
+    --- @param op '+' | '-'
+    --- @param lhs NodeId
+    --- @param rhs NodeId
+    --- @return NodeId
+    local function arith(op, lhs, rhs)
+        return builder.add(b, { tag = 'BinOp', op = op, lhs = lhs, rhs = rhs }, id)
+    end
+    local t = args[1]
+    local len = seq('len', { t })
+    if name == 'table.maxn' then
+        return len
+    end
+    -- `table.insert(t, pos, v)` and `table.remove(t, pos)` take a position second
+    local pos = nil
+    if (name == 'table.insert' and #args == 3) or (name == 'table.remove' and #args == 2) then
+        pos = args[2]
+    end
+    M.disjoint(b, out, id, {})
+    -- the elements before `pos`, and from `from` on
+    --- @param from NodeId
+    --- @return NodeId
+    local function rest(from)
+        return seq('sub', { t, from, len })
+    end
+    --- @type NodeId
+    local new
+    local value = nil
+    if pos == nil then
+        if name == 'table.insert' then
+            new = seq('push', { t, args[2] })
+        else
+            M.check_index(b, out, ty, t, len, id)
+            value = seq('at', { t, len })
+            new = seq('sub', { t, int '1', arith('-', len, int '1') })
+        end
+    elseif name == 'table.insert' then
+        M.check_index(b, out, ty, t, pos, id, true)
+        local before = seq('sub', { t, int '1', arith('-', pos, int '1') })
+        new = seq('concat', { seq('push', { before, args[3] }), rest(pos) })
+    else
+        M.check_index(b, out, ty, t, pos, id)
+        value = seq('at', { t, pos })
+        local before = seq('sub', { t, int '1', arith('-', pos, int '1') })
+        new = seq('concat', { before, rest(arith('+', pos, int '1')) })
+    end
+    if name == 'table.insert' then
+        builder.assume(b, out, 'type_fact', coretypes.within_bound(b.core, b.tt, ty, new, b.src.spans[id]), id)
+    end
+    -- the value reads the Seq before the call changes it
+    local result = nil
+    if value ~= nil then
+        local r = builder.temp(b, coretypes.sort(b.tt, typetab.elem(b.tt, ty)), id)
+        builder.emit(b, out, { tag = 'Assign', target = r, value = value }, id)
+        result = builder.add(b, { tag = 'Var', name = r }, id)
+    end
+    builder.assign(b, out, assert(b.own.paths[n.args[1]]), new, id)
+    builder.assume(b, out, 'stdlib', builder.add(b, { tag = 'Bool', value = true }, id), id)
+    return result
+end
+
 --- Returns the core's Euclidean remainder of `a` and `d`, and the condition under which Lua's floored
 --- division differs from it: a negative divisor and a remainder that isn't 0. Both are unspecified when
 --- `d == 0`.
@@ -508,6 +605,8 @@ local function floordiv(b, id, out)
     local r = M.lower(b, q.rhs, out)
     if not b.spec and not b.ghost then
         check_divisor(b, out, r, id)
+        -- the result is `math.floor`'s only if nothing replaced it
+        builder.assume(b, out, 'stdlib', builder.add(b, { tag = 'Bool', value = true }, id), id)
     end
     local _, differs = euclidean(b, l, r, id)
     local one = builder.add(b, { tag = 'Int', text = '1' }, id)
@@ -569,18 +668,23 @@ function M.spec_call(b, id, out)
     return app
 end
 
---- Checks, in exec code, that `key` is an index of the Seq `seq` of type `ty`: `1 <= key <= #seq`.
+--- Checks, in exec code, that `key` is an index of the Seq `seq` of type `ty`: `1 <= key <= #seq`, or
+--- `1 <= key <= #seq + 1` with `past`, a position to insert at.
 --- @param b Builder
 --- @param out NodeId[]
 --- @param ty TypeId
 --- @param seq NodeId
 --- @param key NodeId
 --- @param origin NodeId
+--- @param past boolean|nil
 --- @mut b
 --- @mut out
-function M.check_index(b, out, ty, seq, key, origin)
+function M.check_index(b, out, ty, seq, key, origin, past)
     local one = builder.add(b, { tag = 'Int', text = '1' }, origin)
     local len = builder.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, ty, 'len'), args = { seq } }, origin)
+    if past then
+        len = builder.add(b, { tag = 'BinOp', op = '+', lhs = len, rhs = one }, origin)
+    end
     local above = builder.add(b, { tag = 'BinOp', op = '<=', lhs = one, rhs = key }, origin)
     local below = builder.add(b, { tag = 'BinOp', op = '<=', lhs = key, rhs = len }, origin)
     builder.check(b, out, 'index', builder.add(b, { tag = 'BinOp', op = 'and', lhs = above, rhs = below }, origin), origin)
@@ -727,6 +831,8 @@ function M.lower(b, id, out)
         return seq_function(b, id, out)
     elseif n.tag == 'Call' and b.res.prelude[id] ~= nil then
         return M.quantifier(b, id)
+    elseif n.tag == 'Call' and b.res.table_calls[id] ~= nil then
+        return assert(M.table_call(b, id, out))
     elseif n.tag == 'Call' and op.op == 'int.floordiv' then
         return floordiv(b, id, out)
     elseif n.tag == 'Call' and b.spec_of[op.callee] ~= nil then

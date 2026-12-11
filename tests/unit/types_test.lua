@@ -945,7 +945,9 @@ describe('types', function()
         local ops = {}
         for id, op in pairs(assert(c.typeinfo).ops) do
             local s = c.src.spans[id]
-            ops[#ops + 1] = ('%s %s'):format(text:sub(s.start, s.finish), op.op)
+            if s.file == c.file then
+                ops[#ops + 1] = ('%s %s'):format(text:sub(s.start, s.finish), op.op)
+            end
         end
         table.sort(ops)
         assert.are.same({ 'floor(7 / 2) int.floordiv', 'm(a, 1) call' }, ops)
@@ -973,7 +975,9 @@ describe('types', function()
         for id, op in pairs(typeinfo.ops) do
             local s = c.src.spans[id]
             local callee = op.callee and c.src.spans[op.callee].file or 0
-            found[#found + 1] = ('%s %s %s %s'):format(text:sub(s.start, s.finish), op.op, callee, tostring(op.trusted))
+            if s.file == c.file then
+                found[#found + 1] = ('%s %s %s %s'):format(text:sub(s.start, s.finish), op.op, callee, tostring(op.trusted))
+            end
         end
         table.sort(found)
         assert.are.same({
@@ -1146,6 +1150,37 @@ describe('types', function()
             end
         end
         assert.are.same({ 'x boolean', 'i Int', 'y boolean' }, found)
+    end)
+
+    it('types the built-in `table` functions over their Seq', function()
+        local c = markers.expect_diags(
+            'types',
+            [=[
+            ---@clavius
+            ---@param t integer[]
+            ---@param n integer
+            ---@mut t
+            local function f(t, n)
+                table.insert(t, n)
+                table.insert(t, 1, n)
+                local a = table.remove(t)
+                local b = table.remove(t, 1)
+                local c = table.maxn(t)
+                table.insert(n, 1) --! E-type-mismatch
+                table.insert(t, true) --! E-type-mismatch
+                table.insert(t, true, 1) --! E-type-mismatch
+                local d = table.remove(t, true) --! E-type-mismatch
+                local e = table.insert(t, 1) --! E-type-mismatch
+            end
+            ]=]
+        )
+        local found = {}
+        for id, n in ipairs(c.src.nodes) do
+            if n.tag == 'Binder' and n.name:match '^[abc]$' then
+                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+            end
+        end
+        assert.are.same({ 'a int53', 'b int53', 'c int53' }, found)
     end)
 
     it('records `#t` and `t[i]` on a Seq as operations', function()

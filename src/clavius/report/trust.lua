@@ -111,15 +111,9 @@ end
 --- @param main FileId the Lua file that was verified
 --- @return string[]
 function M.report(prog, src, index, files, main)
-    -- `math.floor(a / b)` outside contracts relies on `math.floor`, and only there does its Call have a
-    -- `div_zero` check
-    local floor_idiom = false
-    for _, o in ipairs(prog.obligations) do
-        if o.kind == 'div_zero' and src.nodes[o.node].tag == 'Call' then
-            floor_idiom = true
-        end
-    end
     local seen, fns, assumes = {}, {}, {}
+    -- a library function that Clavius builds in relies on the library's, as a stdlib spec does
+    local builtin = false
     -- the functions whose tables cross the boundary
     local tables = {}
     for _, a in ipairs(prog.assumptions) do
@@ -136,9 +130,11 @@ function M.report(prog, src, index, files, main)
         elseif a.kind == 'assumed' and not seen[a.node] then
             seen[a.node] = true
             assumes[#assumes + 1] = a.node
+        elseif a.kind == 'stdlib' then
+            builtin = true
         end
     end
-    if #fns == 0 and #assumes == 0 and not floor_idiom then
+    if #fns == 0 and #assumes == 0 and not builtin then
         return {}
     end
 
@@ -207,7 +203,7 @@ function M.report(prog, src, index, files, main)
     section(out, 'callers outside verification', callers, width)
     section(out, 'assumptions', assumed, width)
     section(out, ('stdlib specs (clavius %s)'):format(clavius.VERSION), stdlib, width)
-    if #stdlib > 0 or floor_idiom then
+    if #stdlib > 0 or builtin then
         out[#out + 1] = ''
         out[#out + 1] = '  stdlib unchanged'
         out[#out + 1] = '    nothing outside verification replaces a library function'

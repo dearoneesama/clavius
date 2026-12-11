@@ -11,6 +11,7 @@
    (Assume 3 (BinOp > (Var b$3) (Int 0)))
    (Block body
      [(Check 1 (BinOp != (Var b$3) (Int 0)))
+      (Assume 4 (Bool true))
       (Check 2 (BinOp != (Var b$3) (Int 0)))
       (Check 3
         (BinOp and
@@ -109,3 +110,4 @@
 (assumption 1 :kind trusted :node 27 :decl 42)
 (assumption 2 :kind trusted :node 28 :decl 42)
 (assumption 3 :kind trusted :node 9 :decl 42)
+(assumption 4 :kind stdlib :node 35)

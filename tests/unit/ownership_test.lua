@@ -826,4 +826,51 @@ describe('ownership', function()
         end
         assert.are.same({ 'ps[i] == ps[j]: i==j', 'ps[i] == ps[i]: true', 'ps[i].q == ps[j].r: false' }, found)
     end)
+
+    it('takes a place that the caller may write as the Seq of `table.insert` and `table.remove`', function()
+        markers.expect_diags('ownership', CLASSES .. [=[
+            ---@clavius begin
+
+            ---@return P[]
+            local function make()
+                return {}
+            end
+
+            ---@param ps P[]
+            ---@param qs P[]
+            ---@param p P
+            ---@mut ps
+            ---@move p
+            local function f(ps, qs, p)
+                table.insert(ps, p)
+                table.insert(qs, { x = 1, q = { on = true }, r = { on = true } }) --! E-ownership
+                table.insert(ps, ps[1]) --! E-ownership E-ownership
+                local n = table.maxn(qs)
+                local m = table.remove(make()) --! E-ownership
+                local taken = table.remove(ps)
+                taken.x = 1
+            end
+
+            ---@clavius end
+        ]=])
+    end)
+
+    it('takes the Seq of `table.insert` and `table.remove` as a `---@mut` argument, past a live alias of an element', function()
+        markers.expect_diags('ownership', CLASSES .. [=[
+            ---@clavius begin
+            ---@param ps P[]
+            ---@param i integer
+            ---@mut ps
+            local function f(ps, i)
+                local p = ps[i]
+                local n = table.maxn(ps)
+                table.insert(ps, { x = n, q = { on = true }, r = { on = true } }) --! E-ownership
+                local q = table.remove(ps, 1) --! E-ownership
+                p.x = q.x
+                -- no alias is used after this one
+                table.remove(ps)
+            end
+            ---@clavius end
+            ]=])
+    end)
 end)

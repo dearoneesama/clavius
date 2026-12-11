@@ -356,6 +356,30 @@ describe('validate', function()
         assert.are.same({ { 'E-internal-coverage', 'Set', 'disjoint', 't[i], t[j] = t[j], t[i]' } }, coverage(SWAP, { [3] = true }, nil))
     end)
 
+    -- the obligations of the built-in `table` functions that elaborate emits, by id
+    local TABLES = [=[
+        ---@clavius
+        ---@param t integer[]
+        ---@mut t
+        ---@pre #t >= 2
+        local function f(t)
+            table.insert(t, 1) -- none
+            table.insert(t, 2, 1) -- 1 (index): the position
+            local a = table.remove(t) -- 2 (index): an element to remove
+            local b = table.remove(t, 1) -- 3 (index): the position
+            local n = table.maxn(t) -- none
+        end
+    ]=]
+
+    it('reports a call of a `table` function whose position has no Check', function()
+        assert.are.same({}, coverage(TABLES, {}, nil))
+        assert.are.same({
+            { 'E-internal-coverage', 'Call', 'index', 'table.insert(t, 2, 1)' },
+            { 'E-internal-coverage', 'Call', 'index', 'table.remove(t)' },
+            { 'E-internal-coverage', 'Call', 'index', 'table.remove(t, 1)' },
+        }, coverage(TABLES, { [1] = true, [2] = true, [3] = true }, nil))
+    end)
+
     it('accepts the obligations of Seq reads and writes that elaborate emits', function()
         assert.are.same({}, coverage(SEQS, {}, nil))
     end)

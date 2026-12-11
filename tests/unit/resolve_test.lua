@@ -996,6 +996,37 @@ describe('resolve', function()
         assert.are.same({ 'Seq.push', 'Seq.perm', 'Seq.update', 'Seq.count', 'Seq.sub', 'Seq.concat', 'Seq.drop_last', 'Seq.last' }, found)
     end)
 
+    it('resolves the built-in `table` functions in exec code, with their arguments', function()
+        local c = markers.expect_diags(
+            'resolve',
+            [=[
+            ---@clavius begin
+            ---@param t integer[]
+            ---@mut t
+            ---@post table.maxn(t) == 0 --! E-unsupported-feature
+            local function f(t)
+                table.insert(t, 1)
+                table.insert(t, 1, 2)
+                local x = table.remove(t)
+                local n = table.maxn(t)
+                table.insert(t) --! E-unsupported-feature
+                table.remove(t, 1, 2) --! E-unsupported-feature
+                ---@ghost local g = table.maxn(t)
+                --! E-mode
+            end
+            ---@clavius end
+            ]=]
+        )
+        local res = assert(c.res)
+        local found = {}
+        for id = 1, #c.src.nodes do
+            if res.table_calls[id] ~= nil then
+                found[#found + 1] = res.table_calls[id]
+            end
+        end
+        assert.are.same({ 'table.insert', 'table.insert', 'table.remove', 'table.maxn' }, found)
+    end)
+
     it('lets `choose` give only the value of a `local` of one name, or of an assignment to one, in proof code', function()
         markers.expect_diags(
             'resolve',

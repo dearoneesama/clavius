@@ -573,6 +573,8 @@ function statement(b, id, out)
         generalize_lemma(b, id, out)
     elseif n.tag == 'Call' and b.typeinfo.ops[id] ~= nil and b.typeinfo.ops[id].op == 'call' then
         expr.call(b, id, out)
+    elseif n.tag == 'Call' and b.res.table_calls[id] ~= nil then
+        expr.table_call(b, id, out)
     elseif n.tag == 'Call' then
         local callee = b.src.nodes[n.func] --[[@as SrcId]]
         if callee.name == 'assert' then

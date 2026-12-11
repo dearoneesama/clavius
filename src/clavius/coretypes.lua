@@ -517,15 +517,57 @@ local function predicate(c, decls, tt, ty, exec)
     axiom(c, decls, { { 'v', sort } }, { p }, bin(c, '==', p, assert(body)))
 end
 
---- Declares the class and Seq types of the run's type table in the run's core arena, each where its
---- class or first type expression is: a RecordDecl for each class and the declarations of each Seq sort,
---- then the predicates. Returns the declaration nodes.
+--- Adds a type to `used`, with the types of its fields or elements.
+--- @param tt TypeTab
+--- @param ty TypeId
+--- @param used table<TypeId, boolean>
+--- @mut used
+local function mark(tt, ty, used)
+    if used[ty] then
+        return
+    end
+    used[ty] = true
+    local desc = tt.types[ty]
+    if desc.tag == 'struct' then
+        for _, f in ipairs(desc.fields) do
+            mark(tt, f.type, used)
+        end
+    elseif desc.tag == 'seq' then
+        mark(tt, desc.elem, used)
+    end
+end
+
+--- Returns the types in use: those of the Lua file's nodes, with the types of their fields and
+--- elements.
 --- @param src SrcArena
+--- @param file FileId the Lua file
+--- @param typeinfo TypeInfo
+--- @param tt TypeTab
+--- @return table<TypeId, boolean>
+local function in_use(src, file, typeinfo, tt)
+    --- @type table<TypeId, boolean>
+    local used = {}
+    for id = 1, #src.nodes do
+        local ty = typeinfo.types[id]
+        if ty and src.spans[id].file == file then
+            mark(tt, ty, used)
+        end
+    end
+    return used
+end
+
+--- Declares the class and Seq types in use in the run's core arena, each where its class or first
+--- type expression is: a RecordDecl for each class and the declarations of each Seq sort, then the
+--- predicates. Returns the declaration nodes.
+--- @param src SrcArena
+--- @param file FileId the Lua file
+--- @param typeinfo TypeInfo
 --- @param tt TypeTab
 --- @param core CoreArena
 --- @mut core
 --- @return NodeId[] decls
-function M.run(src, tt, core)
+function M.run(src, file, typeinfo, tt, core)
+    local used = in_use(src, file, typeinfo, tt)
     --- @type NodeId[]
     local decls = {}
     --- @type TypeId[]
@@ -535,7 +577,9 @@ function M.run(src, tt, core)
     --- @type table<TypeId, Span>
     local spans = {}
     for ty, desc in ipairs(tt.types) do
-        if desc.tag == 'struct' then
+        if not used[ty] then -- luacheck: ignore 542
+            -- no unit names it
+        elseif desc.tag == 'struct' then
             tables[#tables + 1] = ty
             local span = src.spans[desc.class]
             spans[ty] = span

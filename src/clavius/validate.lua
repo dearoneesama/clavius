@@ -223,6 +223,14 @@ local function needed(source, id)
         if not ghost and not push then
             keys[1] = { kind = 'index' }
         end
+    elseif n.tag == 'Call' and op ~= nil and (op.op == 'table.insert' or op.op == 'table.remove') then
+        -- a position, or for `table.remove(t)` the length, is checked
+        local call = n --[[@as SrcCall]]
+        if op.op == 'table.remove' or #call.args == 3 then
+            keys[1] = { kind = 'index' }
+        end
+    elseif n.tag == 'Call' and op ~= nil and op.op == 'table.maxn' then -- luacheck: ignore 542
+        -- the length, which checks nothing
     elseif n.tag == 'Call' and op ~= nil and op.op == 'int.floordiv' then
         if not ghost then
             keys[1] = { kind = 'div_zero' }

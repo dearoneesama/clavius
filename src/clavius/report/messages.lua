@@ -284,6 +284,7 @@ local INDEX_FAILURES = {
     read = '`%s` may index outside its array',
     write = '`%s` may write outside its array; to append, write `t[#t + 1] = v`',
     pop = '`%s = nil` may pop an empty array',
+    call = '`%s` may take a position outside its array, or remove from an empty one',
 }
 
 --- What a failing obligation that the counter of a numeric `for` needs means. It has no clause.
@@ -345,18 +346,18 @@ end
 --- Formats the failing obligation `id` as `line:col: kind: message [O17]`. The clause it quotes may sit in
 --- another file of the run, such as a library spec's `---@pre`. With `opaque`, the message says that the
 --- solver knows nothing about a product of two variables in its unit. `stores` says which elements are
---- assignment targets, a plain write or a pop.
+--- assignment targets, a plain write or a pop, and which calls insert into or remove from a Seq.
 --- @param id integer
 --- @param o Obligation
 --- @param src SrcArena
 --- @param files table<FileId, SourceFile>
 --- @param opaque boolean|nil
---- @param stores table<NodeId, 'write'|'pop'>
+--- @param stores table<NodeId, 'write'|'pop'|'call'>
 --- @return string
 function M.failure(id, o, src, files, opaque, stores)
     local span = src.spans[M.location(o)]
     local template = FAILURES[o.kind]
-    if src.nodes[o.node].tag == 'Index' and o.kind == 'index' then
+    if o.kind == 'index' and (src.nodes[o.node].tag == 'Index' or stores[o.node] == 'call') then
         template = INDEX_FAILURES[stores[o.node] or 'read']
     elseif src.nodes[o.node].tag == 'Call' and CALL_FAILURES[o.kind] then
         template = CALL_FAILURES[o.kind]

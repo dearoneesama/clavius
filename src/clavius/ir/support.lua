@@ -89,6 +89,20 @@ M.TYPES = { int53 = true, boolean = true }
 --- @type table<string, boolean>
 M.CALLS = { assert = true, assume = true, error = true }
 
+--- The fewest and most arguments that a call of a function may pass.
+--- @class FunctionArityLimit
+--- @field min integer
+--- @field max integer
+
+--- The `table` functions that exec code may call and that Clavius encodes itself for now, since their specs
+--- take Seqs of any element type.
+--- @type table<string, FunctionArityLimit>
+M.TABLE_FUNCTIONS = {
+    ['table.insert'] = { min = 2, max = 3 },
+    ['table.remove'] = { min = 1, max = 2 },
+    ['table.maxn'] = { min = 1, max = 1 },
+}
+
 --- The library function whose call `math.floor(a / b)` is integer division rather than a call.
 M.FLOORDIV = 'math.floor'
 
@@ -224,7 +238,7 @@ M.DIRECTIVE_TAGS = {
     ClvModule = 'module',
 }
 
---- Globals that marked code must never use. For a library table, that covers every field in it.
+--- Globals and library functions that marked code must never use.
 --- @type table<string, boolean>
 M.BANNED = {
     pcall = true,
@@ -246,6 +260,10 @@ M.BANNED = {
     debug = true,
     coroutine = true,
     _G = true,
+    ['table.getn'] = true,
+    ['table.foreach'] = true,
+    ['table.foreachi'] = true,
+    ['table.move'] = true,
 }
 
 --- Every global that LuaJIT 2.1 defines.
@@ -399,7 +417,7 @@ end
 function M.global_use(base, path)
     if M.CALLS[path] then
         return 'supported'
-    elseif M.BANNED[base] then
+    elseif M.BANNED[base] or M.BANNED[path] then
         return 'banned'
     elseif M.GLOBALS[base] then
         return 'library'

@@ -18,9 +18,10 @@ local typetab = require 'clavius.ir.typetab'
 --- - `int.floordiv`: `math.floor(a / b)` on `int53` operands;
 --- - `int.mod`: `a % b` on `int53` operands, with Lua's floored semantics;
 --- - `seq.len`: `#t` on a Seq;
---- - `seq.at`: `t[i]`, an element of a Seq.
+--- - `seq.at`: `t[i]`, an element of a Seq;
+--- - `table.insert`, `table.remove` and `table.maxn`: those functions on a Seq.
 --- @class ResolvedOp
---- @field op 'call' | 'int.floordiv' | 'int.mod' | 'seq.len' | 'seq.at'
+--- @field op 'call' | 'int.floordiv' | 'int.mod' | 'seq.len' | 'seq.at' | 'table.insert' | 'table.remove' | 'table.maxn'
 --- @field callee NodeId|nil for a call, the Function node it calls
 --- @field trusted boolean for a call, whether the callee is `---@unsafe` or in a `---@meta` file
 
@@ -792,6 +793,57 @@ local function seq_function(st, id)
     return s
 end
 
+--- Types a call of a built-in `table` function, records its operation, and returns its type:
+---
+--- - `table.insert(t[, pos], v)` -> nil, as it gives no value
+--- - `table.remove(t[, pos])` -> the element type
+--- - `table.maxn(t)` -> `int53`
+---
+--- `t` should be a Seq, `pos` an integer, and `v` of the element type.
+--- @param st TypesState
+--- @param id NodeId
+--- @mut st
+--- @decrease id
+--- @return TypeId|nil
+local function table_call(st, id)
+    local n = st.src.nodes[id] --[[@as SrcCall]]
+    local name = st.res.table_calls[id]
+    local s = expression(st, n.args[1])
+    if s ~= nil and not typetab.is_seq(st.tt, s) then
+        report(st, 'E-type-mismatch', n.args[1], { 'an array', typetab.text(st.tt, s) })
+        s = nil
+    end
+    local ok = s ~= nil
+    -- `table.insert(t, pos, v)` and `table.remove(t, pos)` take a position second
+    local positioned = (name == 'table.insert' and #n.args == 3) or (name == 'table.remove' and #n.args == 2)
+    if positioned then
+        ok = want_int(st, n.args[2], expression(st, n.args[2])) and ok
+    end
+    if name == 'table.insert' then
+        local v = n.args[#n.args]
+        local elem = s and typetab.elem(st.tt, s)
+        local ty = expression(st, v, elem)
+        if ty ~= nil and elem ~= nil and not fits(elem, ty) then
+            mismatch(st, v, elem, ty)
+        end
+        ok = ok and ty ~= nil and elem ~= nil and fits(elem, ty)
+    end
+    if not ok then
+        return nil
+    end
+    st.out.ops[id] = {
+        op = name --[[@as 'table.insert'|'table.remove'|'table.maxn']],
+        callee = nil,
+        trusted = false,
+    }
+    if name == 'table.remove' then
+        return typetab.elem(st.tt, assert(s))
+    elseif name == 'table.maxn' then
+        return typetab.INT53
+    end
+    return nil
+end
+
 --- Returns the type of an expression. A type error is reported and gives nil. `want` is the type that
 --- the place its value goes to expects, which a table constructor takes as its class.
 --- @param st TypesState
@@ -848,6 +900,11 @@ function expression(st, id, want)
         ty = expression(st, n.args[1])
     elseif n.tag == 'Call' and support.SEQ_FUNCTIONS[st.res.prelude[id]] then
         ty = seq_function(st, id)
+    elseif n.tag == 'Call' and st.res.table_calls[id] ~= nil then
+        ty = table_call(st, id)
+        if st.res.table_calls[id] == 'table.insert' then
+            report(st, 'E-type-mismatch', id, { 'a value', 'no value' })
+        end
     elseif n.tag == 'Call' and st.res.prelude[id] ~= nil then
         ty = quantifier(st, id)
     elseif n.tag == 'Call' then
@@ -1126,6 +1183,8 @@ function statement(st, id)
         local fn = st.src.nodes[callee.args[1]] --[[@as SrcFunction]]
         infer_binders(st, fn)
         statement(st, fn.body)
+    elseif n.tag == 'Call' and st.res.table_calls[id] ~= nil then
+        table_call(st, id)
     elseif n.tag == 'Call' and (st.res.decl[n.func] ~= nil or st.res.library[id] ~= nil) then
         call(st, id)
     elseif n.tag == 'Call' then

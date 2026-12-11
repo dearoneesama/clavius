@@ -179,6 +179,29 @@ describe('report.messages', function()
         }, messages.failures({ 4, 5, 6, 11 }, prog, c.src, c.files))
     end)
 
+    it('words the position of `table.insert` and `table.remove`', function()
+        local text = stringx.dedent [=[
+            ---@clavius begin
+            ---@param ps integer[]
+            ---@param t integer[]
+            ---@param j integer
+            ---@mut ps
+            ---@mut t
+            local function f(ps, t, j)
+                table.insert(ps, j, 0)
+                ps[1] = table.remove(t)
+            end
+            ---@clavius end
+        ]=]
+        local c = driver.run_until('validate', text, 1)
+        assert.are.same({}, c.diags)
+        local prog = assert(c.prog)
+        assert.are.same({
+            '8:5: index: `table.insert(ps, j, 0)` may take a position outside its array, or remove from an empty one [O1]',
+            '9:13: index: `table.remove(t)` may take a position outside its array, or remove from an empty one [O2]',
+        }, messages.failures({ 1, 2 }, prog, c.src, c.files))
+    end)
+
     it('says when a product of two variables in the failing unit is opaque', function()
         local text = stringx.dedent [=[
             ---@clavius begin

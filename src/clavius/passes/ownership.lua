@@ -225,6 +225,17 @@ local function overlap_pairs(st, a, b, within)
     return pairs_to(st, a, b, math.min(#a.steps, #b.steps), within)
 end
 
+--- Leaves the pending obligation `p` at its node, numbered among those there.
+--- @param st OwnershipState
+--- @param p PendingObligation
+--- @mut st
+local function leave(st, p)
+    local at = st.out.pending_at[p.node] or {}
+    st.out.pending_at[p.node] = at
+    p.id = #at + 1
+    at[#at + 1] = p
+end
+
 --- Returns whether the places of `id` and `other` clash, given the key `pairs` that would make them one,
 --- and reports the error `key` if so: when they surely are one, or when no `node` takes a pending
 --- obligation. Otherwise leaves one there.
@@ -245,11 +256,7 @@ local function clash(st, pairs, id, key, other, node, same, values)
         report(st, 'E-ownership', id, key, { other })
         return true
     end
-    local at = st.out.pending_at[node] or {}
-    st.out.pending_at[node] = at
-    --- @type PendingObligation
-    local p = { id = #at + 1, kind = 'disjoint', node = node, places = { other, id }, differ = pairs, same = same, values = values }
-    at[#at + 1] = p
+    leave(st, { id = 0, kind = 'disjoint', node = node, places = { other, id }, differ = pairs, same = same, values = values })
     return false
 end
 
@@ -687,6 +694,40 @@ local function check_alias_calls(st, id, a)
     end
 end
 
+--- Checks a call of a built-in `table` function as its spec in the shipped `---@meta` file of `table`
+--- would be checked: `table.insert` and `table.remove` take their Seq as a `---@mut` argument, and
+--- `table.insert` moves the value it inserts. `table.maxn` only reads its Seq.
+--- @param st OwnershipState
+--- @param id NodeId
+--- @param name string
+--- @mut st
+local function check_table_call(st, id, name)
+    local n = st.src.nodes[id] --[[@as SrcCall]]
+    if name == 'table.maxn' then
+        return
+    end
+    local a = n.args[1]
+    local v = value_of(st, a)
+    if v.path == nil then
+        report(st, 'E-ownership', a, 'mut-arg')
+        return
+    elseif v.param and not v.mut then
+        report(st, 'E-ownership', a, 'borrowed-write')
+        return
+    end
+    local seq = assert(v.path)
+    st.out.paths[a] = seq
+    local inserted = name == 'table.insert' and n.args[#n.args] or nil
+    if inserted ~= nil then
+        add_move(st, inserted, false)
+        local into = is_table(st, inserted) and M.path_of(st, inserted) or nil
+        if into ~= nil then
+            clash(st, overlap_pairs(st, seq, into, true), inserted, 'call-overlap', a, id)
+        end
+    end
+    check_alias_calls(st, id, a)
+end
+
 --- Checks a call's arguments: each one of a `---@mut` parameter is a place that the caller may write,
 --- and shares no table with another argument.
 --- @param st OwnershipState
@@ -800,6 +841,8 @@ function M.run(src, idx, res, typeinfo, tt, live)
         local op = typeinfo.ops[id]
         if is_exec(st, id) and op ~= nil and op.op == 'call' then
             check_call(st, id)
+        elseif is_exec(st, id) and res.table_calls[id] ~= nil and op ~= nil then
+            check_table_call(st, id, res.table_calls[id])
         end
     end
     for _, id in ipairs(idx.by_tag.TableField or {}) do -- constructor fields

@@ -65,7 +65,7 @@ local write = require 'clavius.sexpr.write'
 local M = {}
 
 --- The modules whose files hold the shipped specs, read in this order.
-local STDLIB = { 'clavius.meta.math' }
+local STDLIB = { 'clavius.meta.math', 'clavius.meta.table' }
 
 --- Returns the shipped `---@meta` files of the standard library, found through `package.path`.
 --- @return MetaSource[]
@@ -201,7 +201,7 @@ end
 --- @param c CompilerContext
 --- @return Diag[]
 local function run_coretypes(c)
-    c.declared = coretypes.run(c.src, c.typetab, c.core)
+    c.declared = coretypes.run(c.src, c.file, assert(c.typeinfo), c.typetab, c.core)
     return {}
 end
 
@@ -366,7 +366,8 @@ function M.dump(c)
             for i, w in ipairs(list) do
                 local parts = { c.res.names[w.root] }
                 for _, step in ipairs(w.steps) do
-                    parts[#parts + 1] = step
+                    -- `effects` cuts a place at the Seq that holds its first index
+                    parts[#parts + 1] = step --[[@as string]]
                 end
                 writes[id][i] = table.concat(parts, '.')
             end
