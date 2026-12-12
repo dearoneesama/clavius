@@ -181,14 +181,14 @@ local function kept(st, ty, reached, prefix, out)
 end
 
 --- Returns the Binder of a counting loop's counter and the way it moves: up for an `ipairs` loop and a
---- numeric `for` without a step or with a positive literal one, and down with a negative literal one.
---- Nil for any other loop.
---- @param st FrameState
+--- numeric `for` without a step or with a positive literal one, down with a negative literal one, and
+--- nil with a step that isn't a literal. Nil for both for any other loop.
+--- @param src SrcArena
 --- @param id NodeId the loop
 --- @return NodeId|nil counter
 --- @return 'up'|'down'|nil way
-local function counter(st, id)
-    local n = st.src.nodes[id]
+function M.counter(src, id)
+    local n = src.nodes[id]
     if n.tag == 'Forin' then
         return n.names[1], 'up'
     elseif n.tag ~= 'Fornum' then
@@ -196,9 +196,9 @@ local function counter(st, id)
     elseif n.step == nil then
         return n.var, 'up'
     end
-    local literal, negative = arena.nonzero_literal(st.src, n.step)
+    local literal, negative = arena.nonzero_literal(src, n.step)
     if literal == nil then
-        return nil, nil
+        return n.var, nil
     end
     return n.var, negative and 'down' or 'up'
 end
@@ -223,7 +223,7 @@ end
 local function frame(st, id, w, ty, body)
     local m = #w.steps
     local resized, only_push, only_pop = false, true, true
-    local binder, way = counter(st, id)
+    local binder, way = M.counter(st.src, id)
     local at_counter = true
     --- @type string[][]
     local reached = {}

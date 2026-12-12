@@ -2,6 +2,8 @@
 -- an element `t[i]` havocs all of `t`. For each frame that the effects pass finds, the loop holds the
 -- Seq's value on entry, and its invariants compare the Seq with it. They are checked on entry and after
 -- each iteration like written ones, and assumed at the head.
+--
+-- `report/invariants.lua` prints them as Lua.
 
 local builder = require 'clavius.elaborate.builder'
 local coretypes = require 'clavius.coretypes'

@@ -1,0 +1,21 @@
+loops.lua:32:5: generated invariant: 1 <= i and i <= n + 3 and (i - 1) % 3 == 0
+loops.lua:32:5: generated invariant: #s.ps == #entry(s.ps)
+loops.lua:32:5: generated invariant: forall(function(k) return implies(1 <= k and k <= #s.ps and k <= #entry(s.ps), s.ps[k].q == entry(s.ps)[k].q) end)
+loops.lua:32:5: generated invariant: forall(function(k) return implies(1 <= k and k <= #s.ps and i <= k, s.ps[k] == entry(s.ps)[k]) end)
+loops.lua:36:5: generated invariant: 0 <= k and k <= n
+loops.lua:36:5: generated invariant: #t == #entry(t)
+loops.lua:36:5: generated invariant: forall(function(j) return implies(1 <= j and j <= #t and j <= k, t[j] == entry(t)[j]) end)
+loops.lua:40:5: generated invariant: m - 2 <= i and i <= n and (i - n) % 2 == 0
+loops.lua:43:5: generated invariant: (0 < step and 1 <= i and i <= n + step) or (step < 0 and n + step <= i and i <= 1)
+loops.lua:46:5: generated invariant: 1 <= i and i <= #s.ps + 1
+loops.lua:46:5: generated invariant: #s.ps == #entry(s.ps)
+loops.lua:46:5: generated invariant: forall(function(k) return implies(1 <= k and k <= #s.ps and k <= #entry(s.ps), s.ps[k].x == entry(s.ps)[k].x) end)
+loops.lua:46:5: generated invariant: forall(function(k) return implies(1 <= k and k <= #s.ps and i <= k, s.ps[k] == entry(s.ps)[k]) end)
+loops.lua:50:5: generated invariant: 1 <= i and i <= 3
+loops.lua:50:5: generated invariant: #t >= #entry(t) and forall(function(k) return implies(1 <= k and k <= #entry(t), t[k] == entry(t)[k]) end)
+loops.lua:55:5: generated invariant: #entry(t) >= #t and forall(function(k) return implies(1 <= k and k <= #t, t[k] == entry(t)[k]) end)
+loops.lua:64:5: generated invariant: 1 <= i and i <= #k + 1
+loops.lua:64:5: generated invariant: #k == #entry(k)
+loops.lua:64:5: generated invariant: forall(function(j) return implies(1 <= j and j <= #k and i <= j, k[j] == entry(k)[j]) end)
+loops.lua:76:5: generated invariant: 1 <= i and i <= #three() + 1
+loops.lua:76:5: generated invariant: #three() == #entry(three())

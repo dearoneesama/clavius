@@ -169,7 +169,6 @@ function M.report(prog, src, index, typeinfo, tt, files, main)
     for _, id in ipairs(fns) do
         local def_span = src.spans[index.parent[id]]
         local f = files[def_span.file]
-        starts[def_span.file] = starts[def_span.file] or arena.line_starts(f.text)
         local fn = src.nodes[id] --[[@as SrcFunction]]
         local flags = {}
         for _, d in ipairs(fn.directives) do
@@ -184,7 +183,7 @@ function M.report(prog, src, index, typeinfo, tt, files, main)
         local entry = {
             name = name_of(src, index, id),
             file = f.name,
-            line = (arena.line_col(f.text, starts[def_span.file], def_span.start)),
+            line = (arena.locate(starts, def_span.file, f.text, def_span.start)),
             flags = table.concat(flags, ' '),
         }
         if f.kind == 'stdlib' then
@@ -205,10 +204,9 @@ function M.report(prog, src, index, typeinfo, tt, files, main)
         local n = src.nodes[id] --[[@as SrcClvAssume|SrcCall]]
         local span = src.spans[id]
         local f = files[span.file]
-        starts[span.file] = starts[span.file] or arena.line_starts(f.text)
         local cond = src.spans[n.tag == 'Call' and n.args[1] or n.cond]
         local name = (f.text:sub(cond.start, cond.finish):gsub('%s+', ' '))
-        local line = (arena.line_col(f.text, starts[span.file], span.start))
+        local line = (arena.locate(starts, span.file, f.text, span.start))
         assumed[#assumed + 1] = { name = name, file = f.name, line = line, flags = '' }
         width = math.max(width, #name)
     end

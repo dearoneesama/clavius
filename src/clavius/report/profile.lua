@@ -79,9 +79,7 @@ function M.report(src, res, prog, profile, files)
     local starts = {}
     local out = {}
     for i, e in ipairs(entries) do
-        local text = files[e.file].text
-        starts[e.file] = starts[e.file] or arena.line_starts(text)
-        local line, col = arena.line_col(text, starts[e.file], e.start)
+        local line, col = arena.locate(starts, e.file, files[e.file].text, e.start)
         local plural = e.instances == 1 and '' or 's'
         out[i] = ('%s:%d:%d: %s: %d instance%s, depth %d'):format(files[e.file].name, line, col, e.label, e.instances, plural, e.depth)
     end

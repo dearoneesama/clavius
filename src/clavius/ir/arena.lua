@@ -212,4 +212,18 @@ function M.line_col(text, starts, offset)
     return lo, col
 end
 
+--- Returns the line and column of `offset` in the file `file`, whose text is `text`, as `line_col` does.
+--- `starts` keeps the line starts of each file, found the first time.
+--- @param starts table<FileId, integer[]>
+--- @param file FileId
+--- @param text string
+--- @param offset integer
+--- @mut starts
+--- @return integer line
+--- @return integer col
+function M.locate(starts, file, text, offset)
+    starts[file] = starts[file] or M.line_starts(text)
+    return M.line_col(text, starts[file], offset)
+end
+
 return M

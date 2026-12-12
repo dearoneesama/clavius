@@ -5,6 +5,7 @@ local driver = require 'clavius.driver'
 local messages = require 'clavius.report.messages'
 local profile_report = require 'clavius.report.profile'
 local read = require 'clavius.sexpr.read'
+local invariant_report = require 'clavius.report.invariants'
 local trigger_report = require 'clavius.report.triggers'
 local trust = require 'clavius.report.trust'
 
@@ -20,6 +21,7 @@ local trust = require 'clavius.report.trust'
 --- @field meta string[]|nil the `---@meta` files given with `--meta`
 --- @field nonlinear_arith boolean|nil `verify --nonlinear-arith`
 --- @field triggers boolean|nil `verify --triggers`
+--- @field invariants boolean|nil `verify --invariants`
 --- @field profile_quantifiers boolean|nil `verify --profile-quantifiers`
 
 local M = {}
@@ -53,6 +55,7 @@ local function build_parser(help)
     verify:option('--meta', 'A ---@meta file with ---@extern host functions that the Lua file may call.'):argname('<file>'):count '*'
     verify:flag('--nonlinear-arith', 'Let the solver use nonlinear arithmetic everywhere.')
     verify:flag('--triggers', "Also print each quantifier's trigger.")
+    verify:flag('--invariants', 'Also print generated invariants for each loop.')
     verify:flag('--profile-quantifiers', 'Also print how often the solver instantiated each quantifier.')
 
     local dump = with_help(parser:command('dump', 'Print the program as an s-expression after a stage.'))
@@ -192,6 +195,9 @@ local function run_lua(args, text, out, err)
     if args.triggers then
         sections[#sections + 1] = trigger_report.report(c.src, assert(c.res), assert(c.triggers), c.files)
     end
+    if args.invariants then
+        sections[#sections + 1] = invariant_report.report(c.src, assert(c.res), assert(c.typeinfo), assert(c.effects), c.files)
+    end
     -- empty unless asked for
     sections[#sections + 1] = profile_report.report(c.src, assert(c.res), prog, profile, c.files)
     if args.trust_report then
@@ -225,8 +231,8 @@ function M.main(argv, out, err)
     local core = args.command == 'lower' or (args.command == 'verify' and args.file:match '%.core%.sexp$' ~= nil)
     -- a core file has no Lua source: the reports place what they print in it, and `---@meta` files
     -- declare the host functions it calls
-    local lua_only = { triggers = args.triggers, trust_report = args.trust_report, meta = #(args.meta or {}) > 0 }
-    for _, flag in ipairs { 'triggers', 'trust_report', 'meta' } do
+    local lua_only = { triggers = args.triggers, invariants = args.invariants, trust_report = args.trust_report, meta = #(args.meta or {}) > 0 }
+    for _, flag in ipairs { 'triggers', 'invariants', 'trust_report', 'meta' } do
         if core and lua_only[flag] then
             err:write(parser:get_usage(), '\n\n', ('Error: --%s needs a .lua file\n'):format((flag:gsub('_', '-'))))
             return M.EXIT_USAGE

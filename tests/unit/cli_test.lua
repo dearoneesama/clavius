@@ -159,6 +159,7 @@ describe('cli', function()
             { 'lower', '--backend', 'boogie', 'f.core.sexp' },
             -- a core file has no Lua source to place a report in or to call host functions
             { 'verify', '--triggers', 'f.core.sexp' },
+            { 'verify', '--invariants', 'f.core.sexp' },
             { 'verify', '--trust-report', 'f.core.sexp' },
             { 'verify', '--meta', 'm.lua', 'f.core.sexp' },
         } do

@@ -35,7 +35,6 @@ function M.report(src, res, triggers, files)
     for _, id in ipairs(calls) do
         local at = src.spans[id].file
         local text = files[at].text
-        starts[at] = starts[at] or arena.line_starts(text)
         local terms = {}
         for i, t in ipairs(triggers.groups[id] or {}) do
             local span = src.spans[t]
@@ -51,7 +50,7 @@ function M.report(src, res, triggers, files)
             end
             terms[1] = ('%s(%s)'):format((src.nodes[arg] --[[@as SrcId]]).name, table.concat(params, ', '))
         end
-        local line, col = arena.line_col(text, starts[at], src.spans[id].start)
+        local line, col = arena.locate(starts, at, text, src.spans[id].start)
         local trigger = ('{ %s }%s'):format(table.concat(terms, ', '), triggers.marked[id] and ' (marked)' or '')
         out[#out + 1] = ('%s:%d:%d: %s trigger: %s'):format(files[at].name, line, col, res.prelude[id], trigger)
     end

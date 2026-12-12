@@ -3,6 +3,7 @@ local driver = require 'clavius.driver'
 local markers = require 'support.markers'
 local messages = require 'clavius.report.messages'
 local snapshot = require 'support.snapshot'
+local invariant_report = require 'clavius.report.invariants'
 local trigger_report = require 'clavius.report.triggers'
 local trust = require 'clavius.report.trust'
 local utils = require 'pl.utils'
@@ -44,6 +45,22 @@ describe('trust report', function()
             assert.are.same({}, messages.diags(c.diags, c.spans, text))
             local lines = trust.report(assert(c.prog), c.src, assert(c.index), assert(c.typeinfo), c.typetab, c.files, c.file)
             snapshot.check((input:gsub('%.lua$', '.trust.txt')), table.concat(lines, '\n') .. '\n')
+        end)
+    end
+end)
+
+-- tests/snapshots/invariants/<NAME>.lua gets its invariants report in <NAME>.invariants.txt
+describe('invariants report', function()
+    local inputs = dir.getfiles('tests/snapshots/invariants', '*.lua')
+    table.sort(inputs)
+    for _, input in ipairs(inputs) do
+        it(input, function()
+            local text = assert(utils.readfile(input, true))
+            local name = input:match '[^/]+$'
+            local c = driver.run_until('effects', text, 1, nil, name, markers.with_stdlib(text))
+            assert.are.same({}, messages.diags(c.diags, c.spans, text))
+            local lines = invariant_report.report(c.src, assert(c.res), assert(c.typeinfo), assert(c.effects), c.files)
+            snapshot.check((input:gsub('%.lua$', '.invariants.txt')), table.concat(lines, '\n') .. '\n')
         end)
     end
 end)
