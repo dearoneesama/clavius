@@ -1,6 +1,7 @@
 -- Runs Boogie on a core program and collects the ids of the obligations that fail. All units go to
 -- one Boogie process. A unit that runs out of resources is checked again one assert at a time to name
--- the asserts that fail.
+-- the asserts that fail. Each unit also has a time limit, a backstop in case Z3 ignores its resource
+-- limit, and running out of time is running out of resources.
 --
 -- The `BOOGIE` environment variable names the Boogie executable, and `Z3` the Z3 that Boogie runs.
 -- Each defaults to the program of that name on `PATH`.
@@ -14,6 +15,9 @@ local boogie_print = require 'clavius.backend.boogie.print'
 --- @field profile boolean|nil whether Z3 counts each quantifier's instances
 
 local M = {}
+
+-- the seconds that Boogie may spend on each unit
+local TIME_LIMIT = 120
 
 --- @param s string
 --- @return string
@@ -34,7 +38,7 @@ local function run_boogie(bpl, opts)
     local f = assert(io.open(path, 'wb'))
     f:write(bpl)
     f:close()
-    local args = { shell_quote(os.getenv 'BOOGIE' or 'boogie'), '/errorLimit:0' }
+    local args = { shell_quote(os.getenv 'BOOGIE' or 'boogie'), '/errorLimit:0', ('/timeLimit:%d'):format(TIME_LIMIT) }
     if opts.profile then
         args[#args + 1] = '/proverOpt:O:smt.qi.profile=true'
     end

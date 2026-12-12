@@ -77,6 +77,16 @@ describe('boogie.output', function()
         assert.are.same({ failed = { 4 }, out_of_resource = { 'cubes' }, inconclusive = {}, profile = {} }, result)
     end)
 
+    it('reads the procedures that ran out of time as running out of resources', function()
+        local result = boogie_output.parse(stringx.dedent [=[
+            f.bpl(1,30): Verification of 'cubes' timed out after 120 seconds
+            f.bpl(9,30): Verification of 'squares' timed out after 120 seconds
+
+            Boogie program verifier finished with 0 verified, 0 errors, 2 time outs
+        ]=])
+        assert.are.same({ failed = {}, out_of_resource = { 'cubes', 'squares' }, inconclusive = {}, profile = {} }, result)
+    end)
+
     it('ignores prover noise around a verdict', function()
         local result = boogie_output.parse(stringx.dedent [=[
             Prover error: Invalid PING response from the prover: (error "line 58 column 7: push canceled")
@@ -139,7 +149,7 @@ describe('boogie.output', function()
             { 'f.bpl(2,1): error: ")" expected\n1 parse errors detected in f.bpl\n', 'Boogie could not check the program' },
             { 'Fatal Error: ProverException: Cannot find specified prover: /nowhere/z3\n', 'Boogie could not check the program' },
             -- outcomes that may hide failing asserts
-            { 'Boogie program verifier finished with 0 verified, 0 errors, 1 time out\n', 'Boogie reported 1 time out' },
+            { 'Boogie program verifier finished with 0 verified, 0 errors, 1 out of memory\n', 'Boogie reported 1 out of memory' },
         }
         for _, c in ipairs(cases) do
             assert.are.same({ nil, c[2] }, { boogie_output.parse(c[1]) })

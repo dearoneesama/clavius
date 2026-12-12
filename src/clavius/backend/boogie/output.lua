@@ -1,5 +1,5 @@
 -- Reads Boogie's output: the labels of the asserts that fail, the procedures that run out of
--- resources, and Z3's count of each quantifier's instances when it profiles them. For example:
+-- resources or time, and Z3's count of each quantifier's instances when it profiles them. For example:
 --
 --   O2
 --   Execution trace:
@@ -19,19 +19,26 @@
 
 --- @class BoogieOutput
 --- @field failed integer[] obligation ids of the failing asserts in output order
---- @field out_of_resource string[] procedures whose resource limit ran out
+--- @field out_of_resource string[] procedures whose resource or time limit ran out
 --- @field inconclusive string[] procedures that Boogie gave up on, which only a profiled run accepts
 --- @field profile BoogieProfile[] in output order, which needn't follow the procedures'
 
 local M = {}
 
 -- outcomes in the summary line that still give every failing assert or name the procedure
-local KNOWN_OUTCOMES = { verified = true, error = true, errors = true, ['out of resource'] = true }
+local KNOWN_OUTCOMES = {
+    verified = true,
+    error = true,
+    errors = true,
+    ['out of resource'] = true,
+    ['time out'] = true,
+    ['time outs'] = true,
+}
 
 --- Parses Boogie's output. Returns nil and a reason when the output has no verdict: Boogie didn't
---- run, rejected the program, or reported an outcome such as a time-out. In a run that `profiled`,
---- Z3's profile on stderr can make Boogie give up on a procedure, so there an inconclusive one is
---- named rather than an error.
+--- run, rejected the program, or reported an outcome such as running out of memory. In a run that
+--- `profiled`, Z3's profile on stderr can make Boogie give up on a procedure, so there an
+--- inconclusive one is named rather than an error.
 --- @param text string
 --- @param profiled boolean|nil
 --- @return BoogieOutput|nil result
@@ -52,7 +59,7 @@ function M.parse(text, profiled)
         if label and before ~= '' and not before:match ':%s$' then
             label = nil
         end
-        local proc = line:match 'out of resource %((.-)%)'
+        local proc = line:match 'out of resource %((.-)%)' or line:match "Verification of '(.-)' timed out"
         local undecided = line:match 'Verification inconclusive %((.-)%)'
         local summary = line:match 'verifier finished with (.*)$'
         if label then
