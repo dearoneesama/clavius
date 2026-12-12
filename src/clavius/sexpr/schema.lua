@@ -3,7 +3,7 @@
 --- How one field of a node is written in an s-expression.
 --- @class SexpFieldSpec
 --- @field name string
---- @field shape 'node' | 'opt' | 'list' | 'int' | 'bool' | 'str' | 'opt_str' | 'enum'
+--- @field shape 'node' | 'opt' | 'list' | 'int' | 'bool' | 'str' | 'opt_str' | 'strs' | 'enum'
 --- @field values string[]|nil the symbols an `enum` field allows
 
 local M = {}
@@ -218,21 +218,20 @@ M.source = {
         { name = 'cond', shape = 'node' },
     },
     ClvMut = {
-        { name = 'name', shape = 'str' },
+        { name = 'names', shape = 'strs' },
     },
     ClvMove = {
-        { name = 'name', shape = 'str' },
+        { name = 'names', shape = 'strs' },
     },
     ClvFrozen = {
-        { name = 'name', shape = 'opt_str' },
+        { name = 'names', shape = 'strs' },
     },
     ClvLen = {
         { name = 'param', shape = 'str' },
         { name = 'length', shape = 'str' },
     },
     ClvDisjoint = {
-        { name = 'first', shape = 'str' },
-        { name = 'second', shape = 'str' },
+        { name = 'names', shape = 'strs' },
     },
     ClvEntry = {},
     ClvExtern = {},

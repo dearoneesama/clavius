@@ -510,7 +510,7 @@ describe('syntax.splice', function()
         local region = p.src.nodes[top.statements[2]] --[[@as SrcClvRegion]]
         assert.are.same({
             '(Local [] [(Literal number 1)] [(Binder x)])',
-            '(Local [(ClvType [(ClvTypeName integer) (ClvTypeName boolean)]) (ClvFrozen nil)] [] [(Binder y) (Binder z)])',
+            '(Local [(ClvType [(ClvTypeName integer) (ClvTypeName boolean)]) (ClvFrozen [])] [] [(Binder y) (Binder z)])',
         }, {
             write.flat(dump.write_src(p.src, top.statements[1], {})),
             write.flat(dump.write_src(p.src, region.statements[1], {})),
@@ -609,7 +609,7 @@ describe('syntax.splice', function()
         end
         assert.are.same({
             '(ClvClass false false A [] [] [(ClvField nil x false (ClvTypeName integer)) (ClvField nil y false (ClvTypeName boolean))] '
-                .. '[(ClvFrozen x) (ClvFrozen nil)])',
+                .. '[(ClvFrozen [x]) (ClvFrozen [])])',
             '(ClvClass false false B [] [] [] [])',
             '(Local [] [(Table [])] [(Binder b)])',
             '(LocalFunction (Binder h) (Function [] [] false (Block [(Local [] [(Literal number 1)] [(Binder e)])])))',

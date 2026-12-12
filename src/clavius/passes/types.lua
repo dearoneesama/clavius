@@ -209,7 +209,7 @@ end
 local function freezes_class(st, n)
     for _, d in ipairs(n.frozen) do
         local dn = st.src.nodes[d] --[[@as SrcClvFrozen]]
-        if dn.name == nil then
+        if #dn.names == 0 then
             return true
         end
     end
@@ -238,21 +238,25 @@ local function frozen_fields(st, n, fields)
     --- @type table<string, NodeId>
     local first = {} -- the name, or '' for none, of each `---@frozen` so far
     for _, d in ipairs(n.frozen) do
-        local name = (st.src.nodes[d] --[[@as SrcClvFrozen]]).name
-        if first[name or ''] ~= nil then
-            report(st, 'E-misplaced-directive', d, { 'repeated-frozen' }, { first[name or ''] })
-            ok = false
-        elseif name ~= nil and not named[name] then
-            report(st, 'E-misplaced-directive', d, { 'no-such-field' })
-            ok = false
-        end
-        first[name or ''] = first[name or ''] or d
-        for _, f in ipairs(fields) do
-            if f.name == name and not typetab.is_table(st.tt, f.type) then
-                report(st, 'E-misplaced-directive', d, { 'frozen-value' })
+        local names = (st.src.nodes[d] --[[@as SrcClvFrozen]]).names
+        -- '' stands for the class
+        local keys = #names > 0 and names or { '' }
+        for _, name in ipairs(keys) do
+            if first[name] ~= nil then
+                report(st, 'E-misplaced-directive', d, { 'repeated-frozen' }, { first[name] })
                 ok = false
-            elseif f.name == name then
-                f.frozen = true
+            elseif name ~= '' and not named[name] then
+                report(st, 'E-misplaced-directive', d, { 'no-such-field' })
+                ok = false
+            end
+            first[name] = first[name] or d
+            for _, f in ipairs(fields) do
+                if f.name == name and not typetab.is_table(st.tt, f.type) then
+                    report(st, 'E-misplaced-directive', d, { 'frozen-value' })
+                    ok = false
+                elseif f.name == name then
+                    f.frozen = true
+                end
             end
         end
     end
@@ -424,15 +428,17 @@ local function signature(st, fn, kind)
     end
     -- a function writes a table it is passed, but an integer or boolean is copied
     for _, d in ipairs(arena.directives(st.src, fn, 'ClvMut')) do
-        local name = (st.src.nodes[d] --[[@as SrcClvMut]]).name
-        for _, p in ipairs(fn.params) do
-            local ty = st.out.types[p]
-            if
-                (st.src.nodes[p] --[[@as SrcBinder]]).name == name
-                and ty ~= nil
-                and not typetab.is_table(st.tt, ty)
-            then
-                report(st, 'E-misplaced-directive', d, { 'mut-value' })
+        local mut = st.src.nodes[d] --[[@as SrcClvMut]]
+        for _, name in ipairs(mut.names) do
+            for _, p in ipairs(fn.params) do
+                local ty = st.out.types[p]
+                if
+                    (st.src.nodes[p] --[[@as SrcBinder]]).name == name
+                    and ty ~= nil
+                    and not typetab.is_table(st.tt, ty)
+                then
+                    report(st, 'E-misplaced-directive', d, { 'mut-value' })
+                end
             end
         end
     end
@@ -440,12 +446,14 @@ local function signature(st, fn, kind)
     local places = { unpack(fn.params) }
     places[#places + 1] = r
     for _, d in ipairs(arena.directives(st.src, fn, 'ClvFrozen')) do
-        local name = (st.src.nodes[d] --[[@as SrcClvFrozen]]).name
-        for _, p in ipairs(places) do
-            local pn = st.src.nodes[p] --[[@as SrcBinder|SrcClvReturn]]
-            local ty = st.out.types[p]
-            if st.res.frozen[p] and (pn.name or 'result') == name and ty ~= nil and not typetab.is_table(st.tt, ty) then
-                report(st, 'E-misplaced-directive', d, { 'frozen-value' })
+        local frozen = st.src.nodes[d] --[[@as SrcClvFrozen]]
+        for _, name in ipairs(frozen.names) do
+            for _, p in ipairs(places) do
+                local pn = st.src.nodes[p] --[[@as SrcBinder|SrcClvReturn]]
+                local ty = st.out.types[p]
+                if st.res.frozen[p] and (pn.name or 'result') == name and ty ~= nil and not typetab.is_table(st.tt, ty) then
+                    report(st, 'E-misplaced-directive', d, { 'frozen-value' })
+                end
             end
         end
     end

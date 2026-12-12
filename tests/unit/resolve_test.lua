@@ -342,6 +342,52 @@ describe('resolve', function()
         assert.are.same(want, keys)
     end)
 
+    it('reads each name of a mode list as a tag of its own', function()
+        local c = markers.expect_diags(
+            'resolve',
+            [=[
+            ---@clavius begin
+            ---@class P
+            ---@field x integer
+
+            ---@param a P
+            ---@param b P
+            ---@param c P
+            ---@param d P
+            ---@param e P
+            ---@mut a, b, e
+            ---@mut b
+            --! E-misplaced-directive
+            ---@move c, c
+            --! E-misplaced-directive
+            ---@frozen d, z
+            --! E-misplaced-directive
+            ---@frozen e
+            --! E-misplaced-directive
+            local function f(a, b, c, d, e) end
+            ---@clavius end
+            ]=]
+        )
+        local found = {}
+        for id, n in ipairs(c.src.nodes) do
+            local modes = {}
+            for _, m in ipairs { 'mut', 'move', 'frozen' } do
+                if c.res[m][id] then
+                    modes[#modes + 1] = m
+                end
+            end
+            if #modes > 0 then
+                found[#found + 1] = ('%s %s'):format(n.name, table.concat(modes, ' '))
+            end
+        end
+        assert.are.same({ 'a mut', 'b mut', 'c move', 'd frozen' }, found)
+        local keys = {}
+        for _, d in ipairs(c.diags) do
+            keys[#keys + 1] = d.args[1]
+        end
+        assert.are.same({ 'repeated-mut', 'repeated-move', 'no-such-frozen', 'mut-frozen' }, keys)
+    end)
+
     it('checks `---@frozen` above a `local`, which freezes every name it declares and names none', function()
         local c = markers.expect_diags(
             'resolve',

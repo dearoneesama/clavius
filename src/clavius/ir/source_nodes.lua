@@ -318,20 +318,20 @@
 --- @field tag 'ClvInvariant'
 --- @field cond NodeId an expression node
 
---- `---@mut p`.
+--- `---@mut a, b`.
 --- @class SrcClvMut
 --- @field tag 'ClvMut'
---- @field name string
+--- @field names string[]
 
---- `---@move p`.
+--- `---@move a, b`.
 --- @class SrcClvMove
 --- @field tag 'ClvMove'
---- @field name string
+--- @field names string[]
 
---- `---@frozen p` on a parameter, or `---@frozen` on a class or local declaration.
+--- `---@frozen a, b` on parameters, a value or fields, or `---@frozen` on a class or local declaration.
 --- @class SrcClvFrozen
 --- @field tag 'ClvFrozen'
---- @field name string|nil
+--- @field names string[] empty for a class or local declaration
 
 --- `---@len p n`: the slice parameter `p` holds `n` elements.
 --- @class SrcClvLen
@@ -342,8 +342,7 @@
 --- `---@disjoint a, b`.
 --- @class SrcClvDisjoint
 --- @field tag 'ClvDisjoint'
---- @field first string
---- @field second string
+--- @field names string[]
 
 --- `---@entry`: the host calls the function.
 --- @class SrcClvEntry

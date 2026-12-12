@@ -99,7 +99,7 @@
      [(LocalFunction
         (Binder flip$11)
         (Function
-          [(ClvParam q false (ClvTypeName effects.writes.Q)) (ClvMut q)]
+          [(ClvParam q false (ClvTypeName effects.writes.Q)) (ClvMut [q])]
           [(Binder q$12 :type effects.writes.Q)]
           false
           (Block
@@ -111,7 +111,7 @@
       (LocalFunction
         (Binder g$13)
         (Function
-          [(ClvParam p false (ClvTypeName effects.writes.P)) (ClvMut p)]
+          [(ClvParam p false (ClvTypeName effects.writes.P)) (ClvMut [p])]
           [(Binder p$14 :type effects.writes.P)]
           false
           (Block

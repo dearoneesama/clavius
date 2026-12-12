@@ -73,6 +73,13 @@ local function node_sexp(nodes, specs, id, tables)
                 kids[i] = node_sexp(nodes, specs, kid, tables)
             end
             items[#items + 1] = write.vec(kids)
+        elseif f.shape == 'strs' then
+            local texts = {}
+            local names = v --[[@as string[] ]]
+            for i, text in ipairs(names) do
+                texts[i] = write.sym(text)
+            end
+            items[#items + 1] = write.vec(texts)
         elseif
             (f.shape == 'str' or f.shape == 'opt_str')
             and (

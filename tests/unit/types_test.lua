@@ -408,7 +408,7 @@ describe('types', function()
             ---@field n integer
             ---@field q Q
             ---@field r Q
-            ---@frozen q
+            ---@frozen q, r
 
             ---@class Whole
             ---@frozen
@@ -450,7 +450,7 @@ describe('types', function()
                 found[#found + 1] = ('%s%s %s'):format(desc.name, desc.frozen and '*' or '', table.concat(fields, ' '))
             end
         end
-        assert.are.same({ 'Q on', 'P n q* r', 'Whole* q' }, found)
+        assert.are.same({ 'Q on', 'P n q* r*', 'Whole* q' }, found)
     end)
 
     it('takes `---@frozen` only on a parameter, value or local that holds a table', function()
@@ -464,8 +464,7 @@ describe('types', function()
             ---@param p P
             ---@param n integer
             ---@return integer
-            ---@frozen p
-            ---@frozen n
+            ---@frozen p, n
             --! E-misplaced-directive
             ---@frozen result
             --! E-misplaced-directive
@@ -616,8 +615,7 @@ describe('types', function()
             ---@param p P
             ---@param n integer
             ---@param s thread
-            ---@mut p
-            ---@mut n
+            ---@mut p, n
             --! E-misplaced-directive
             ---@mut s
             ---@post old(p).x <= p.x

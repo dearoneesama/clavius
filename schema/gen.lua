@@ -156,6 +156,7 @@ local function sexpr_shape(ty)
         boolean = 'bool',
         string = 'str',
         ['string?'] = 'opt_str',
+        ['string[]'] = 'strs',
     }
     if shapes[ty] then
         return shapes[ty], nil
@@ -184,7 +185,7 @@ local function sexpr_module(families, node_types)
         '--- How one field of a node is written in an s-expression.',
         '--- @class SexpFieldSpec',
         '--- @field name string',
-        "--- @field shape 'node' | 'opt' | 'list' | 'int' | 'bool' | 'str' | 'opt_str' | 'enum'",
+        "--- @field shape 'node' | 'opt' | 'list' | 'int' | 'bool' | 'str' | 'opt_str' | 'strs' | 'enum'",
         '--- @field values string[]|nil the symbols an `enum` field allows',
         '',
         'local M = {}',

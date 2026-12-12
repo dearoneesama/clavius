@@ -44,6 +44,19 @@ local CLAUSES = {
     closure_invariant = 'ClvClosureInvariant',
 }
 
+--- A tag whose argument is a list of names: its node kind, and the fewest names it takes.
+--- @class NameListTag
+--- @field kind SrcTag
+--- @field least integer
+
+--- @type table<string, NameListTag>
+local NAME_LISTS = {
+    mut = { kind = 'ClvMut', least = 1 },
+    move = { kind = 'ClvMove', least = 1 },
+    frozen = { kind = 'ClvFrozen', least = 0 },
+    disjoint = { kind = 'ClvDisjoint', least = 2 },
+}
+
 --- Raises a grammar error at `s`.
 --- @param s Span
 --- @param key string
@@ -212,22 +225,22 @@ local function decrease(g)
     return { add(g, { tag = 'ClvDecrease', measures = values }) }
 end
 
+--- Reads a list of names, as in `---@mut a, b`, of at least as many as the tag takes.
 --- @param g GrammarState
 --- @mut g
 --- @return NodeId[]
-local function mode(g)
-    local tag = g.d.tag
-    if tag == 'frozen' then
-        local n = typeexpr.peek(g.lx) and name(g.lx, true) or nil
-        finish(g.lx)
-        return { add(g, { tag = 'ClvFrozen', name = n }) }
+local function name_list(g)
+    local tag = NAME_LISTS[g.d.tag]
+    local names = {}
+    if tag.least > 0 or typeexpr.peek(g.lx) then
+        repeat
+            names[#names + 1] = name(g.lx, true)
+            -- a list shorter than the tag takes must go on
+            local more = #names < tag.least and typeexpr.expect(g.lx, ',') or typeexpr.symbol(g.lx, ',')
+        until not more
     end
-    local n = name(g.lx, true)
     finish(g.lx)
-    if tag == 'mut' then
-        return { add(g, { tag = 'ClvMut', name = n }) }
-    end
-    return { add(g, { tag = 'ClvMove', name = n }) }
+    return { add(g, { tag = tag.kind, names = names }) }
 end
 
 --- @param g GrammarState
@@ -238,17 +251,6 @@ local function len(g)
     local length = name(g.lx, true)
     finish(g.lx)
     return { add(g, { tag = 'ClvLen', param = param, length = length }) }
-end
-
---- @param g GrammarState
---- @mut g
---- @return NodeId[]
-local function disjoint(g)
-    local first = name(g.lx, true)
-    typeexpr.expect(g.lx, ',')
-    local second = name(g.lx, true)
-    finish(g.lx)
-    return { add(g, { tag = 'ClvDisjoint', first = first, second = second }) }
 end
 
 --- @param g GrammarState
@@ -520,11 +522,11 @@ local GRAMMARS = {
     proof = none,
     assert = none,
     assume = none,
-    mut = mode,
-    move = mode,
-    frozen = mode,
+    mut = name_list,
+    move = name_list,
+    frozen = name_list,
     len = len,
-    disjoint = disjoint,
+    disjoint = name_list,
     rlimit = rlimit,
     proof_by = proof_by,
     reveal_with_fuel = fuel,

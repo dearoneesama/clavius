@@ -905,18 +905,17 @@ local function visit_function_directives(st, id, scope)
             report(st, 'E-misplaced-directive', d, { 'repeated-param' }, { typed[dn.name] })
         elseif dn.tag == 'ClvParam' then
             typed[dn.name] = d
-        elseif dn.tag == 'ClvMut' and not params[dn.name] then
-            report(st, 'E-misplaced-directive', d, { 'no-such-param' })
-        elseif dn.tag == 'ClvMut' and muts[dn.name] then
-            report(st, 'E-misplaced-directive', d, { 'repeated-mut' }, { muts[dn.name] })
-        elseif dn.tag == 'ClvMut' then
-            muts[dn.name] = d
-        elseif dn.tag == 'ClvMove' and not params[dn.name] then
-            report(st, 'E-misplaced-directive', d, { 'no-such-param' })
-        elseif dn.tag == 'ClvMove' and moves[dn.name] then
-            report(st, 'E-misplaced-directive', d, { 'repeated-move' }, { moves[dn.name] })
-        elseif dn.tag == 'ClvMove' then
-            moves[dn.name] = d
+        elseif dn.tag == 'ClvMut' or dn.tag == 'ClvMove' then
+            local seen = dn.tag == 'ClvMut' and muts or moves
+            for _, name in ipairs(dn.names) do
+                if not params[name] then
+                    report(st, 'E-misplaced-directive', d, { 'no-such-param' })
+                elseif seen[name] then
+                    report(st, 'E-misplaced-directive', d, { dn.tag == 'ClvMut' and 'repeated-mut' or 'repeated-move' }, { seen[name] })
+                else
+                    seen[name] = d
+                end
+            end
         elseif dn.tag == 'ClvFrozen' then
             frozens[#frozens + 1] = d
         elseif dn.tag == 'ClvReturn' then
@@ -950,15 +949,18 @@ local function visit_function_directives(st, id, scope)
     --- @type table<string, NodeId>
     local frozen = {} -- parameter or value name -> its first `---@frozen`
     for _, d in ipairs(frozens) do
-        local name = (st.src.nodes[d] --[[@as SrcClvFrozen]]).name
-        if name == nil then
+        local names = (st.src.nodes[d] --[[@as SrcClvFrozen]]).names
+        if #names == 0 then
             report(st, 'E-misplaced-directive', d, { 'frozen-unnamed' })
-        elseif not params[name] and name ~= value_name then
-            report(st, 'E-misplaced-directive', d, { 'no-such-frozen' })
-        elseif frozen[name] then
-            report(st, 'E-misplaced-directive', d, { 'repeated-frozen' }, { frozen[name] })
-        else
-            frozen[name] = d
+        end
+        for _, name in ipairs(names) do
+            if not params[name] and name ~= value_name then
+                report(st, 'E-misplaced-directive', d, { 'no-such-frozen' })
+            elseif frozen[name] then
+                report(st, 'E-misplaced-directive', d, { 'repeated-frozen' }, { frozen[name] })
+            else
+                frozen[name] = d
+            end
         end
     end
     if r ~= nil and frozen[value_name] then
@@ -1001,7 +1003,7 @@ local function visit_local_directives(st, n)
         local dn = st.src.nodes[d]
         if dn.tag ~= 'ClvFrozen' then -- luacheck: ignore 542
             -- a `---@type`, which `types` reads
-        elseif dn.name ~= nil then
+        elseif #dn.names > 0 then
             report(st, 'E-misplaced-directive', d, { 'frozen-local-name' })
         elseif first ~= nil then
             report(st, 'E-misplaced-directive', d, { 'repeated-frozen' }, { first })
