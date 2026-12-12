@@ -40,7 +40,6 @@ local write = require 'clavius.sexpr.write'
 --- @field src SrcArena
 --- @field root NodeId
 --- @field metas MetaRoot[] the parsed `---@meta` files
---- @field use_stdlib boolean whether the run has the shipped specs
 --- @field typetab TypeTab the run's types
 --- @field core CoreArena the core program's nodes: the declarations of the run's types, then the units
 --- @field index NodeIndex|nil
@@ -134,7 +133,7 @@ end
 --- @param c CompilerContext
 --- @return Diag[]
 local function run_resolve(c)
-    local res, diags = resolve.run(c.src, c.root, c.iface, c.use_stdlib)
+    local res, diags = resolve.run(c.src, c.root, c.iface)
     c.res = res
     return diags
 end
@@ -295,7 +294,6 @@ function M.run_until(stage, text, file, metas, name, load_stdlib)
         src = { nodes = {}, spans = {} },
         root = 0,
         metas = {},
-        use_stdlib = load_stdlib == true,
         typetab = typetab.new(),
         core = { nodes = {}, spans = {} },
         stage = '',

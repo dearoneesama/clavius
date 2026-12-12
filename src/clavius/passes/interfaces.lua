@@ -21,6 +21,7 @@ local types = require 'clavius.passes.types'
 --- @class Interface
 --- @field functions table<string, NodeId> the Function node of each declared name, such as `math.min`
 --- @field kinds table<NodeId, MetaKind> the kind of file that declares each Function
+--- @field builtins table<string, boolean> the built-in functions that a file declares, which Clavius encodes itself
 --- @field res Resolution the resolution of the `---@meta` files: their parameters and contracts
 --- @field typeinfo TypeInfo the types of their parameters, values and contract clauses
 --- @field classes NodeId[] the ClvClass nodes that they declare, in order
@@ -47,18 +48,20 @@ local function definition(src, id)
 end
 
 --- Adds the functions that a `---@meta` file declares to `functions` and `kinds`, and their Function nodes
---- to `fns`.
+--- to `fns`. A built-in function only goes into `builtins`.
 --- @param src SrcArena
 --- @param m MetaRoot
 --- @param functions table<string, NodeId>
 --- @param kinds table<NodeId, MetaKind>
+--- @param builtins table<string, boolean>
 --- @param fns NodeId[]
 --- @param diags Diag[]
 --- @mut functions
 --- @mut kinds
+--- @mut builtins
 --- @mut fns
 --- @mut diags
-local function declare(src, m, functions, kinds, fns, diags)
+local function declare(src, m, functions, kinds, builtins, fns, diags)
     local block = src.nodes[m.root] --[[@as SrcBlock]]
     for _, id in ipairs(block.statements) do
         local n = src.nodes[id]
@@ -73,6 +76,8 @@ local function declare(src, m, functions, kinds, fns, diags)
         elseif name ~= nil and m.kind == 'extern' and support.global_use(assert(base), name) ~= 'global' then
             -- a host function can't stand in for a library function, a banned one or `assert`
             diags[#diags + 1] = diag.at_node('E-misplaced-directive', id, { 'library-name' })
+        elseif name ~= nil and support.TABLE_FUNCTIONS[name] then
+            builtins[name] = true
         elseif name ~= nil and functions[name] ~= nil then
             diags[#diags + 1] = diag.at_node('E-misplaced-directive', id, { 'repeated-declaration' })
         elseif name ~= nil then
@@ -95,10 +100,11 @@ end
 function M.run(src, metas, tt)
     local functions = {}
     local kinds = {}
+    local builtins = {}
     local fns = {}
     local diags = {}
     for _, m in ipairs(metas) do
-        declare(src, m, functions, kinds, fns, diags)
+        declare(src, m, functions, kinds, builtins, fns, diags)
     end
     if #diags > 0 then
         return nil, diags
@@ -116,7 +122,7 @@ function M.run(src, metas, tt)
     if #type_diags > 0 then
         return nil, type_diags
     end
-    return { functions = functions, kinds = kinds, res = res, typeinfo = typeinfo, classes = classes }, {}
+    return { functions = functions, kinds = kinds, builtins = builtins, res = res, typeinfo = typeinfo, classes = classes }, {}
 end
 
 return M

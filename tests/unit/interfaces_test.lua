@@ -30,6 +30,15 @@ describe('interfaces', function()
         assert.are.equal(typetab.INT53, iface.typeinfo.types[n.params[1]])
     end)
 
+    it('keeps only the names of the built-in `table` functions that the shipped specs declare, once per form', function()
+        local c = driver.run_until('interfaces', 'local x = 1', 1, nil, nil, true)
+        assert.are.same({}, c.diags)
+        local iface = assert(c.iface)
+        assert.are.same({ ['table.insert'] = true, ['table.remove'] = true, ['table.maxn'] = true }, iface.builtins)
+        assert.is_nil(iface.functions['table.insert'])
+        assert.is_not_nil(iface.functions['table.sort'])
+    end)
+
     it("needs `---@extern` on the project's functions, and only a spec's directives", function()
         markers.expect_diags(
             'interfaces',

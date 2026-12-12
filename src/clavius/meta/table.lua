@@ -14,7 +14,6 @@
 ---@post forall(function(i, j) return implies(1 <= i and i < j and j <= #list, list[i] <= list[j]) end)
 function table.sort(list) end
 
---[[@builtin
 ---
 ---Inserts `value` at the end of `list`.
 ---
@@ -83,4 +82,3 @@ function table.remove(list, pos) end
 ---@nodiscard
 ---@post result == #list
 function table.maxn(list) end
-]]

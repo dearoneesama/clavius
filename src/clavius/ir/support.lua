@@ -100,7 +100,7 @@ M.CALLS = { assert = true, assume = true, error = true }
 --- @field max integer
 
 --- The `table` functions that exec code may call and that Clavius encodes itself for now, since their specs
---- take Seqs of any element type. A run has them only with the shipped specs.
+--- take Seqs of any element type. A run has those that the shipped specs declare.
 --- @type table<string, FunctionArityLimit>
 M.TABLE_FUNCTIONS = {
     ['table.insert'] = { min = 2, max = 3 },
