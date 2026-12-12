@@ -76,7 +76,10 @@ local MAYBE_FUNCTION_TAGS = { decrease = true, frozen = true, extern = true, clo
 local LOOP_TAGS = { invariant = true, decrease = true }
 
 -- tags that annotate the `local` declaration below them
-local LOCAL_TAGS = { type = true }
+local LOCAL_TAGS = { type = true, frozen = true }
+
+-- tags of the lines of a class block, below its `---@class`
+local CLASS_TAGS = { field = true, frozen = true }
 
 -- tags of ghost code, which is unmasked in marked code unless it is ghost code already
 local GHOST_TAGS = { ghost = true, proof = true, assert = true, assume = true }
@@ -239,8 +242,8 @@ local function apart(cur, a, b)
     return cur.text:sub(a.span.finish + 1, b.span.start - 1):find '\n[ \t\r]*\n' ~= nil
 end
 
---- Parses `list[first]`, a `---@class`, with the `---@field`s `list[first + 1]` to `list[last]` into a
---- ClvClass node, and adds it to the classes of the top level.
+--- Parses `list[first]`, a `---@class`, with the `---@field`s and `---@frozen`s `list[first + 1]`
+--- to `list[last]` into a ClvClass node, and adds it to the classes of the top level.
 --- @param cur SpliceCursor
 --- @param list Directive[]
 --- @param first integer
@@ -248,10 +251,12 @@ end
 --- @mut cur
 local function read_class(cur, list, first, last)
     local fields = {}
+    local frozen = {}
     for i = first + 1, last do
         local nodes, diags = directive.parse(cur.src, list[i], cur.code_parser)
         for _, id in ipairs(nodes) do
-            fields[#fields + 1] = id
+            local into = cur.src.nodes[id].tag == 'ClvFrozen' and frozen or fields
+            into[#into + 1] = id
         end
         for _, e in ipairs(diags) do
             cur.diags[#cur.diags + 1] = e
@@ -262,6 +267,7 @@ local function read_class(cur, list, first, last)
         -- the fields were parsed first, so they come before the class in the arena
         local class = cur.src.nodes[id] --[[@as SrcClvClass]]
         class.fields = fields
+        class.frozen = frozen
         cur.classes[#cur.classes + 1] = id
     end
     for _, e in ipairs(diags) do
@@ -269,11 +275,12 @@ local function read_class(cur, list, first, last)
     end
 end
 
---- Takes the classes out of `list`, each a `---@class` with the `---@field`s right below it, and returns
---- the other directives. A class at the top level is read, unless it sits right above a statement in
---- marked code, where LuaLS would give the statement its type. Any other class, and a field with no
---- class above it, is reported in marked code and is LuaLS's elsewhere. A `---@meta` file reports none:
---- it reads each class that stands alone at its top level, and leaves the others to LuaLS.
+--- Takes the classes out of `list`, each a `---@class` with the `---@field`s and `---@frozen`s
+--- right below it, and returns the other directives. A class at the top level is read, unless it
+--- sits right above a statement in marked code, where LuaLS would give the statement its type. Any
+--- other class, and a field with no class above it, is reported in marked code and is LuaLS's
+--- elsewhere. A `---@meta` file reports none: it reads each class that stands alone at its top
+--- level, and leaves the others to LuaLS.
 --- @param cur SpliceCursor
 --- @param list Directive[]
 --- @param active boolean whether `list` is read: in marked code, or above a marked function
@@ -290,7 +297,7 @@ local function take_out_classes(cur, list, active, top, above)
         local d = list[i]
         local last = i
         if d.tag == 'class' then
-            while last < #list and list[last + 1].tag == 'field' and not apart(cur, list[last], list[last + 1]) do
+            while last < #list and CLASS_TAGS[list[last + 1].tag] and not apart(cur, list[last], list[last + 1]) do
                 last = last + 1
             end
             -- the top level of a spec or lemma block is ghost code, which declares only functions

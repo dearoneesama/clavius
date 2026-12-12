@@ -16,16 +16,19 @@
 --- @field tag 'scalar'
 --- @field name 'int53' | 'Int' | 'Nat' | 'boolean'
 
---- A class's type: a record of named fields.
+--- A class's type: a record of named fields. Every value of a frozen class is frozen, and so is
+--- every value in a frozen field.
 --- @class TypeStruct
 --- @field tag 'struct'
 --- @field name string the class's name
 --- @field class NodeId its ClvClass
 --- @field fields TypeField[] in declaration order
+--- @field frozen boolean whether the class is `---@frozen`
 
 --- @class TypeField
 --- @field name string
 --- @field type TypeId
+--- @field frozen boolean whether the class names it in a `---@frozen`
 
 --- A Seq's type: a dense array of elements of one type, indexed from 1.
 --- @class TypeSeq
@@ -44,6 +47,7 @@
 --- @field node NodeId the ClvClass, or the type expression or literal that first named it
 --- @field feature string|nil for a class, why it is opaque
 --- @field at NodeId|nil for a class, the node that has that feature
+--- @field frozen boolean whether it is a `---@frozen` class
 
 --- @alias TypeDesc TypeScalar | TypeStruct | TypeSeq | TypeOpaque
 
@@ -213,20 +217,31 @@ end
 --- @mut tt
 --- @return TypeId
 function M.opaque(tt, name, node)
-    return M.intern(tt, { tag = 'opaque', name = name, node = node })
+    return M.intern(tt, { tag = 'opaque', name = name, node = node, frozen = false })
 end
 
 --- Returns the opaque type of the class `class`, named `name`, adding it to the table the first time with
---- the `feature` of the node `at` that makes it opaque.
+--- the `feature` of the node `at` that makes it opaque, and whether the class is `frozen`.
 --- @param tt TypeTab
 --- @param class NodeId
 --- @param name string
 --- @param feature string
 --- @param at NodeId
+--- @param frozen boolean
 --- @mut tt
 --- @return TypeId
-function M.opaque_class(tt, class, name, feature, at)
-    return M.intern(tt, { tag = 'opaque', name = name, class = class, node = class, feature = feature, at = at })
+function M.opaque_class(tt, class, name, feature, at, frozen)
+    local desc = { tag = 'opaque', name = name, class = class, node = class, feature = feature, at = at, frozen = frozen }
+    return M.intern(tt, desc)
+end
+
+--- Returns whether every value of a type is frozen: whether it is a `---@frozen` class's.
+--- @param tt TypeTab
+--- @param id TypeId
+--- @return boolean
+function M.is_frozen(tt, id)
+    local desc = tt.types[id]
+    return (desc.tag == 'struct' or desc.tag == 'opaque') and desc.frozen == true
 end
 
 --- Returns the element type of a Seq's type.

@@ -286,6 +286,89 @@ describe('resolve', function()
         )
     end)
 
+    it('checks `---@frozen` above a function: once for a parameter or the value, never with another mode', function()
+        local c = markers.expect_diags(
+            'resolve',
+            [=[
+            ---@clavius begin
+            ---@class P
+            ---@field x integer
+
+            ---@param a P
+            ---@param b P
+            ---@param c P
+            ---@return P
+            ---@frozen a
+            ---@frozen
+            --! E-misplaced-directive
+            ---@frozen z
+            --! E-misplaced-directive
+            ---@frozen a
+            --! E-misplaced-directive
+            ---@mut b
+            ---@frozen b
+            --! E-misplaced-directive
+            ---@move c
+            ---@frozen c
+            --! E-misplaced-directive
+            ---@frozen result
+            local function f(a, b, c) return a end
+
+            ---@param a P
+            ---@return P out
+            ---@frozen out
+            local function g(a) return a end
+
+            ---@param a P
+            ---@return P
+            ---@frozen out
+            --! E-misplaced-directive
+            local function h(a) return a end
+            ---@clavius end
+            ]=]
+        )
+        local found = {}
+        for id, n in ipairs(c.src.nodes) do
+            if c.res.frozen[id] then
+                found[#found + 1] = ('%s %s'):format(n.tag, n.name or 'result')
+            end
+        end
+        assert.are.same({ 'ClvReturn result', 'Binder a', 'ClvReturn out' }, found)
+        local keys = {}
+        for _, d in ipairs(c.diags) do
+            keys[#keys + 1] = d.args[1]
+        end
+        local want = { 'frozen-unnamed', 'no-such-frozen', 'repeated-frozen', 'mut-frozen', 'move-frozen', 'no-such-frozen' }
+        assert.are.same(want, keys)
+    end)
+
+    it('checks `---@frozen` above a `local`, which freezes every name it declares and names none', function()
+        local c = markers.expect_diags(
+            'resolve',
+            [=[
+            ---@clavius begin
+            ---@frozen
+            local a, b = 1, 2
+            ---@frozen c
+            --! E-misplaced-directive
+            local c = 1
+            ---@frozen
+            ---@frozen
+            --! E-misplaced-directive
+            local d = 1
+            local e = 1
+            ---@clavius end
+            ]=]
+        )
+        local found = {}
+        for id, n in ipairs(c.src.nodes) do
+            if c.res.frozen[id] then
+                found[#found + 1] = n.name
+            end
+        end
+        assert.are.same({ 'a', 'b', 'd' }, found)
+    end)
+
     it('checks `---@mut`, and lets `old` take a `---@mut` parameter in a `---@post` or an invariant', function()
         markers.expect_diags(
             'resolve',
@@ -371,7 +454,7 @@ describe('resolve', function()
             --! E-misplaced-directive
             ---@return integer x
             --! E-misplaced-directive
-            ---@frozen x
+            ---@entry
             --! E-unsupported-directive
             local function f(x) return x end
             ---@clavius

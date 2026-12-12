@@ -31,7 +31,7 @@ local NODES = {
         tag = 'Local',
         doc = '`local names = values`. The values come first, because they are evaluated before the names are bound.',
         fields = {
-            { 'directives', 'node[]', 'the ClvType directive above it' },
+            { 'directives', 'node[]', 'the ClvType and ClvFrozen directives above it' },
             { 'values', 'node[]', 'expression nodes' },
             { 'names', 'node[]', 'Binder nodes' },
         },
@@ -256,6 +256,7 @@ local NODES = {
             { 'generics', 'node[]', 'ClvTypeGeneric nodes' },
             { 'parents', 'node[]', 'type nodes' },
             { 'fields', 'node[]', 'the ClvField nodes of the `---@field` lines below it' },
+            { 'frozen', 'node[]', 'the ClvFrozen nodes of the `---@frozen` lines among those' },
         },
     },
     {

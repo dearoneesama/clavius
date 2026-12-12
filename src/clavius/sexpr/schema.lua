@@ -264,6 +264,7 @@ M.source = {
         { name = 'generics', shape = 'list' },
         { name = 'parents', shape = 'list' },
         { name = 'fields', shape = 'list' },
+        { name = 'frozen', shape = 'list' },
     },
     ClvField = {
         { name = 'key', shape = 'opt' },

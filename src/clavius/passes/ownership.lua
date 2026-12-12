@@ -26,9 +26,30 @@
 -- The body of `for i, v in ipairs(t)` neither replaces nor resizes `t`, nor replaces a table above it,
 -- and a table `v` is an alias of `t[i]` for one iteration.
 --
+-- A frozen table is never written, so it may be at many places, and storing it moves nothing. Every
+-- table reached through a `---@frozen` local, parameter, field or function value is frozen, and so is
+-- every value of a `---@frozen` class. A frozen table goes only to a place that holds frozen tables,
+-- and an owned table that goes there moves in and is frozen from then on:
+--
+--   ---@class B
+--   ---@field src S
+--   ---@field n integer
+--   ---@frozen src
+--
+--   ---@param src S
+--   ---@param b B
+--   ---@frozen src
+--   ---@mut b
+--   local function g(src, b)
+--       b.src = src       -- shares `src`
+--       b.src.x = 1       -- rejected: writes a frozen table
+--       b.n = 1
+--   end
+--
 -- Two paths through Seqs name one place when their indices are equal, which only the solver can decide.
 -- Where a rule needs two such paths apart, it leaves a pending obligation that some pair of indices differs.
 
+local arena = require 'clavius.ir.arena'
 local diag = require 'clavius.ir.diag'
 local source_nodes = require 'clavius.ir.source_nodes'
 local support = require 'clavius.ir.support'
@@ -91,6 +112,8 @@ local typetab = require 'clavius.ir.typetab'
 --- @field live Liveness
 --- @field aliased NodeId[] the Binders of the aliases, in node order
 --- @field moves TableMove[] the tables that exec code moves
+--- @field frozen_tables table<NodeId, boolean> the constructors whose tables go to frozen places
+--- @field frozen_elems table<NodeId, boolean> the elements of `ipairs` loops over frozen temporaries
 --- @field out Ownership
 --- @field diags Diag[]
 
@@ -304,6 +327,139 @@ local function value_of(st, id)
     return { path = path, param = param, mut = mut }
 end
 
+--- Returns whether a place in a table of type `ty` holds only frozen tables: any place in a value
+--- of a frozen class, an element of a Seq of one, or a field that is frozen or of a frozen class.
+--- @param st OwnershipState
+--- @param ty TypeId
+--- @param name string|nil the field's name, or nil for an element.
+--- @return boolean
+local function frozen_slot(st, ty, name)
+    if typetab.is_frozen(st.tt, ty) then
+        return true
+    elseif name == nil then
+        return typetab.is_seq(st.tt, ty) and typetab.is_frozen(st.tt, typetab.elem(st.tt, ty))
+    end
+    local field = typetab.field(st.tt, ty, name)
+    return field ~= nil and (field.frozen or typetab.is_frozen(st.tt, field.type))
+end
+
+--- Returns whether the local or parameter `binder` holds only frozen tables: it is `---@frozen`, of
+--- a frozen class, or the element of an `ipairs` loop over a frozen temporary.
+--- @param st OwnershipState
+--- @param binder NodeId
+--- @return boolean
+local function frozen_binder(st, binder)
+    local ty = st.typeinfo.types[binder]
+    local frozen = st.res.frozen[binder] or st.frozen_elems[binder]
+    return frozen == true or (ty ~= nil and typetab.is_frozen(st.tt, ty))
+end
+
+--- Returns whether the table at `path` is frozen: its root holds only frozen tables, or a frozen
+--- field or a value of a frozen class is on the way to it.
+--- @param st OwnershipState
+--- @param path FieldPath
+--- @return boolean
+local function frozen_path(st, path)
+    local ty = st.typeinfo.types[path.root]
+    if frozen_binder(st, path.root) then
+        return true
+    end
+    for _, step in ipairs(path.steps) do
+        local field = (ty ~= nil and type(step) == 'string') and typetab.field(st.tt, ty, step) or nil
+        if field ~= nil and field.frozen then
+            return true
+        elseif field ~= nil then
+            ty = field.type
+        elseif ty ~= nil and typetab.is_seq(st.tt, ty) then
+            ty = typetab.elem(st.tt, ty)
+        else
+            return false
+        end
+        if typetab.is_frozen(st.tt, ty) then
+            return true
+        end
+    end
+    return false
+end
+
+--- Returns whether the table value `id` is frozen: one at a frozen path, a value of a frozen class,
+--- the value of a call whose callee's value is `---@frozen`, or a table in a frozen one.
+--- @param st OwnershipState
+--- @param id NodeId
+--- @decrease id
+--- @return boolean
+local function frozen_value(st, id)
+    local n = st.src.nodes[id]
+    local path = M.path_of(st, id)
+    local ty = st.typeinfo.types[id]
+    local op = st.typeinfo.ops[id]
+    if path ~= nil then
+        return frozen_path(st, path)
+    elseif ty ~= nil and typetab.is_frozen(st.tt, ty) then
+        return true
+    elseif n.tag == 'Paren' then
+        return frozen_value(st, n.expr)
+    elseif n.tag == 'Index' then
+        -- in a table at no path, such as a call's value
+        local key = st.src.nodes[n.key]
+        local name = (key.tag == 'Literal' and key.kind == 'string') and key.text or nil
+        local obj = st.typeinfo.types[n.obj]
+        return frozen_value(st, n.obj) or (obj ~= nil and frozen_slot(st, obj, name))
+    elseif n.tag == 'Call' and op ~= nil and op.op == 'call' then
+        local fn = st.src.nodes[assert(op.callee)] --[[@as SrcFunction]]
+        local r = arena.directives(st.src, fn, 'ClvReturn')[1]
+        return r ~= nil and st.res.frozen[r] == true
+    end
+    return false
+end
+
+--- Forward declaration.
+local frozen_item
+
+--- Returns whether the table that the constructor `id` builds goes to a place that holds frozen
+--- tables, or into one that does: everything in it is frozen then.
+--- @param st OwnershipState
+--- @param id NodeId
+--- @return boolean
+local function frozen_built(st, id)
+    local up = st.idx.parent[id]
+    if st.frozen_tables[id] then
+        return true
+    elseif st.src.nodes[up].tag == 'Paren' then
+        return frozen_built(st, up)
+    elseif st.src.nodes[up].tag == 'TableField' then
+        return frozen_item(st, up)
+    end
+    return false
+end
+
+--- Returns whether the item `id` of a table constructor goes to a place that holds frozen tables.
+--- @param st OwnershipState
+--- @param id NodeId
+--- @return boolean
+function frozen_item(st, id)
+    local n = st.src.nodes[id] --[[@as SrcTableField]]
+    local key = n.key and st.src.nodes[n.key]
+    local name = (key and key.tag == 'Literal' and key.kind == 'string') and key.text or nil
+    local within = st.idx.parent[id]
+    local ty = st.typeinfo.types[within]
+    -- either the slot is frozen, or the whole constructor is bound for a frozen place
+    return (ty ~= nil and frozen_slot(st, ty, name)) or frozen_built(st, within)
+end
+
+--- Returns the ClvReturn of the function that the `return` `id` is in.
+--- @param st OwnershipState
+--- @param id NodeId
+--- @return NodeId
+local function returned_to(st, id)
+    local up = st.idx.parent[id]
+    while st.src.nodes[up].tag ~= 'Function' do
+        up = st.idx.parent[up]
+    end
+    local fn = st.src.nodes[up] --[[@as SrcFunction]]
+    return assert(arena.directives(st.src, fn, 'ClvReturn')[1], 'ownership: a value returned from a function without one')
+end
+
 --- Returns the node whose liveness covers `id`: the statement it is in, or the condition or bound of a
 --- loop or `if`.
 --- @param st OwnershipState
@@ -372,6 +528,31 @@ end
 local function add_move(st, id, returned)
     if is_table(st, id) then
         st.moves[#st.moves + 1] = { node = id, root = live_root(st, id), returned = returned }
+    end
+end
+
+--- Checks a value that exec code stores in a place, returns or passes to a `---@move` parameter. A
+--- frozen table goes only to a place that holds frozen tables, and stays where it was. Any other table
+--- moves.
+--- @param st OwnershipState
+--- @param id NodeId the value
+--- @param frozen boolean whether the place holds frozen tables
+--- @param returned boolean
+--- @mut st
+local function store(st, id, frozen, returned)
+    local built = id
+    while st.src.nodes[built].tag == 'Paren' do
+        built = (st.src.nodes[built] --[[@as SrcParen]]).expr
+    end
+    if frozen and st.src.nodes[built].tag == 'Table' then
+        st.frozen_tables[built] = true
+    end
+    if not is_table(st, id) then
+        return
+    elseif not frozen_value(st, id) then
+        add_move(st, id, returned)
+    elseif not frozen then
+        report(st, 'E-ownership', id, 'frozen-store')
     end
 end
 
@@ -706,16 +887,25 @@ local function check_set(st, id)
         local target = value_of(st, t)
         local v = n.values[i]
         local decl = st.src.nodes[t].tag == 'Id' and st.res.decl[t] or nil
+        local index = st.src.nodes[t].tag == 'Index' and st.src.nodes[t] --[[@as SrcIndex]] or nil
+        -- the table written into: replacing a frozen field writes its holder
+        local within = index and M.path_of(st, index.obj)
         if decl ~= nil and st.out.aliases[decl] ~= nil then
             -- the alias's path at a later use would depend on which assignment reached it
             report(st, 'E-ownership', t, 'alias-assign')
-        elseif st.src.nodes[t].tag == 'Index' and target.param and not target.mut then
+        elseif within ~= nil and frozen_path(st, within) then
+            report(st, 'E-ownership', t, 'frozen-write')
+        elseif index ~= nil and target.param and not target.mut then
             report(st, 'E-ownership', t, 'borrowed-write')
         elseif is_table(st, t) and target.param and #assert(target.path).steps == 0 then
             -- the caller's table would stay as it was, while the function's model of it changed
             report(st, 'E-ownership', t, 'param-assign')
+        elseif v ~= nil and index ~= nil then
+            local key = st.src.nodes[index.key]
+            local name = key.tag == 'Literal' and key.kind == 'string' and key.text or nil
+            store(st, v, frozen_slot(st, st.typeinfo.types[index.obj], name), false)
         elseif v ~= nil then
-            add_move(st, v, false)
+            store(st, v, frozen_binder(st, assert(decl)), false)
         end
         if decl == nil or st.out.aliases[decl] == nil then
             check_alias_writes(st, id, t)
@@ -732,9 +922,26 @@ local function find_aliases(st, id)
     local n = st.src.nodes[id] --[[@as SrcLocal]]
     for i, v in ipairs(n.values) do
         local path = is_table(st, v) and M.path_of(st, v) or nil
-        if path ~= nil and n.names[i] ~= nil then
+        -- a frozen local holds its own table, which is never written
+        if path ~= nil and n.names[i] ~= nil and not st.res.frozen[n.names[i]] then
             st.out.aliases[n.names[i]] = path
             st.aliased[#st.aliased + 1] = n.names[i]
+        end
+    end
+end
+
+--- Checks the values of a `local` that aren't aliases: a frozen local takes a frozen table, or an
+--- owned one that moves in, and another local takes a frozen table only when it is of a frozen
+--- class.
+--- @param st OwnershipState
+--- @param id NodeId
+--- @mut st
+local function check_local(st, id)
+    local n = st.src.nodes[id] --[[@as SrcLocal]]
+    for i, v in ipairs(n.values) do
+        local b = n.names[i]
+        if b ~= nil and (st.res.frozen[b] or M.path_of(st, v) == nil) then
+            store(st, v, frozen_binder(st, b), false)
         end
     end
 end
@@ -746,12 +953,16 @@ end
 --- @mut st
 local function find_iterated(st, id)
     local n = st.src.nodes[id] --[[@as SrcForin]]
-    local path = M.path_of(st, assert(st.res.ipairs[id]))
+    local source = assert(st.res.ipairs[id])
+    local path = M.path_of(st, source)
+    local v = n.names[2]
+    if path == nil and v ~= nil and is_table(st, v) and frozen_value(st, source) then
+        st.frozen_elems[v] = true
+    end
     if path == nil then
         return
     end
     st.out.iterated[id] = path
-    local v = n.names[2]
     if v ~= nil and is_table(st, v) then
         local steps = { unpack(path.steps) }
         steps[#steps + 1] = n.names[1]
@@ -811,6 +1022,9 @@ local function check_table_call(st, id, name)
     if v.path == nil then
         report(st, 'E-ownership', a, 'mut-arg')
         return
+    elseif frozen_path(st, v.path) then
+        report(st, 'E-ownership', a, 'frozen-write')
+        return
     elseif v.param and not v.mut then
         report(st, 'E-ownership', a, 'borrowed-write')
         return
@@ -820,8 +1034,9 @@ local function check_table_call(st, id, name)
     keep_iterated(st, a, seq, id, 'iterated-call', 'iterated-call')
     local inserted = name == 'table.insert' and n.args[#n.args] or nil
     if inserted ~= nil then
-        add_move(st, inserted, false)
-        local into = is_table(st, inserted) and M.path_of(st, inserted) or nil
+        store(st, inserted, frozen_slot(st, st.typeinfo.types[a], nil), false)
+        -- a frozen element isn't written, wherever it is
+        local into = (is_table(st, inserted) and not frozen_value(st, inserted)) and M.path_of(st, inserted) or nil
         if into ~= nil then
             clash(st, overlap_pairs(st, seq, into, true), inserted, 'call-overlap', a, id)
         end
@@ -830,7 +1045,8 @@ local function check_table_call(st, id, name)
 end
 
 --- Checks a call's arguments: each one of a `---@mut` parameter is a place that the caller may write,
---- and shares no table with another argument.
+--- and shares no table with another argument but a frozen one. One of a `---@frozen` parameter is a
+--- frozen table or a new one, which nothing else holds.
 --- @param st OwnershipState
 --- @param id NodeId
 --- @mut st
@@ -841,17 +1057,29 @@ local function check_call(st, id)
     local paths = {}
     --- @type boolean[]
     local muts = {}
+    --- @type boolean[]
+    local frozen = {}
     for i, a in ipairs(n.args) do
-        local _, mut = param_mode(st, fn.params[i])
+        local p = fn.params[i]
+        local _, mut = param_mode(st, p)
         local v = value_of(st, a)
         -- a moved argument is the callee's, so nothing else of the call may share it either
-        muts[i] = mut or st.res.move[fn.params[i]] == true
+        muts[i] = mut or st.res.move[p] == true
         paths[i] = is_table(st, a) and v.path or false
-        if st.res.move[fn.params[i]] then
-            add_move(st, a, false)
+        frozen[i] = is_table(st, a) and frozen_value(st, a)
+        if st.res.move[p] then
+            store(st, a, frozen_binder(st, p), false)
+        elseif st.res.frozen[p] and v.path == nil then
+            -- a new table is frozen from here on
+            store(st, a, true, false)
         end
-        if mut and v.path == nil then
+        if st.res.frozen[p] and v.path ~= nil and not frozen[i] then
+            -- the callee may keep it, while the caller still writes it
+            report(st, 'E-ownership', a, 'frozen-arg')
+        elseif mut and v.path == nil then
             report(st, 'E-ownership', a, 'mut-arg')
+        elseif mut and frozen_path(st, assert(v.path)) then
+            report(st, 'E-ownership', a, 'frozen-write')
         elseif mut and v.param and not v.mut then
             report(st, 'E-ownership', a, 'borrowed-write')
         elseif mut then
@@ -865,7 +1093,8 @@ local function check_call(st, id)
     for j, b in ipairs(paths) do
         for i = 1, j - 1 do
             local a = paths[i]
-            local pairs = ((muts[i] or muts[j]) and a and b) and overlap_pairs(st, a, b, true) or nil
+            local apart = frozen[i] or frozen[j]
+            local pairs = ((muts[i] or muts[j]) and a and b and not apart) and overlap_pairs(st, a, b, true) or nil
             if clash(st, pairs, n.args[j], 'call-overlap', n.args[i], id) then
                 break
             end
@@ -882,7 +1111,10 @@ end
 local function check_eq(st, id, n)
     local l = value_of(st, n.lhs)
     local r = value_of(st, n.rhs)
-    if l.path == nil or r.path == nil then
+    if frozen_value(st, n.lhs) or frozen_value(st, n.rhs) then
+        -- one may be at many paths
+        report(st, 'E-ownership', id, 'frozen-eq')
+    elseif l.path == nil or r.path == nil then
         st.out.same[id] = false
     elseif l.path.root == r.path.root then
         -- one table when every pair of indices is equal
@@ -920,6 +1152,8 @@ function M.run(src, idx, res, typeinfo, tt, live)
         live = live,
         aliased = {},
         moves = {},
+        frozen_tables = {},
+        frozen_elems = {},
         out = { paths = {}, aliases = {}, same = {}, pending_at = {}, iterated = {} },
         diags = {},
     }
@@ -932,6 +1166,11 @@ function M.run(src, idx, res, typeinfo, tt, live)
     for _, id in ipairs(idx.by_tag.Forin or {}) do
         if is_exec(st, id) then
             find_iterated(st, id)
+        end
+    end
+    for _, id in ipairs(idx.by_tag.Local or {}) do
+        if is_exec(st, id) then
+            check_local(st, id)
         end
     end
     for _, id in ipairs(idx.by_tag.Set or {}) do
@@ -953,16 +1192,17 @@ function M.run(src, idx, res, typeinfo, tt, live)
             check_table_call(st, id, res.table_calls[id])
         end
     end
-    for _, id in ipairs(idx.by_tag.TableField or {}) do -- constructor fields
-        local n = src.nodes[id] --[[@as SrcTableField]]
-        if is_exec(st, id) then
-            add_move(st, n.value, false)
-        end
-    end
     for _, id in ipairs(idx.by_tag.Return or {}) do
         local v = (src.nodes[id] --[[@as SrcReturn]]).values[1]
         if is_exec(st, id) and v ~= nil then
-            add_move(st, v, true)
+            store(st, v, frozen_binder(st, returned_to(st, id)), true)
+        end
+    end
+    -- after every other store, which says which constructors build frozen tables
+    for _, id in ipairs(idx.by_tag.TableField or {}) do
+        local n = src.nodes[id] --[[@as SrcTableField]]
+        if is_exec(st, id) then
+            store(st, n.value, frozen_item(st, id), false)
         end
     end
     --- @type table<NodeId, TableMove[]>

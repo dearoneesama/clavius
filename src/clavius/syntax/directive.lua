@@ -372,8 +372,9 @@ local function class(g)
         name = n,
         generics = gs,
         parents = parents,
-        -- the `---@field` lines are directives of their own, which the caller adds
+        -- the `---@field` and `---@frozen` lines are directives of their own, which the caller adds
         fields = {},
+        frozen = {},
     }
     return { add(g, node) }
 end

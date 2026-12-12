@@ -202,6 +202,63 @@ local function opaque_use(st, id, ty)
     end
 end
 
+--- Returns whether a class block has a `---@frozen` with no name, which freezes the whole class.
+--- @param st TypesState
+--- @param n SrcClvClass
+--- @return boolean
+local function freezes_class(st, n)
+    for _, d in ipairs(n.frozen) do
+        local dn = st.src.nodes[d] --[[@as SrcClvFrozen]]
+        if dn.name == nil then
+            return true
+        end
+    end
+    return false
+end
+
+--- Checks the `---@frozen` lines of a class block, and marks the fields they name in `fields`: each
+--- names a field of the class once, and one with no name is for the class, which `freezes_class`
+--- reads. A field that the class's type has must hold a table. Returns whether they are fine.
+--- @param st TypesState
+--- @param n SrcClvClass
+--- @param fields TypeField[]
+--- @mut st
+--- @mut fields
+--- @return boolean
+local function frozen_fields(st, n, fields)
+    --- @type table<string, boolean>
+    local named = {}
+    for _, f in ipairs(n.fields) do
+        local fn = st.src.nodes[f] --[[@as SrcClvField]]
+        if fn.name ~= nil then
+            named[fn.name] = true
+        end
+    end
+    local ok = true
+    --- @type table<string, NodeId>
+    local first = {} -- the name, or '' for none, of each `---@frozen` so far
+    for _, d in ipairs(n.frozen) do
+        local name = (st.src.nodes[d] --[[@as SrcClvFrozen]]).name
+        if first[name or ''] ~= nil then
+            report(st, 'E-misplaced-directive', d, { 'repeated-frozen' }, { first[name or ''] })
+            ok = false
+        elseif name ~= nil and not named[name] then
+            report(st, 'E-misplaced-directive', d, { 'no-such-field' })
+            ok = false
+        end
+        first[name or ''] = first[name or ''] or d
+        for _, f in ipairs(fields) do
+            if f.name == name and not typetab.is_table(st.tt, f.type) then
+                report(st, 'E-misplaced-directive', d, { 'frozen-value' })
+                ok = false
+            elseif f.name == name then
+                f.frozen = true
+            end
+        end
+    end
+    return ok
+end
+
 --- Forward declaration.
 local declared
 
@@ -223,7 +280,8 @@ local function class_type(st, name, at)
             for k = i, #st.resolving do
                 st.recursive[st.resolving[k]] = st.recursive[st.resolving[k]] or at
             end
-            return typetab.opaque_class(st.tt, id, name, 'recursive-class', at)
+            local frozen = freezes_class(st, st.src.nodes[id] --[[@as SrcClvClass]])
+            return typetab.opaque_class(st.tt, id, name, 'recursive-class', at, frozen)
         end
     end
     if st.class_types[id] ~= nil then
@@ -271,7 +329,7 @@ local function class_type(st, name, at)
             if ty == nil then
                 ok = false
             else
-                fields[#fields + 1] = { name = assert(fn.name), type = ty }
+                fields[#fields + 1] = { name = assert(fn.name), type = ty, frozen = false }
             end
         end
         if unsupported ~= nil and feature == nil then
@@ -279,14 +337,16 @@ local function class_type(st, name, at)
         end
     end
     st.resolving[#st.resolving] = nil
+    ok = frozen_fields(st, n, fields) and ok
+    local frozen = freezes_class(st, n)
     --- @type TypeId|nil
     local ty = nil
     if ok and feature ~= nil then
-        ty = typetab.opaque_class(st.tt, id, name, feature, feature_at)
+        ty = typetab.opaque_class(st.tt, id, name, feature, feature_at, frozen)
     elseif ok and st.recursive[id] ~= nil then
-        ty = typetab.opaque_class(st.tt, id, name, 'recursive-class', st.recursive[id])
+        ty = typetab.opaque_class(st.tt, id, name, 'recursive-class', st.recursive[id], frozen)
     elseif ok then
-        ty = typetab.intern(st.tt, { tag = 'struct', name = name, class = id, fields = fields })
+        ty = typetab.intern(st.tt, { tag = 'struct', name = name, class = id, fields = fields, frozen = frozen })
     end
     st.class_types[id] = ty or false
     return ty
@@ -362,7 +422,7 @@ local function signature(st, fn, kind)
     if r ~= nil then
         st.out.types[r] = declared(st, (st.src.nodes[r] --[[@as SrcClvReturn]]).type, kind)
     end
-    -- a function writes a table it is passed, but a number or boolean is copied
+    -- a function writes a table it is passed, but an integer or boolean is copied
     for _, d in ipairs(arena.directives(st.src, fn, 'ClvMut')) do
         local name = (st.src.nodes[d] --[[@as SrcClvMut]]).name
         for _, p in ipairs(fn.params) do
@@ -373,6 +433,19 @@ local function signature(st, fn, kind)
                 and not typetab.is_table(st.tt, ty)
             then
                 report(st, 'E-misplaced-directive', d, { 'mut-value' })
+            end
+        end
+    end
+    -- only a table is shared, so only one is frozen
+    local places = { unpack(fn.params) }
+    places[#places + 1] = r
+    for _, d in ipairs(arena.directives(st.src, fn, 'ClvFrozen')) do
+        local name = (st.src.nodes[d] --[[@as SrcClvFrozen]]).name
+        for _, p in ipairs(places) do
+            local pn = st.src.nodes[p] --[[@as SrcBinder|SrcClvReturn]]
+            local ty = st.out.types[p]
+            if st.res.frozen[p] and (pn.name or 'result') == name and ty ~= nil and not typetab.is_table(st.tt, ty) then
+                report(st, 'E-misplaced-directive', d, { 'frozen-value' })
             end
         end
     end
@@ -998,7 +1071,7 @@ function expression(st, id, want)
             if field == nil and typetab.is_struct(st.tt, obj) then
                 report(st, 'E-type-mismatch', n.key, { ('a field of %s'):format(class), ('`%s`'):format(name) })
             elseif field == nil then
-                -- a number or boolean has no fields at all
+                -- an integer or boolean has no fields at all
                 report(st, 'E-type-mismatch', n.obj, { 'a table', class })
             end
             ty = field and field.type
@@ -1173,6 +1246,14 @@ function statement(st, id)
                 mismatch(st, v, want, ty)
             elseif ty ~= nil and declared_types == nil then
                 st.out.types[n.names[i]] = local_type(st, ty)
+            end
+        end
+        local frozen = arena.directives(st.src, n, 'ClvFrozen')[1]
+        for _, b in ipairs(n.names) do
+            local ty = st.out.types[b]
+            if frozen ~= nil and st.res.frozen[b] and ty ~= nil and not typetab.is_table(st.tt, ty) then
+                report(st, 'E-misplaced-directive', frozen, { 'frozen-value' })
+                break
             end
         end
     elseif n.tag == 'Set' then

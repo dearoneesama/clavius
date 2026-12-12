@@ -492,13 +492,14 @@ describe('syntax.splice', function()
         )
     end)
 
-    it('places a `---@type` above a `local` in marked code into the `local`', function()
+    it('places a `---@type` or `---@frozen` above a `local` in marked code into the `local`', function()
         local p, diags = parse.run(
             stringx.dedent [=[
             ---@type integer
             local x = 1
             ---@clavius begin
             ---@type integer, boolean
+            ---@frozen
             local y, z
             ---@clavius end
             ]=],
@@ -509,7 +510,7 @@ describe('syntax.splice', function()
         local region = p.src.nodes[top.statements[2]] --[[@as SrcClvRegion]]
         assert.are.same({
             '(Local [] [(Literal number 1)] [(Binder x)])',
-            '(Local [(ClvType [(ClvTypeName integer) (ClvTypeName boolean)])] [] [(Binder y) (Binder z)])',
+            '(Local [(ClvType [(ClvTypeName integer) (ClvTypeName boolean)]) (ClvFrozen nil)] [] [(Binder y) (Binder z)])',
         }, {
             write.flat(dump.write_src(p.src, top.statements[1], {})),
             write.flat(dump.write_src(p.src, region.statements[1], {})),
@@ -536,6 +537,20 @@ describe('syntax.splice', function()
         )
     end)
 
+    it('reports a `---@frozen` above a statement that is neither a `local` nor a function', function()
+        markers.expect_diags(
+            'parse',
+            [=[
+            ---@clavius begin
+            local i = 1
+            ---@frozen
+            --! E-misplaced-directive
+            i = 2
+            ---@clavius end
+            ]=]
+        )
+    end)
+
     it('reports a `---@type` above a ghost line, but not one inside a ghost block', function()
         markers.expect_diags(
             'parse',
@@ -553,12 +568,14 @@ describe('syntax.splice', function()
         )
     end)
 
-    it('reads each class at the top level with the fields right below it', function()
+    it('reads each class at the top level with the fields and `---@frozen`s right below it', function()
         local p, diags = parse.run(
             [=[
             ---@class A
             ---@field x integer
+            ---@frozen x
             ---@field y boolean
+            ---@frozen
 
             ---@class B
             local b = {}
@@ -591,13 +608,15 @@ describe('syntax.splice', function()
             found[#found + 1] = write.flat(dump.write_src(p.src, id, {}))
         end
         assert.are.same({
-            '(ClvClass false false A [] [] [(ClvField nil x false (ClvTypeName integer)) (ClvField nil y false (ClvTypeName boolean))])',
-            '(ClvClass false false B [] [] [])',
+            '(ClvClass false false A [] [] [(ClvField nil x false (ClvTypeName integer)) (ClvField nil y false (ClvTypeName boolean))] '
+                .. '[(ClvFrozen x) (ClvFrozen nil)])',
+            '(ClvClass false false B [] [] [] [])',
             '(Local [] [(Table [])] [(Binder b)])',
             '(LocalFunction (Binder h) (Function [] [] false (Block [(Local [] [(Literal number 1)] [(Binder e)])])))',
             '(Local [] [(Table [(TableField (Literal string "x") (Literal number 1))])] [(Binder t)])',
-            '(ClvRegion [] [(Local [] [(Literal number 1)] [(Binder c)]) (ClvClass false false C [] [] [(ClvField nil a false (ClvTypeName A))])])',
-            '(ClvClass false false D [] [] [])',
+            '(ClvRegion [] [(Local [] [(Literal number 1)] [(Binder c)]) '
+                .. '(ClvClass false false C [] [] [(ClvField nil a false (ClvTypeName A))] [])])',
+            '(ClvClass false false D [] [] [] [])',
         }, found)
     end)
 

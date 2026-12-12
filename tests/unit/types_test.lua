@@ -396,6 +396,92 @@ describe('types', function()
         assert.are.same(want, found)
     end)
 
+    it('reads the `---@frozen` lines of a class block: once each, a field that holds a table, or none for the class', function()
+        local c = markers.expect_diags(
+            'types',
+            [=[
+            ---@clavius begin
+            ---@class Q
+            ---@field on boolean
+
+            ---@class P
+            ---@field n integer
+            ---@field q Q
+            ---@field r Q
+            ---@frozen q
+
+            ---@class Whole
+            ---@frozen
+            ---@field q Q
+
+            ---@class Optional
+            ---@field q? Q
+            ---@frozen q
+
+            ---@class Bad
+            ---@field n integer
+            ---@field q Q
+            ---@frozen n
+            --! E-misplaced-directive
+            ---@frozen z
+            --! E-misplaced-directive
+            ---@frozen q
+            ---@frozen q
+            --! E-misplaced-directive
+            ---@frozen
+            ---@frozen
+            --! E-misplaced-directive
+
+            ---@param p P
+            ---@param w Whole
+            ---@param o Optional
+            ---@param b Bad
+            local function f(p, w, o, b) end
+            ---@clavius end
+            ]=]
+        )
+        local found = {}
+        for _, desc in ipairs(c.typetab.types) do
+            if desc.tag == 'struct' then
+                local fields = {}
+                for _, field in ipairs(desc.fields) do
+                    fields[#fields + 1] = field.frozen and (field.name .. '*') or field.name
+                end
+                found[#found + 1] = ('%s%s %s'):format(desc.name, desc.frozen and '*' or '', table.concat(fields, ' '))
+            end
+        end
+        assert.are.same({ 'Q on', 'P n q* r', 'Whole* q' }, found)
+    end)
+
+    it('takes `---@frozen` only on a parameter, value or local that holds a table', function()
+        markers.expect_diags(
+            'types',
+            [=[
+            ---@clavius begin
+            ---@class P
+            ---@field n integer
+
+            ---@param p P
+            ---@param n integer
+            ---@return integer
+            ---@frozen p
+            ---@frozen n
+            --! E-misplaced-directive
+            ---@frozen result
+            --! E-misplaced-directive
+            local function f(p, n)
+                ---@frozen
+                local q = p
+                ---@frozen
+                --! E-misplaced-directive
+                local a, b = p, 1
+                return n
+            end
+            ---@clavius end
+            ]=]
+        )
+    end)
+
     it('reads fields of Structs only, by name', function()
         local c = markers.expect_diags(
             'types',

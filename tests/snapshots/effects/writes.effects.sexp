@@ -87,12 +87,13 @@
              [(BinOp add (Id x$10 :type int53) (Literal number 1 :type int53) :type int53)])])
         (BinOp ge (Id x$10 :type int53) (Literal number 10 :type int53) :type boolean)
         :writes [x$10])])
-   (ClvClass false false effects.writes.Q [] [] [(ClvField nil on false (ClvTypeName boolean))])
+   (ClvClass false false effects.writes.Q [] [] [(ClvField nil on false (ClvTypeName boolean))] [])
    (ClvClass false false effects.writes.P
      []
      []
      [(ClvField nil x false (ClvTypeName integer))
-      (ClvField nil q false (ClvTypeName effects.writes.Q))])
+      (ClvField nil q false (ClvTypeName effects.writes.Q))]
+     [])
    (ClvRegion
      []
      [(LocalFunction

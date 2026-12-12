@@ -102,8 +102,16 @@ local PHRASES = {
     ['repeated-field'] = 'this class already has a field of this name',
     ['repeated-mut'] = 'this parameter already has a `---@mut`',
     ['repeated-move'] = 'this parameter already has a `---@move`',
+    ['frozen-unnamed'] = "`---@frozen` above a function should name a parameter or the function's value: `---@frozen p`",
+    ['no-such-frozen'] = 'neither a parameter nor the return value (`result` unless named) has this name',
+    ['repeated-frozen'] = 'this already has a `---@frozen`',
+    ['no-such-field'] = 'no field of this class has this name',
+    ['frozen-value'] = '`---@frozen` should name a place that holds a table, which it shares; an integer or boolean is copied',
+    ['mut-frozen'] = 'a parameter should take one mode: `---@mut` lends the table to write, and `---@frozen` shares one nobody writes',
+    ['move-frozen'] = 'a parameter should take one mode: `---@move` gives the table, and `---@frozen` shares one nobody writes',
+    ['frozen-local-name'] = '`---@frozen` above a `local` should name nothing: it freezes every name that the `local` declares',
     ['mut-move'] = 'a parameter should take one mode: `---@mut` lends the table to write, and `---@move` gives it',
-    ['mut-value'] = '`---@mut` should name a parameter that holds a table, which the function writes; a number or boolean is copied',
+    ['mut-value'] = '`---@mut` should name a parameter that holds a table, which the function writes; an integer or boolean is copied',
     ['not-above-statement'] = 'a directive must sit on its own line above a statement',
     ['no-such-param'] = 'no parameter has this name',
     ['repeated-param'] = 'this parameter already has a `---@param`',
@@ -227,6 +235,12 @@ local PHRASES = {
     ['moved-write'] = 'this writes a table that the same statement moves to another place',
     ['target-overlap'] = 'an assignment target should not be inside another target, which replaces the table it writes into',
     ['target-call'] = 'this call may replace the table that a target of the assignment writes into: call it in a statement of its own',
+    ['frozen-write'] = 'a write to a frozen table, which may be at other places too and is never written',
+    ['frozen-store'] = 'a frozen table should go only to a place that holds frozen ones: a `---@frozen` local, parameter, '
+        .. 'field or function value, or one of a `---@frozen` class',
+    ['frozen-arg'] = 'a `---@frozen` parameter should take a frozen table or a new one, since the callee may keep it: '
+        .. 'freeze a local with `---@frozen local`',
+    ['frozen-eq'] = '`==` and `~=` should not compare a frozen table, which may be at many places: compare an index or an `id` field',
     ['borrowed-eq'] = '`==` and `~=` should not compare the tables of two parameters lent read-only, '
         .. 'which a caller may pass as one table: compare an index or an `id` field instead',
     ['alias-call'] = 'this call may replace a table that an alias still names, which would keep the old table: '

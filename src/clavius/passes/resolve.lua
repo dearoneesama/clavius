@@ -15,6 +15,7 @@ local support = require 'clavius.ir.support'
 --- @field assigned table<NodeId, boolean> the Binders that an assignment anywhere in the file targets
 --- @field mut table<NodeId, boolean> the Binders of `---@mut` parameters
 --- @field move table<NodeId, boolean> the Binders of `---@move` parameters
+--- @field frozen table<NodeId, boolean> the Binders and ClvReturns that are `---@frozen`
 --- @field library table<NodeId, NodeId> the `---@meta` Function that each library or host call calls
 --- @field floordiv table<NodeId, boolean> the calls that are `math.floor(a / b)`, integer division
 --- @field table_calls table<NodeId, string> the `table` function, such as `table.insert`, that each call of one in exec code calls
@@ -875,6 +876,8 @@ local function visit_function_directives(st, id, scope)
     local muts = {} -- parameter name -> its first `---@mut`
     --- @type table<string, NodeId>
     local moves = {} -- parameter name -> its first `---@move`
+    --- @type NodeId[]
+    local frozens = {}
     local unsafe = arena.has_directive(st.src, fn, 'ClvUnsafe')
     if st.meta_kind == 'extern' and not arena.has_directive(st.src, fn, 'ClvExtern') then
         report(st, 'E-misplaced-directive', id, { 'missing-extern' })
@@ -914,6 +917,8 @@ local function visit_function_directives(st, id, scope)
             report(st, 'E-misplaced-directive', d, { 'repeated-move' }, { moves[dn.name] })
         elseif dn.tag == 'ClvMove' then
             moves[dn.name] = d
+        elseif dn.tag == 'ClvFrozen' then
+            frozens[#frozens + 1] = d
         elseif dn.tag == 'ClvReturn' then
             returns[#returns + 1] = d
         elseif dn.tag == 'ClvPre' or dn.tag == 'ClvPost' then
@@ -933,21 +938,46 @@ local function visit_function_directives(st, id, scope)
     end
     local post_scope = open(st, scope)
     local r = returns[1]
+    --- @type string|nil
+    local value_name = nil
     if r ~= nil then
-        local name = (st.src.nodes[r] --[[@as SrcClvReturn]]).name or 'result'
-        if params[name] then
+        value_name = (st.src.nodes[r] --[[@as SrcClvReturn]]).name or 'result'
+        if params[value_name] then
             report(st, 'E-misplaced-directive', r, { 'return-name-clash' })
         end
-        declare(st, r, name, post_scope, id)
+        declare(st, r, value_name, post_scope, id)
+    end
+    --- @type table<string, NodeId>
+    local frozen = {} -- parameter or value name -> its first `---@frozen`
+    for _, d in ipairs(frozens) do
+        local name = (st.src.nodes[d] --[[@as SrcClvFrozen]]).name
+        if name == nil then
+            report(st, 'E-misplaced-directive', d, { 'frozen-unnamed' })
+        elseif not params[name] and name ~= value_name then
+            report(st, 'E-misplaced-directive', d, { 'no-such-frozen' })
+        elseif frozen[name] then
+            report(st, 'E-misplaced-directive', d, { 'repeated-frozen' }, { frozen[name] })
+        else
+            frozen[name] = d
+        end
+    end
+    if r ~= nil and frozen[value_name] then
+        st.out.frozen[r] = true
     end
     for _, p in ipairs(fn.params) do
         local name = (st.src.nodes[p] --[[@as SrcBinder]]).name
         if muts[name] and moves[name] then
             report(st, 'E-misplaced-directive', moves[name], { 'mut-move' }, { muts[name] })
+        elseif muts[name] and frozen[name] then
+            report(st, 'E-misplaced-directive', frozen[name], { 'mut-frozen' }, { muts[name] })
+        elseif moves[name] and frozen[name] then
+            report(st, 'E-misplaced-directive', frozen[name], { 'move-frozen' }, { moves[name] })
         elseif muts[name] then
             st.out.mut[p] = true
         elseif moves[name] then
             st.out.move[p] = true
+        elseif frozen[name] then
+            st.out.frozen[p] = true
         end
     end
     for _, d in ipairs(clauses) do
@@ -957,6 +987,30 @@ local function visit_function_directives(st, id, scope)
     end
     for _, m in ipairs(measures) do
         visit_clause(st, m, scope, id, false)
+    end
+end
+
+--- Checks the `---@frozen` above a `local`.
+--- @param st ResolveState
+--- @param n SrcLocal
+--- @mut st
+local function visit_local_directives(st, n)
+    --- @type NodeId|nil
+    local first = nil
+    for _, d in ipairs(n.directives) do
+        local dn = st.src.nodes[d]
+        if dn.tag ~= 'ClvFrozen' then -- luacheck: ignore 542
+            -- a `---@type`, which `types` reads
+        elseif dn.name ~= nil then
+            report(st, 'E-misplaced-directive', d, { 'frozen-local-name' })
+        elseif first ~= nil then
+            report(st, 'E-misplaced-directive', d, { 'repeated-frozen' }, { first })
+        else
+            first = d
+            for _, b in ipairs(n.names) do
+                st.out.frozen[b] = true
+            end
+        end
     end
 end
 
@@ -1235,6 +1289,7 @@ function visit(st, id, scope, unit)
         visit_function(st, id, scope, unit, st.binder_of[id])
         return
     elseif n.tag == 'Local' then
+        visit_local_directives(st, n)
         -- a value can't see the names, and `choose` may be the value of a single one
         local outer = st.choose_place
         st.choose_place = (#n.values == 1 and #n.names == 1) and n.values[1] or nil
@@ -1483,6 +1538,7 @@ local function new_resolution()
         assigned = {},
         mut = {},
         move = {},
+        frozen = {},
         kinds = {},
         fuel = {},
         library = {},
@@ -1576,6 +1632,7 @@ function M.run(src, root, iface)
             st.out.decl[id] = iface.res.decl[id]
             st.out.names[id] = iface.res.names[id]
             st.out.mut[id] = iface.res.mut[id]
+            st.out.frozen[id] = iface.res.frozen[id]
             st.out.prelude[id] = iface.res.prelude[id]
         end
     end

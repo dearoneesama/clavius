@@ -21,7 +21,7 @@
 --- `local names = values`. The values come first, because they are evaluated before the names are bound.
 --- @class SrcLocal
 --- @field tag 'Local'
---- @field directives NodeId[] the ClvType directive above it
+--- @field directives NodeId[] the ClvType and ClvFrozen directives above it
 --- @field values NodeId[] expression nodes
 --- @field names NodeId[] Binder nodes
 
@@ -401,6 +401,7 @@
 --- @field generics NodeId[] ClvTypeGeneric nodes
 --- @field parents NodeId[] type nodes
 --- @field fields NodeId[] the ClvField nodes of the `---@field` lines below it
+--- @field frozen NodeId[] the ClvFrozen nodes of the `---@frozen` lines among those
 
 --- `---@field name T`, `name? T` or `[K] V`. LuaLS visibilities such as `private` are dropped.
 --- @class SrcClvField
@@ -847,6 +848,9 @@ function M.children(n)
             kids[#kids + 1] = kid
         end
         for _, kid in ipairs(n.fields) do
+            kids[#kids + 1] = kid
+        end
+        for _, kid in ipairs(n.frozen) do
             kids[#kids + 1] = kid
         end
     elseif n.tag == 'ClvField' then

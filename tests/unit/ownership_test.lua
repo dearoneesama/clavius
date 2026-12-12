@@ -12,6 +12,51 @@ local CLASSES = [=[
 
 ]=]
 
+-- the classes that the cases about frozen tables share
+local FROZEN = [=[
+    ---@class S
+    ---@field x integer
+
+    ---@class B
+    ---@field f_src S
+    ---@field own S
+    ---@field n integer
+    ---@field f_all S[]
+    ---@frozen f_src
+    ---@frozen f_all
+
+    ---@class FSpan
+    ---@frozen
+    ---@field lo integer
+    ---@field inner S
+
+    ---@class H
+    ---@field sp FSpan
+
+    ---@class L
+    ---@field spans FSpan[]
+    ---@field list S[]
+
+    ---@class Box
+    ---@field inner S
+
+    ---@class Outer
+    ---@field box Box
+
+    ---@class FOdd-name
+    ---@frozen
+    ---@field x integer
+
+    ---@class FRec
+    ---@frozen
+    ---@field next FRec
+
+    ---@class Opaques
+    ---@field g FOdd-name
+    ---@field r FRec
+
+]=]
+
 --- Returns each pending obligation of a run as the first line of its node, then the key pairs that must
 --- differ and what else would do.
 --- @param c CompilerContext
@@ -137,6 +182,268 @@ describe('ownership', function()
                 return s --! E-ownership
             end
             ---@clavius end
+            ]=]
+        )
+    end)
+
+    it('never writes a frozen table: through a frozen local, parameter or field, or a value of a frozen class', function()
+        markers.expect_diags('ownership', FROZEN .. [=[
+            ---@clavius begin
+            ---@param s S
+            ---@mut s
+            local function poke(s) end
+
+            ---@param src S
+            ---@param b B
+            ---@param sp FSpan
+            ---@param l L
+            ---@param fs S[]
+            ---@frozen src
+            ---@frozen fs
+            ---@mut b
+            ---@mut l
+            local function f(src, b, sp, l, fs)
+                src.x = 1 --! E-ownership
+                b.f_src.x = 1 --! E-ownership
+                b.own.x = 1
+                b.f_src = src
+                sp.lo = 1 --! E-ownership
+                sp.inner.x = 1 --! E-ownership
+                l.spans[1].inner.x = 1 --! E-ownership
+                l.list[1].x = 1
+                poke(src) --! E-ownership
+                poke(b.f_src) --! E-ownership
+                poke(b.own)
+                table.insert(fs, { x = 1 }) --! E-ownership
+                table.insert(b.f_all, { x = 1 }) --! E-ownership
+                local t = b.f_src
+                t.x = 1 --! E-ownership
+                for _, e in ipairs(fs) do
+                    e.x = 1 --! E-ownership
+                end
+                ---@type S
+                ---@frozen
+                local u = { x = 1 }
+                u.x = 2 --! E-ownership
+                u = { x = 2 }
+            end
+            ---@clavius end
+        ]=], nil, true)
+    end)
+
+    it('stores a frozen table only in a place that holds frozen ones, where an owned one moves in', function()
+        markers.expect_diags('ownership', FROZEN .. [=[
+            ---@clavius begin
+            ---@param src S
+            ---@param b B
+            ---@param l L
+            ---@param sp FSpan
+            ---@frozen src
+            ---@mut b
+            ---@mut l
+            ---@return S
+            local function f(src, b, l, sp)
+                b.own = src --! E-ownership
+                b.f_src = src
+                ---@type S
+                local x = { x = 1 }
+                x = src --! E-ownership
+                ---@frozen
+                local y = src
+                ---@type B
+                local w = { f_src = src, own = { x = 1 }, n = 1, f_all = {} }
+                ---@type B
+                local v = { f_src = src, own = src, n = 1, f_all = {} } --! E-ownership
+                ---@type H
+                local hd = { sp = sp }
+                table.insert(l.list, src) --! E-ownership
+                table.insert(l.spans, sp)
+                table.insert(l.spans, l.spans[1])
+                ---@type FSpan
+                local sp2 = { lo = 1, inner = src }
+                ---@type S
+                local o = { x = 1 }
+                ---@frozen
+                local m = o --! E-ownership
+                o.x = 2
+                return src --! E-ownership
+            end
+
+            ---@param src S
+            ---@frozen src
+            ---@return S
+            ---@frozen result
+            local function g(src)
+                return src
+            end
+
+            ---@param s S
+            ---@move s
+            local function keep(s) end
+
+            ---@param sp FSpan
+            ---@move sp
+            ---@return FSpan
+            local function pass(sp)
+                return sp
+            end
+
+            ---@param b Box
+            ---@frozen b
+            ---@return Box
+            ---@frozen result
+            local function same_box(b)
+                return b
+            end
+
+            ---@param fs S[]
+            ---@frozen fs
+            ---@return S[]
+            ---@frozen result
+            local function same_list(fs)
+                return fs
+            end
+
+            ---@return B
+            local function make() end
+
+            ---@param src S
+            ---@return Box
+            ---@frozen src
+            ---@frozen result
+            local function wrap(src)
+                return { inner = src }
+            end
+
+            ---@param src S
+            ---@param bx Box
+            ---@param fs S[]
+            ---@param g FOdd-name
+            ---@param r FRec
+            ---@frozen src
+            ---@frozen bx
+            ---@frozen fs
+            local function k(src, bx, fs, g, r)
+                local q = same_box(bx).inner --! E-ownership
+                local d = make().f_src --! E-ownership
+                for _, e in ipairs(same_list(fs)) do
+                    e.x = 2 --! E-ownership
+                end
+                ---@type Outer
+                ---@frozen
+                local o = { box = { inner = src } }
+                ---@type Outer
+                ---@frozen
+                local o3 = { box = ({ inner = src }) }
+                ---@type Box
+                ---@frozen
+                local b3 = ({ inner = src })
+                ---@type Outer
+                local o2 = { box = { inner = src } } --! E-ownership
+                ---@type Opaques
+                local ops = { g = g, r = r }
+            end
+
+            ---@param src S
+            ---@param sp FSpan
+            ---@frozen src
+            local function h(src, sp)
+                keep(src) --! E-ownership
+                local kept = pass(sp)
+                local same = pass(sp) == pass(sp) --! E-ownership
+                local a = g(src) --! E-ownership
+                local a2 = (g(src)) --! E-ownership
+                ---@frozen
+                local c = g(src)
+                c.x = 1 --! E-ownership
+            end
+            ---@clavius end
+        ]=], nil, true)
+    end)
+
+    it('passes a `---@frozen` parameter a frozen table or a new one', function()
+        markers.expect_diags('ownership', FROZEN .. [=[
+            ---@clavius begin
+            ---@param src S
+            ---@frozen src
+            local function use(src) end
+
+            ---@param bx Box
+            ---@frozen bx
+            local function use_box(bx) end
+
+            ---@param src S
+            ---@param s S
+            ---@param b B
+            ---@frozen src
+            ---@mut b
+            local function f(src, s, b)
+                use(src)
+                use(b.f_src)
+                use({ x = 1 })
+                use_box({ inner = src })
+                use(s) --! E-ownership
+                use(b.own) --! E-ownership
+                ---@type S
+                local t = { x = 1 }
+                use(t) --! E-ownership
+            end
+            ---@clavius end
+        ]=])
+    end)
+
+    it('lets a frozen argument share a table with a `---@mut` one, and never compares a frozen table', function()
+        markers.expect_diags('ownership', FROZEN .. [=[
+            ---@clavius begin
+            ---@param b B
+            ---@param s S
+            ---@mut b
+            local function update(b, s) end
+
+            ---@param b B
+            ---@param src S
+            ---@mut b
+            ---@frozen src
+            ---@return boolean
+            local function f(b, src)
+                update(b, b.f_src)
+                update(b, b.own) --! E-ownership
+                -- not an alias, so `b.f_src` may be replaced while it is used
+                ---@frozen
+                local d = b.f_src
+                b.f_src = src
+                local e = d.x
+                return b.f_src == src --! E-ownership
+            end
+            ---@clavius end
+        ]=])
+    end)
+
+    it('reads `---@frozen` in a `---@meta` file', function()
+        markers.expect_diags(
+            'ownership',
+            [=[
+            ---@clavius begin
+            ---@param src S
+            ---@frozen src
+            local function f(src)
+                local a = host.get(src) --! E-ownership
+                ---@frozen
+                local b = host.get(src)
+            end
+            ---@clavius end
+            ]=],
+            [=[
+            ---@meta
+            ---@class S
+            ---@field x integer
+
+            ---@extern
+            ---@param s S
+            ---@frozen s
+            ---@return S
+            ---@frozen result
+            function host.get(s) end
             ]=]
         )
     end)

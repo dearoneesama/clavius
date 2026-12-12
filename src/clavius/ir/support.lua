@@ -119,6 +119,7 @@ M.META_DIRECTIVES = {
     ClvParam = true,
     ClvReturn = true,
     ClvMut = true,
+    ClvFrozen = true,
     ClvExtern = true,
     ClvNoCallback = true,
     ClvMayRaise = true,
@@ -177,6 +178,7 @@ M.FUNCTION_DIRECTIVES = {
     ClvProofBy = true,
     ClvMut = true,
     ClvMove = true,
+    ClvFrozen = true,
 }
 
 --- Directive kinds that a spec function may have.
