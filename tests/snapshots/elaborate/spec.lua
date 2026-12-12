@@ -59,6 +59,14 @@ local function pred_nat(n)
 end
 ]]
 
+-- with no parameters, the definition axiom is no quantifier, which would bind nothing
+--[[@spec
+---@return Int
+local function ten()
+    return 10
+end
+]]
+
 -- a call with an `Int` checks that it fits the `integer`
 --[[@lemma
 ---@param k integer
@@ -68,5 +76,6 @@ local function nonneg(k) end
 
 ---@clavius begin
 ---@ghost local g = 2
+---@assert ten() == 10
 ---@proof nonneg(g)
 ---@clavius end

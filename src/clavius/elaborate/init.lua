@@ -1088,7 +1088,8 @@ local function apply(b, spec, fuel, params)
     return builder.add(b, { tag = 'App', fn = spec.name, args = args }, spec.id)
 end
 
---- Adds the axiom `guard => (forall vars :: {trigger} body)` about a spec function.
+--- Adds the axiom `guard => (forall vars :: {trigger} body)` about a spec function, or `guard => body`
+--- when it binds no variables.
 --- @param b Builder
 --- @param spec BuilderSpec
 --- @param vars NodeId[]
@@ -1096,10 +1097,13 @@ end
 --- @param body NodeId
 --- @mut b
 local function axiom(b, spec, vars, trigger, body)
-    local triggers = { builder.add(b, { tag = 'Trigger', terms = { trigger } }, spec.id) }
-    local forall = builder.add(b, { tag = 'Forall', vars = vars, triggers = triggers, body = body }, spec.id)
+    local fact = body
+    if #vars > 0 then
+        local triggers = { builder.add(b, { tag = 'Trigger', terms = { trigger } }, spec.id) }
+        fact = builder.add(b, { tag = 'Forall', vars = vars, triggers = triggers, body = body }, spec.id)
+    end
     local guard = builder.add(b, { tag = 'App', fn = spec.guard, args = {} }, spec.id)
-    local cond = builder.add(b, { tag = 'BinOp', op = '=>', lhs = guard, rhs = forall }, spec.id)
+    local cond = builder.add(b, { tag = 'BinOp', op = '=>', lhs = guard, rhs = fact }, spec.id)
     b.decls[#b.decls + 1] = builder.add(b, { tag = 'Axiom', cond = cond }, spec.id)
 end
 
