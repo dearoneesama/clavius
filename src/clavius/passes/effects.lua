@@ -22,7 +22,9 @@
 -- A write to an element of a Seq, `t[i] = v` or `s.ps[i].hp = 0`, writes the whole Seq, `t` or `s.ps`,
 -- since the index may differ in each iteration. So for each Seq that a loop writes, the pass also finds
 -- the frame that its body can't change: the length, the elements on entry or those of them left after
--- pops, field paths of the elements, or the elements that the loop's counter hasn't reached. Elaboration turns it into generated invariants:
+-- pops, field paths of the elements, or the elements that the loop's counter hasn't reached. A counting
+-- loop whose every iteration pushes and pops a Seq the same net number of times also keeps how its
+-- length grows with the counter. Elaboration turns it into generated invariants:
 --
 --   for i = 1, #ps do     -- keeps #ps, each ps[k].name, and each ps[k] from i on
 --       ps[i].hp = 0
@@ -45,7 +47,8 @@ local typetab = require 'clavius.ir.typetab'
 --- What a loop keeps of a Seq that it writes. When `prefix` is set, the body only pushes or only pops,
 --- which keeps the elements on entry, or those of them that are left. When `unreached` is set, the
 --- elements that the loop's counter hasn't reached are kept: those from the counter on when it moves
---- up, and up to it when down.
+--- up, and up to it when down. When `growth` is set, each iteration of a counting loop that goes on to
+--- the next pushes that many more elements than it pops, so the length is known from the counter.
 --- @class SeqFrame
 --- @field path FieldPath the Seq's place, which only has fields
 --- @field ty TypeId the Seq's type
@@ -53,6 +56,7 @@ local typetab = require 'clavius.ir.typetab'
 --- @field prefix 'push'|'pop'|nil how the body resizes it, when it does nothing else under it
 --- @field fields string[][] the field paths of its elements that are kept
 --- @field unreached 'up'|'down'|nil the way the counter moves, when the loop writes only at its index
+--- @field growth integer|nil pushes minus pops in each iteration, when every iteration has as many
 
 --- @class Effects
 --- @field writes table<NodeId, FieldPath[]> what each loop in marked code writes of the locals declared outside it: what assignments write, then calls
@@ -180,6 +184,87 @@ local function kept(st, ty, reached, prefix, out)
     end
 end
 
+--- Returns whether the places `p` and `w` agree on the steps they both have, so that one holds the
+--- other or they are one place.
+--- @param p FieldPath
+--- @param w FieldPath
+--- @return boolean
+local function overlaps(p, w)
+    if p.root ~= w.root then
+        return false
+    end
+    for i = 1, math.min(#p.steps, #w.steps) do
+        if p.steps[i] ~= w.steps[i] then
+            return false
+        end
+    end
+    return true
+end
+
+--- Returns whether the place `p` is `w`, step by step.
+--- @param p FieldPath
+--- @param w FieldPath
+--- @return boolean
+local function same_place(p, w)
+    return #p.steps == #w.steps and overlaps(p, w)
+end
+
+--- Returns the pushes minus pops on the Seq at `w` of the paths through the statement or block `id` that
+--- go on past it: a number when they all have the same, nil when none goes on, as after a `break` or a
+--- `return`, and false when they differ or a nested loop resizes the Seq.
+--- @param st FrameState
+--- @param id NodeId
+--- @param w FieldPath
+--- @return integer|false|nil
+local function growth(st, id, w)
+    local n = st.src.nodes[id]
+    if n.tag == 'Block' then
+        local sum = 0
+        for _, s in ipairs(n.statements) do
+            local g = growth(st, s, w)
+            if g == false or g == nil then
+                return g
+            end
+            sum = sum + g
+        end
+        return sum
+    elseif n.tag == 'Break' or n.tag == 'Return' then
+        return nil
+    elseif n.tag == 'If' then
+        -- the else block, which changes nothing when there is none, then each arm
+        --- @type integer|false|nil
+        local out = 0
+        if n.else_block ~= nil then
+            out = growth(st, n.else_block, w)
+        end
+        for _, arm in ipairs(n.arms) do
+            local g = growth(st, (st.src.nodes[arm] --[[@as SrcIfArm]]).body, w)
+            if g == false then
+                return false
+            elseif out == nil then
+                out = g
+            elseif g ~= nil and g ~= out then
+                return false
+            end
+        end
+        return out
+    end
+
+    -- a push or pop here, or none, unless a nested loop or block below resizes the Seq
+    local writes = {}
+    body_writes(st, id, writes)
+    local sum = 0
+    for _, write in ipairs(writes) do
+        if write.kind ~= 'set' and same_place(write.path, w) then
+            if n.tag ~= 'Set' then
+                return false
+            end
+            sum = sum + (write.kind == 'push' and 1 or -1)
+        end
+    end
+    return sum
+end
+
 --- Returns the Binder of a counting loop's counter and the way it moves: up for an `ipairs` loop and a
 --- numeric `for` without a step or with a positive literal one, down with a negative literal one, and
 --- nil with a step that isn't a literal. Nil for both for any other loop.
@@ -213,7 +298,9 @@ end
 --- Then it keeps the length when nothing resized the Seq (unless it is the `ipairs` loop's own Seq), the
 --- elements on entry when every write under `w` was a push, or those left when every one was a pop, the
 --- fields that `kept` finds untouched, and the elements the counter hasn't reached when every write
---- under `w` is at the counter's index, `t[i]` or the `ipairs` element. Nil when none of these is kept.
+--- under `w` is at the counter's index, `t[i]` or the `ipairs` element. In a counting loop that resizes
+--- the Seq, it also keeps its growth when `growth` finds the same for every iteration. Nil when none of
+--- these is kept.
 --- @param st FrameState
 --- @param id NodeId the loop
 --- @param w FieldPath the Seq's place, fields only (`ps`, `s.ps`)
@@ -230,10 +317,7 @@ local function frame(st, id, w, ty, body)
     local all_reached = false
     for _, write in ipairs(body) do
         local p = write.path
-        local within = p.root == w.root
-        for i = 1, math.min(m, #p.steps) do
-            within = within and p.steps[i] == w.steps[i]
-        end
+        local within = overlaps(p, w)
         if within and #p.steps <= m and write.kind == 'set' then
             -- the Seq, or a table holding it, may be replaced
             return nil
@@ -269,10 +353,7 @@ local function frame(st, id, w, ty, body)
     end
     -- an `ipairs` loop's own Seq has its length as a generated invariant already
     local iterated = st.own.iterated[id]
-    local own = iterated ~= nil and iterated.root == w.root and #iterated.steps == m
-    for i = 1, m do
-        own = own and iterated.steps[i] == w.steps[i]
-    end
+    local own = iterated ~= nil and same_place(iterated, w)
     local length = not resized and not own
     --- @type 'push'|'pop'|nil
     local prefix = nil
@@ -282,10 +363,15 @@ local function frame(st, id, w, ty, body)
         prefix = 'pop'
     end
     local unreached = at_counter and not resized and way or nil
-    if not length and prefix == nil and #fields == 0 and unreached == nil then
+    local grows = nil
+    if resized and way ~= nil then
+        local loop = st.src.nodes[id] --[[@as SrcFornum|SrcForin]]
+        grows = growth(st, loop.body, w) or nil
+    end
+    if not length and prefix == nil and #fields == 0 and unreached == nil and grows == nil then
         return nil
     end
-    return { path = w, ty = ty, length = length, prefix = prefix, fields = fields, unreached = unreached }
+    return { path = w, ty = ty, length = length, prefix = prefix, fields = fields, unreached = unreached, growth = grows }
 end
 
 --- Returns the frames of the Seqs among the places `ws` that the loop `id` writes.

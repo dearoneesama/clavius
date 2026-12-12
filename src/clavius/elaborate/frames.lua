@@ -42,7 +42,7 @@ local function invariants(b, f, entry, origin)
     local function seq(fn, args)
         return builder.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, f.ty, fn), args = args }, origin)
     end
-    --- @param op '<=' | '>=' | '==' | 'and' | '=>'
+    --- @param op '<=' | '>=' | '==' | 'and' | '=>' | '-' | '*'
     --- @param lhs NodeId
     --- @param rhs NodeId
     --- @return NodeId
@@ -60,6 +60,11 @@ local function invariants(b, f, entry, origin)
     --- @return NodeId
     local function k()
         return builder.add(b, { tag = 'Var', name = 'k$frame' }, origin)
+    end
+    --- @return NodeId
+    local function counter()
+        local loop = b.src.nodes[origin] --[[@as SrcFornum|SrcForin]]
+        return builder.add(b, { tag = 'Var', name = builder.name_of(b, loop.var or loop.names[1]) }, origin)
     end
     -- forall k. range => body, triggered on t[k]
     --- @param range NodeId
@@ -104,11 +109,16 @@ local function invariants(b, f, entry, origin)
     if f.unreached ~= nil then
         -- counter up:   forall k. 1 <= k <= #t and i <= k => t[k] == e[k]
         -- counter down: forall k. 1 <= k <= #t and k <= i => t[k] == e[k]
-        local loop = b.src.nodes[origin] --[[@as SrcFornum|SrcForin]]
-        local i = builder.add(b, { tag = 'Var', name = builder.name_of(b, loop.var or loop.names[1]) }, origin)
-        local ahead = f.unreached == 'up' and bin('<=', i, k()) or bin('<=', k(), i)
+        local ahead = f.unreached == 'up' and bin('<=', counter(), k()) or bin('<=', k(), counter())
         local range = bin('and', bin('<=', one, k()), bin('and', bin('<=', k(), seq('len', { now() })), ahead))
         out[#out + 1] = each(range, bin('==', seq('at', { now(), k() }), seq('at', { before(), k() })))
+    end
+    if f.growth ~= nil then
+        -- step * (#t - #e) == growth * (i - start), as (i - start) / step iterations have run
+        local c = b.counters[origin]
+        local grown = bin('-', seq('len', { now() }), seq('len', { before() }))
+        local growth = builder.add(b, { tag = 'Int', text = tostring(f.growth) }, origin)
+        out[#out + 1] = bin('==', bin('*', c.step, grown), bin('*', growth, bin('-', counter(), c.start)))
     end
     return out
 end

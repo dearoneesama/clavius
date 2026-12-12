@@ -27,6 +27,11 @@ local typetab = require 'clavius.ir.typetab'
 --- @field fn NodeId the Function node
 --- @field fuel string the bound fuel variable
 
+--- A counting loop's counter, for the length that its iterations give a Seq.
+--- @class BuilderCounter
+--- @field start NodeId the term of its first value
+--- @field step NodeId the term of its literal step
+
 --- The state of elaborate. `old(p)` is the value that the `---@mut` parameter `p` had on entry. While a call
 --- lowers its callee's clauses, it is the argument's value before the call.
 --- @class Builder
@@ -62,6 +67,7 @@ local typetab = require 'clavius.ir.typetab'
 --- @field inline table<NodeId, NodeId>|nil while a trigger is being lowered, the value that stands for each `local` of a quantifier's body
 --- @field key_terms table<NodeId, NodeId> source key node of a Seq index lowered so far -> its core term, or its snapshot for an alias's key
 --- @field entries table<NodeId, string[]> loop -> the variable that holds the Seq of each of its frames on entry
+--- @field counters table<NodeId, BuilderCounter> loop -> its counter's first value and literal step
 --- @field snapped table<NodeId, boolean> the index keys of aliases' paths that hold their snapshots, and the counters of `ipairs` loops
 
 local M = {}
@@ -131,6 +137,7 @@ function M.new(src, index, res, consts, typeinfo, tt, own, effects, termination,
         inline = nil,
         snapped = {},
         entries = {},
+        counters = {},
     }
 end
 

@@ -390,6 +390,7 @@ local function lower_fornum(b, id, n, out)
     local guard, cond, range
     if n.step == nil or literal ~= nil then
         local up = not negative
+        b.counters[id] = { start = start, step = step }
         guard = within(b, up, start, limit, id)
         cond = within(b, up, counter, limit, id)
         range = counter_range(b, up, counter, start, last, id)
@@ -527,6 +528,7 @@ local function lower_forin(b, id, n, out)
     -- an element alias's index, as a snapshot is
     b.key_terms[n.names[1]] = counter
     b.snapped[n.names[1]] = true
+    b.counters[id] = { start = int '1', step = int '1' }
     local above = builder.add(b, { tag = 'BinOp', op = '<=', lhs = int '1', rhs = counter }, id)
     local below = builder.add(b, { tag = 'BinOp', op = '<=', lhs = counter, rhs = last }, id)
     local range = builder.add(b, { tag = 'BinOp', op = 'and', lhs = above, rhs = below }, id)

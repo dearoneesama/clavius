@@ -49,9 +49,9 @@ local CLASSES = [=[
 
 --- Runs the stages up to `effects` on `text` after the frame tests' classes, and returns, for each loop in
 --- id order, its kind and what it keeps of each Seq that it writes: the Seq's unique name, then `length`,
---- `push` or `pop` for its elements on entry, `up` or `down` for the elements its counter hasn't reached, and
---- the kept field paths of its elements. `load_stdlib` adds the
---- shipped specs to the run.
+--- `push` or `pop` for its elements on entry, `up` or `down` for the elements its counter hasn't reached,
+--- `grows N` for its pushes minus pops in each iteration, and the kept field paths of its elements.
+--- `load_stdlib` adds the shipped specs to the run.
 --- @param text string
 --- @param load_stdlib boolean|nil
 --- @return string[]
@@ -74,6 +74,9 @@ local function frames(text, load_stdlib)
                 end
                 if f.unreached ~= nil then
                     kept[#kept + 1] = f.unreached
+                end
+                if f.growth ~= nil then
+                    kept[#kept + 1] = ('grows %d'):format(f.growth)
                 end
                 for _, fields in ipairs(f.fields) do
                     kept[#kept + 1] = table.concat(fields, '.')
@@ -201,7 +204,7 @@ describe('effects', function()
                 end
             end
         ]=]
-        assert.are.same({ 'Fornum t$5(push)', 'Fornum' }, frames(text))
+        assert.are.same({ 'Fornum t$5(push, grows 1)', 'Fornum t$5(grows 1)' }, frames(text))
     end)
 
     it('keeps the elements left and the fields, but not the length, of a Seq that the body only pops', function()
@@ -222,7 +225,7 @@ describe('effects', function()
                 end
             end
         ]=]
-        assert.are.same({ 'Fornum ps$5(pop, x, q, r)', 'Fornum ps$5(x, q, r)', 'Fornum ps$5(q, r)' }, frames(text))
+        assert.are.same({ 'Fornum ps$5(pop, grows -1, x, q, r)', 'Fornum ps$5(grows 0, x, q, r)', 'Fornum ps$5(grows -1, q, r)' }, frames(text))
     end)
 
     it('keeps nothing of a Seq that a `table` function writes, as for any `---@mut` argument', function()
@@ -340,6 +343,111 @@ describe('effects', function()
             end
         ]=]
         assert.are.same({ 'Fornum ps$5(length, q, r)', 'Fornum ps$5(length, q, r)', 'While ps$5(length, q, r)' }, frames(text))
+    end)
+
+    it('keeps the growth of a Seq that every iteration of a counting loop that goes on resizes alike', function()
+        local text = [=[
+            ---@param t integer[]
+            ---@param c boolean
+            ---@mut t
+            local function f(t, c)
+                for i = 1, 2 do
+                    if c then
+                        t[#t + 1] = 1
+                    else
+                        t[#t + 1] = 2
+                    end
+                end
+                for i = 1, 2 do
+                    if c then
+                        break
+                    elseif i == 2 then
+                        return
+                    end
+                    t[#t + 1] = 1
+                    t[#t + 1] = 2
+                end
+                -- only the paths that go on count
+                for i = 1, 2 do
+                    if c then
+                        t[#t + 1] = 1
+                        break
+                    end
+                    t[#t + 1] = 1
+                end
+                for i = 1, 2 do
+                    if c then
+                        t[#t + 1] = 1
+                    else
+                        break
+                    end
+                end
+            end
+        ]=]
+        assert.are.same(
+            { 'Fornum t$5(push, grows 1)', 'Fornum t$5(push, grows 2)', 'Fornum t$5(push, grows 1)', 'Fornum t$5(push, grows 1)' },
+            frames(text)
+        )
+    end)
+
+    it('keeps no growth when iterations resize a Seq unalike, a nested loop resizes it, or the loop has no literal step', function()
+        local text = [=[
+            ---@param t integer[]
+            ---@param c boolean
+            ---@param s integer
+            ---@mut t
+            local function f(t, c, s)
+                for i = 1, 2 do
+                    if c then
+                        t[#t + 1] = 1
+                    end
+                end
+                for i = 1, 2 do
+                    if c then
+                        t[#t + 1] = 1
+                    elseif i == 2 then
+                        t[#t] = nil
+                    else
+                        t[#t + 1] = 1
+                    end
+                end
+                for i = 1, 2 do
+                    for j = 1, 2 do
+                        t[#t + 1] = j
+                    end
+                end
+                for i = 1, 2, s do
+                    t[#t + 1] = i
+                end
+                ---@decrease 0
+                while false do
+                    t[#t + 1] = 1
+                end
+            end
+        ]=]
+        assert.are.same(
+            -- the nested loop comes first, and grows on its own
+            { 'Fornum t$5(push)', 'Fornum', 'Fornum t$5(push, grows 1)', 'Fornum t$5(push)', 'Fornum t$5(push)', 'While t$5(push)' },
+            frames(text)
+        )
+    end)
+
+    it('keeps the frame of a Seq in a class whose other field the loop writes', function()
+        local text = [=[
+            ---@class B
+            ---@field items integer[]
+            ---@field n integer
+
+            ---@param b B
+            ---@mut b
+            local function f(b)
+                for i = 1, 2 do
+                    b.items[i] = 0
+                    b.n = i
+                end
+            end
+        ]=]
+        assert.are.same({ 'Fornum b$5(length, up)' }, frames(text))
     end)
 
     it('keeps nothing of a written place that is no Seq', function()

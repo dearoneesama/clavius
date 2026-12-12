@@ -50,6 +50,22 @@ local function f(s, t, n, m, step)
     for i = 1, 2 do
         t[#t + 1] = i
     end
+    -- the length that pushes and pops give: one less, none, two more, and two more each two steps
+    for i = 1, 2 do
+        t[#t] = nil
+    end
+    for i = 1, 2 do
+        t[#t + 1] = i
+        t[#t] = nil
+    end
+    for i = 1, 2 do
+        t[#t + 1] = i
+        t[#t + 1] = i
+    end
+    for i = 1, n, 2 do
+        t[#t + 1] = i
+        t[#t + 1] = i
+    end
     -- the elements on entry that are left
     ---@decrease #t
     while #t > 0 do

@@ -13,9 +13,21 @@ loops.lua:46:5: generated invariant: forall(function(k) return implies(1 <= k an
 loops.lua:46:5: generated invariant: forall(function(k) return implies(1 <= k and k <= #s.ps and i <= k, s.ps[k] == entry(s.ps)[k]) end)
 loops.lua:50:5: generated invariant: 1 <= i and i <= 3
 loops.lua:50:5: generated invariant: #t >= #entry(t) and forall(function(k) return implies(1 <= k and k <= #entry(t), t[k] == entry(t)[k]) end)
-loops.lua:55:5: generated invariant: #entry(t) >= #t and forall(function(k) return implies(1 <= k and k <= #t, t[k] == entry(t)[k]) end)
-loops.lua:64:5: generated invariant: 1 <= i and i <= #k + 1
-loops.lua:64:5: generated invariant: #k == #entry(k)
-loops.lua:64:5: generated invariant: forall(function(j) return implies(1 <= j and j <= #k and i <= j, k[j] == entry(k)[j]) end)
-loops.lua:76:5: generated invariant: 1 <= i and i <= #three() + 1
-loops.lua:76:5: generated invariant: #three() == #entry(three())
+loops.lua:50:5: generated invariant: #t == #entry(t) + (i - 1)
+loops.lua:54:5: generated invariant: 1 <= i and i <= 3
+loops.lua:54:5: generated invariant: #entry(t) >= #t and forall(function(k) return implies(1 <= k and k <= #t, t[k] == entry(t)[k]) end)
+loops.lua:54:5: generated invariant: #t == #entry(t) - (i - 1)
+loops.lua:57:5: generated invariant: 1 <= i and i <= 3
+loops.lua:57:5: generated invariant: #t == #entry(t)
+loops.lua:61:5: generated invariant: 1 <= i and i <= 3
+loops.lua:61:5: generated invariant: #t >= #entry(t) and forall(function(k) return implies(1 <= k and k <= #entry(t), t[k] == entry(t)[k]) end)
+loops.lua:61:5: generated invariant: #t == #entry(t) + 2 * (i - 1)
+loops.lua:65:5: generated invariant: 1 <= i and i <= n + 2 and (i - 1) % 2 == 0
+loops.lua:65:5: generated invariant: #t >= #entry(t) and forall(function(k) return implies(1 <= k and k <= #entry(t), t[k] == entry(t)[k]) end)
+loops.lua:65:5: generated invariant: 2 * (#t - #entry(t)) == 2 * (i - 1)
+loops.lua:71:5: generated invariant: #entry(t) >= #t and forall(function(k) return implies(1 <= k and k <= #t, t[k] == entry(t)[k]) end)
+loops.lua:80:5: generated invariant: 1 <= i and i <= #k + 1
+loops.lua:80:5: generated invariant: #k == #entry(k)
+loops.lua:80:5: generated invariant: forall(function(j) return implies(1 <= j and j <= #k and i <= j, k[j] == entry(k)[j]) end)
+loops.lua:92:5: generated invariant: 1 <= i and i <= #three() + 1
+loops.lua:92:5: generated invariant: #three() == #entry(three())

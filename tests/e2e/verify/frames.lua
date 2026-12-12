@@ -1,8 +1,9 @@
 -- with: stdlib
 -- A loop that writes a Seq keeps its length, the fields of its elements that the body never writes,
 -- the elements that its counter hasn't reached when it writes only at the counter's index, and, when it
--- only pushes or only pops, the elements it started with or those of them left. None of them needs a
--- written invariant.
+-- only pushes or only pops, the elements it started with or those of them left. A counting loop that
+-- resizes the Seq alike in every iteration also keeps its length as the counter gives it. None of them
+-- needs a written invariant.
 ---@clavius begin
 
 ---@class verify.frames.Cell
@@ -38,7 +39,6 @@ end
 ---@pre 1 <= #t and #t <= 1000
 ---@post t[1] == old(t)[1] and #t == #old(t) + 3
 local function pad(t)
-    ---@invariant #t == #old(t) + i - 1
     for i = 1, 3 do
         t[#t + 1] = 0
     end
@@ -50,7 +50,6 @@ end
 ---@pre #t >= 3
 ---@post #t == #old(t) - 2 and t[1] == old(t)[1]
 local function drop_two(t)
-    ---@invariant #t == #old(t) - i + 1
     for i = 1, 2 do
         t[#t] = nil
     end

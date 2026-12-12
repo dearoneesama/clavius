@@ -62,6 +62,24 @@ local function plus(bound, step)
     return step < 0 and ('%s - %s'):format(bound, int(-step)) or ('%s + %s'):format(bound, int(step))
 end
 
+--- Returns a counting loop's step: 1 for an `ipairs` loop and a numeric `for` without one, the literal
+--- with its sign, or nil when it isn't a literal.
+--- @param st InvariantsState
+--- @param id NodeId the loop
+--- @return number|nil
+local function step_of(st, id)
+    local n = st.src.nodes[id] --[[@as SrcFornum|SrcForin]]
+    if n.tag == 'Forin' or n.step == nil then
+        return 1
+    end
+    local literal, negative = arena.nonzero_literal(st.src, n.step)
+    if literal == nil then
+        return nil
+    end
+    local size = assert(tonumber(source(st, literal)))
+    return negative and -size or size
+end
+
 --- Returns the range of a numeric `for` loop's counter `i`.
 --- @param st InvariantsState
 --- @param id NodeId the loop
@@ -78,10 +96,7 @@ local function counter_range(st, id, i)
         local down = ('%s < 0 and %s + %s <= %s and %s <= %s'):format(s, limit, s, i, i, start)
         return ('(%s) or (%s)'):format(up, down)
     end
-    local size = 1
-    if n.step ~= nil then
-        size = assert(tonumber(source(st, assert(arena.nonzero_literal(st.src, n.step)))))
-    end
+    local size = math.abs(assert(step_of(st, id)))
     local range
     if way == 'down' then
         range = ('%s <= %s and %s <= %s'):format(plus(limit, -size), i, i, start)
@@ -96,10 +111,11 @@ end
 
 --- Returns the generated invariants of the frames that the effects pass finds for a loop.
 --- @param st InvariantsState
+--- @param id NodeId the loop
 --- @param frames SeqFrame[]
 --- @param counter string|nil the name of the loop's counter
 --- @return string[]
-local function frame_invariants(st, frames, counter)
+local function frame_invariants(st, id, frames, counter)
     local out = {}
     for _, f in ipairs(frames) do
         local root = (st.src.nodes[f.path.root] --[[@as SrcBinder]]).name
@@ -146,6 +162,22 @@ local function frame_invariants(st, frames, counter)
             local ahead = f.unreached == 'up' and ('%s <= %s'):format(counter, k) or ('%s <= %s'):format(k, counter)
             out[#out + 1] = each(('1 <= %s and %s <= #%s and %s'):format(k, k, t, ahead), same)
         end
+        if f.growth ~= nil then
+            -- `(i - start) / step` iterations have run, each growing the Seq by `growth`
+            local loop = st.src.nodes[id] --[[@as SrcFornum|SrcForin]]
+            local start = loop.tag == 'Forin' and '1' or operand(st, loop.start)
+            local s = assert(step_of(st, id))
+            local done = ('(%s - %s)'):format(counter, start)
+            if s ~= 1 then
+                out[#out + 1] = ('%s * (#%s - #%s) == %s * %s'):format(int(s), t, e, int(f.growth), done)
+            elseif f.growth == 0 then
+                out[#out + 1] = ('#%s == #%s'):format(t, e)
+            elseif f.growth == 1 or f.growth == -1 then
+                out[#out + 1] = ('#%s == #%s %s %s'):format(t, e, f.growth == 1 and '+' or '-', done)
+            else
+                out[#out + 1] = ('#%s == #%s + %s * %s'):format(t, e, int(f.growth), done)
+            end
+        end
     end
     return out
 end
@@ -187,7 +219,7 @@ function M.report(src, res, typeinfo, effects, files)
             invariants[#invariants + 1] = ('1 <= %s and %s <= #%s + 1'):format(counter, counter, t)
             invariants[#invariants + 1] = ('#%s == #entry(%s)'):format(t, t)
         end
-        for _, inv in ipairs(frame_invariants(st, effects.frames[id] or {}, counter)) do
+        for _, inv in ipairs(frame_invariants(st, id, effects.frames[id] or {}, counter)) do
             invariants[#invariants + 1] = inv
         end
         local at = src.spans[id].file
