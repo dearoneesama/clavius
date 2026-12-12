@@ -55,9 +55,9 @@ Clavius is being developed, so this table may change over time and may not refle
 |Nil, optional types and Lua truthiness|-|
 |Floats|-|
 |Strings|-|
-|Arrays|-|
+|Arrays|As stratified table|
 |Maps|-|
-|Structures|Partial|
+|Structures|As stratified table|
 |Function types|-|
 |LuaLS Unions, enums and casts|-|
 |LuaLS Generics|-|
