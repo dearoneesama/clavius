@@ -74,12 +74,15 @@ local function invariants(b, f, entry, origin)
         -- #t == #e
         out[#out + 1] = bin('==', seq('len', { now() }), seq('len', { before() }))
     end
-    if f.prefix then
-        -- #t >= #e and forall k. 1 <= k <= #e => t[k] == e[k]
-        local longer = bin('>=', seq('len', { now() }), seq('len', { before() }))
-        local in_entry = bin('and', bin('<=', one, k()), bin('<=', k(), seq('len', { before() })))
+    if f.prefix ~= nil then
+        -- after pushes: #t >= #e and forall k. 1 <= k <= #e => t[k] == e[k]
+        -- after pops:   #e >= #t and forall k. 1 <= k <= #t => t[k] == e[k]
+        local short = f.prefix == 'push' and before or now
+        local long = f.prefix == 'push' and now or before
+        local longer = bin('>=', seq('len', { long() }), seq('len', { short() }))
+        local in_short = bin('and', bin('<=', one, k()), bin('<=', k(), seq('len', { short() })))
         local same = bin('==', seq('at', { now(), k() }), seq('at', { before(), k() }))
-        out[#out + 1] = bin('and', longer, each(in_entry, same))
+        out[#out + 1] = bin('and', longer, each(in_short, same))
     end
     if #f.fields > 0 then
         -- forall k. 1 <= k <= #t and k <= #e => t[k].x == e[k].x and ..., for each kept field path
@@ -95,6 +98,15 @@ local function invariants(b, f, entry, origin)
             same = same and bin('and', same, eq) or eq
         end
         out[#out + 1] = each(in_both, assert(same))
+    end
+    if f.unreached ~= nil then
+        -- counter up:   forall k. 1 <= k <= #t and i <= k => t[k] == e[k]
+        -- counter down: forall k. 1 <= k <= #t and k <= i => t[k] == e[k]
+        local loop = b.src.nodes[origin] --[[@as SrcFornum|SrcForin]]
+        local i = builder.add(b, { tag = 'Var', name = builder.name_of(b, loop.var or loop.names[1]) }, origin)
+        local ahead = f.unreached == 'up' and bin('<=', i, k()) or bin('<=', k(), i)
+        local range = bin('and', bin('<=', one, k()), bin('and', bin('<=', k(), seq('len', { now() })), ahead))
+        out[#out + 1] = each(range, bin('==', seq('at', { now(), k() }), seq('at', { before(), k() })))
     end
     return out
 end

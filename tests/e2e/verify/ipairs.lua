@@ -30,7 +30,6 @@ end
 local function share(ms, k)
     local giver = ms[k]
     ---@invariant ms[k].hp == old(ms)[k].hp
-    ---@invariant forall(function(j) return implies(i <= j and j <= #ms, ms[j].hp == old(ms)[j].hp) end)
     for i, m in ipairs(ms) do
         if i ~= k then
             m.hp = m.hp + giver.hp

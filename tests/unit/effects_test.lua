@@ -49,7 +49,8 @@ local CLASSES = [=[
 
 --- Runs the stages up to `effects` on `text` after the frame tests' classes, and returns, for each loop in
 --- id order, its kind and what it keeps of each Seq that it writes: the Seq's unique name, then `length`,
---- `prefix` for its elements on entry, and the kept field paths of its elements. `load_stdlib` adds the
+--- `push` or `pop` for its elements on entry, `up` or `down` for the elements its counter hasn't reached, and
+--- the kept field paths of its elements. `load_stdlib` adds the
 --- shipped specs to the run.
 --- @param text string
 --- @param load_stdlib boolean|nil
@@ -68,8 +69,11 @@ local function frames(text, load_stdlib)
                 if f.length then
                     kept[#kept + 1] = 'length'
                 end
-                if f.prefix then
-                    kept[#kept + 1] = 'prefix'
+                if f.prefix ~= nil then
+                    kept[#kept + 1] = f.prefix
+                end
+                if f.unreached ~= nil then
+                    kept[#kept + 1] = f.unreached
                 end
                 for _, fields in ipairs(f.fields) do
                     kept[#kept + 1] = table.concat(fields, '.')
@@ -180,7 +184,7 @@ describe('effects', function()
                 end
             end
         ]=]
-        assert.are.same({ 'Fornum ps$5(length, x, q.n)' }, frames(text))
+        assert.are.same({ 'Fornum ps$5(length, up, x, q.n)' }, frames(text))
     end)
 
     it('keeps the elements on entry of a Seq that the body only pushes on', function()
@@ -197,10 +201,10 @@ describe('effects', function()
                 end
             end
         ]=]
-        assert.are.same({ 'Fornum t$5(prefix)', 'Fornum' }, frames(text))
+        assert.are.same({ 'Fornum t$5(push)', 'Fornum' }, frames(text))
     end)
 
-    it('keeps the fields but not the length of a Seq that the body pops', function()
+    it('keeps the elements left and the fields, but not the length, of a Seq that the body only pops', function()
         local text = [=[
             ---@param ps P[]
             ---@mut ps
@@ -208,9 +212,17 @@ describe('effects', function()
                 for i = 1, 2 do
                     ps[#ps] = nil
                 end
+                for i = 1, 2 do
+                    ps[#ps] = nil
+                    ps[#ps + 1] = { x = 0, q = { on = false, n = 0 }, r = { on = false, n = 0 } }
+                end
+                for i = 1, 2 do
+                    ps[#ps] = nil
+                    ps[1].x = 0
+                end
             end
         ]=]
-        assert.are.same({ 'Fornum ps$5(x, q, r)' }, frames(text))
+        assert.are.same({ 'Fornum ps$5(pop, x, q, r)', 'Fornum ps$5(x, q, r)', 'Fornum ps$5(q, r)' }, frames(text))
     end)
 
     it('keeps nothing of a Seq that a `table` function writes, as for any `---@mut` argument', function()
@@ -282,7 +294,52 @@ describe('effects', function()
                 end
             end
         ]=]
-        assert.are.same({ 'Forin ps$5(q, r)' }, frames(text))
+        assert.are.same({ 'Forin ps$5(up, q, r)' }, frames(text))
+    end)
+
+    it("keeps the elements that a loop's counter hasn't reached when the body writes only at its index", function()
+        local text = [=[
+            ---@param ps P[]
+            ---@param t integer[]
+            ---@mut ps
+            ---@mut t
+            local function f(ps, t)
+                for i = 2, 1, -1 do
+                    ps[i].x = 0
+                end
+                for i = 1, 2, 2 do
+                    local p = ps[i]
+                    p.x = 0
+                end
+                for i, x in ipairs(t) do
+                    t[i] = x
+                end
+            end
+        ]=]
+        assert.are.same({ 'Fornum ps$5(length, down, q, r)', 'Fornum ps$5(length, up, q, r)', 'Forin t$6(up)' }, frames(text))
+    end)
+
+    it('keeps no unreached elements for a write at another index, a step that is not literal, or a loop with no counter', function()
+        local text = [=[
+            ---@param ps P[]
+            ---@param j integer
+            ---@param s integer
+            ---@mut ps
+            local function f(ps, j, s)
+                for i = 1, 2 do
+                    ps[i].x = 0
+                    ps[j].x = 0
+                end
+                for i = 1, 2, s do
+                    ps[i].x = 0
+                end
+                ---@decrease 0
+                while false do
+                    ps[1].x = 0
+                end
+            end
+        ]=]
+        assert.are.same({ 'Fornum ps$5(length, q, r)', 'Fornum ps$5(length, q, r)', 'While ps$5(length, q, r)' }, frames(text))
     end)
 
     it('keeps nothing of a written place that is no Seq', function()

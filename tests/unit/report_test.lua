@@ -159,7 +159,7 @@ describe('report.messages', function()
             ---@mut cs
             local function f(t, cs)
                 for k = 1, 2 do
-                    cs[k].v = 0
+                    cs[1].v = 0
                 end
                 for _, y in ipairs(t) do
                 end

@@ -332,7 +332,9 @@
    (VarDecl i$3 int)
    (VarDecl $t2 Seq$elaborate.frames.P$)
    (VarDecl i$4 int)
-   (VarDecl $t3 Seq$elaborate.frames.P$)]
+   (VarDecl $t3 Seq$elaborate.frames.P$)
+   (VarDecl i$5 int)
+   (VarDecl $t4 Seq$elaborate.frames.P$)]
   [(Assume 1 (App Seq$elaborate.frames.P$wf [(Var ps$2)]))
    (Assign $t1 (Var ps$2))
    (Block body
@@ -373,6 +375,19 @@
                    (Field elaborate.frames.Q$.n
                      (Field elaborate.frames.P$.q
                        (App Seq$elaborate.frames.P$.at [(Var $t2) (Var k$frame)]))))))))
+         (Check 5
+           (Forall
+             [(VarDecl k$frame int)]
+             [(Trigger [(App Seq$elaborate.frames.P$.at [(Var ps$2) (Var k$frame)])])]
+             (BinOp =>
+               (BinOp and
+                 (BinOp <= (Int 1) (Var k$frame))
+                 (BinOp and
+                   (BinOp <= (Var k$frame) (App Seq$elaborate.frames.P$.len [(Var ps$2)]))
+                   (BinOp <= (Var i$3) (Var k$frame))))
+               (BinOp ==
+                 (App Seq$elaborate.frames.P$.at [(Var ps$2) (Var k$frame)])
+                 (App Seq$elaborate.frames.P$.at [(Var $t2) (Var k$frame)])))))
          (Block loop$1
            [(Havoc i$3)
             (Assume 2
@@ -408,9 +423,22 @@
                       (Field elaborate.frames.Q$.n
                         (Field elaborate.frames.P$.q
                           (App Seq$elaborate.frames.P$.at [(Var $t2) (Var k$frame)]))))))))
+            (Assume 6
+              (Forall
+                [(VarDecl k$frame int)]
+                [(Trigger [(App Seq$elaborate.frames.P$.at [(Var ps$2) (Var k$frame)])])]
+                (BinOp =>
+                  (BinOp and
+                    (BinOp <= (Int 1) (Var k$frame))
+                    (BinOp and
+                      (BinOp <= (Var k$frame) (App Seq$elaborate.frames.P$.len [(Var ps$2)]))
+                      (BinOp <= (Var i$3) (Var k$frame))))
+                  (BinOp ==
+                    (App Seq$elaborate.frames.P$.at [(Var ps$2) (Var k$frame)])
+                    (App Seq$elaborate.frames.P$.at [(Var $t2) (Var k$frame)])))))
             (Branch
               (BinOp <= (Var i$3) (Int 2))
-              [(Check 5
+              [(Check 6
                  (BinOp and
                    (BinOp <= (Int 1) (Var i$3))
                    (BinOp <= (Var i$3) (App Seq$elaborate.frames.P$.len [(Var ps$2)]))))
@@ -425,15 +453,15 @@
                           (App Seq$elaborate.frames.P$.at [(Var ps$2) (Var i$3)]))
                         (Bool true)))]))
                (Assign i$3 (BinOp + (Var i$3) (Int 1)))
-               (Check 6
+               (Check 7
                  (BinOp and
                    (BinOp <= (Int 1) (Var i$3))
                    (BinOp <= (Var i$3) (BinOp + (Int 2) (Int 1)))))
-               (Check 7
+               (Check 8
                  (BinOp ==
                    (App Seq$elaborate.frames.P$.len [(Var ps$2)])
                    (App Seq$elaborate.frames.P$.len [(Var $t2)])))
-               (Check 8
+               (Check 9
                  (Forall
                    [(VarDecl k$frame int)]
                    [(Trigger [(App Seq$elaborate.frames.P$.at [(Var ps$2) (Var k$frame)])])]
@@ -456,20 +484,33 @@
                          (Field elaborate.frames.Q$.n
                            (Field elaborate.frames.P$.q
                              (App Seq$elaborate.frames.P$.at [(Var $t2) (Var k$frame)]))))))))
-               (Assume 6 (Bool false))]
+               (Check 10
+                 (Forall
+                   [(VarDecl k$frame int)]
+                   [(Trigger [(App Seq$elaborate.frames.P$.at [(Var ps$2) (Var k$frame)])])]
+                   (BinOp =>
+                     (BinOp and
+                       (BinOp <= (Int 1) (Var k$frame))
+                       (BinOp and
+                         (BinOp <= (Var k$frame) (App Seq$elaborate.frames.P$.len [(Var ps$2)]))
+                         (BinOp <= (Var i$3) (Var k$frame))))
+                     (BinOp ==
+                       (App Seq$elaborate.frames.P$.at [(Var ps$2) (Var k$frame)])
+                       (App Seq$elaborate.frames.P$.at [(Var $t2) (Var k$frame)])))))
+               (Assume 7 (Bool false))]
               [])])]
         [])
       (Branch
         (BinOp <= (Int 1) (Int 2))
-        [(Check 9
+        [(Check 11
            (BinOp and
              (BinOp <= (Int -9007199254740992) (BinOp + (Int 2) (Int 1)))
              (BinOp <= (BinOp + (Int 2) (Int 1)) (Int 9007199254740992))))
          (Assign i$4 (Int 1))
-         (Check 10
+         (Check 12
            (BinOp and (BinOp <= (Int 1) (Var i$4)) (BinOp <= (Var i$4) (BinOp + (Int 2) (Int 1)))))
          (Assign $t3 (Var ps$2))
-         (Check 11
+         (Check 13
            (BinOp and
              (BinOp >=
                (App Seq$elaborate.frames.P$.len [(Var ps$2)])
@@ -484,7 +525,7 @@
                  (BinOp ==
                    (App Seq$elaborate.frames.P$.at [(Var ps$2) (Var k$frame)])
                    (App Seq$elaborate.frames.P$.at [(Var $t3) (Var k$frame)]))))))
-         (Check 12
+         (Check 14
            (Forall
              [(VarDecl k$frame int)]
              [(Trigger [(App Seq$elaborate.frames.P$.at [(Var ps$2) (Var k$frame)])])]
@@ -507,13 +548,13 @@
                      (App Seq$elaborate.frames.P$.at [(Var $t3) (Var k$frame)])))))))
          (Block loop$2
            [(Havoc i$4)
-            (Assume 7
+            (Assume 8
               (BinOp and
                 (BinOp <= (Int 1) (Var i$4))
                 (BinOp <= (Var i$4) (BinOp + (Int 2) (Int 1)))))
             (Havoc ps$2)
-            (Assume 8 (App Seq$elaborate.frames.P$wf [(Var ps$2)]))
-            (Assume 9
+            (Assume 9 (App Seq$elaborate.frames.P$wf [(Var ps$2)]))
+            (Assume 10
               (BinOp and
                 (BinOp >=
                   (App Seq$elaborate.frames.P$.len [(Var ps$2)])
@@ -528,7 +569,7 @@
                     (BinOp ==
                       (App Seq$elaborate.frames.P$.at [(Var ps$2) (Var k$frame)])
                       (App Seq$elaborate.frames.P$.at [(Var $t3) (Var k$frame)]))))))
-            (Assume 10
+            (Assume 11
               (Forall
                 [(VarDecl k$frame int)]
                 [(Trigger [(App Seq$elaborate.frames.P$.at [(Var ps$2) (Var k$frame)])])]
@@ -551,7 +592,7 @@
                         (App Seq$elaborate.frames.P$.at [(Var $t3) (Var k$frame)])))))))
             (Branch
               (BinOp <= (Var i$4) (Int 2))
-              [(Check 13
+              [(Check 15
                  (BinOp and
                    (BinOp <=
                      (Int -9007199254740992)
@@ -559,7 +600,7 @@
                    (BinOp <=
                      (BinOp + (App Seq$elaborate.frames.P$.len [(Var ps$2)]) (Int 1))
                      (Int 9007199254740992))))
-               (Assume 11
+               (Assume 12
                  (BinOp <=
                    (App Seq$elaborate.frames.P$.len
                      [(App Seq$elaborate.frames.P$.push
@@ -573,11 +614,11 @@
                     (App elaborate.frames.P$mk
                       [(Var i$4) (App elaborate.frames.Q$mk [(Bool false) (Int 0)])])]))
                (Assign i$4 (BinOp + (Var i$4) (Int 1)))
-               (Check 14
+               (Check 16
                  (BinOp and
                    (BinOp <= (Int 1) (Var i$4))
                    (BinOp <= (Var i$4) (BinOp + (Int 2) (Int 1)))))
-               (Check 15
+               (Check 17
                  (BinOp and
                    (BinOp >=
                      (App Seq$elaborate.frames.P$.len [(Var ps$2)])
@@ -592,7 +633,7 @@
                        (BinOp ==
                          (App Seq$elaborate.frames.P$.at [(Var ps$2) (Var k$frame)])
                          (App Seq$elaborate.frames.P$.at [(Var $t3) (Var k$frame)]))))))
-               (Check 16
+               (Check 18
                  (Forall
                    [(VarDecl k$frame int)]
                    [(Trigger [(App Seq$elaborate.frames.P$.at [(Var ps$2) (Var k$frame)])])]
@@ -613,7 +654,154 @@
                            (App Seq$elaborate.frames.P$.at [(Var ps$2) (Var k$frame)]))
                          (Field elaborate.frames.P$.q
                            (App Seq$elaborate.frames.P$.at [(Var $t3) (Var k$frame)])))))))
-               (Assume 12 (Bool false))]
+               (Assume 13 (Bool false))]
+              [])])]
+        [])
+      (Branch
+        (BinOp <= (Int 1) (Int 2))
+        [(Check 19
+           (BinOp and
+             (BinOp <= (Int -9007199254740992) (BinOp + (Int 2) (Int 1)))
+             (BinOp <= (BinOp + (Int 2) (Int 1)) (Int 9007199254740992))))
+         (Assign i$5 (Int 1))
+         (Check 20
+           (BinOp and (BinOp <= (Int 1) (Var i$5)) (BinOp <= (Var i$5) (BinOp + (Int 2) (Int 1)))))
+         (Assign $t4 (Var ps$2))
+         (Check 21
+           (BinOp and
+             (BinOp >=
+               (App Seq$elaborate.frames.P$.len [(Var $t4)])
+               (App Seq$elaborate.frames.P$.len [(Var ps$2)]))
+             (Forall
+               [(VarDecl k$frame int)]
+               [(Trigger [(App Seq$elaborate.frames.P$.at [(Var ps$2) (Var k$frame)])])]
+               (BinOp =>
+                 (BinOp and
+                   (BinOp <= (Int 1) (Var k$frame))
+                   (BinOp <= (Var k$frame) (App Seq$elaborate.frames.P$.len [(Var ps$2)])))
+                 (BinOp ==
+                   (App Seq$elaborate.frames.P$.at [(Var ps$2) (Var k$frame)])
+                   (App Seq$elaborate.frames.P$.at [(Var $t4) (Var k$frame)]))))))
+         (Check 22
+           (Forall
+             [(VarDecl k$frame int)]
+             [(Trigger [(App Seq$elaborate.frames.P$.at [(Var ps$2) (Var k$frame)])])]
+             (BinOp =>
+               (BinOp and
+                 (BinOp <= (Int 1) (Var k$frame))
+                 (BinOp and
+                   (BinOp <= (Var k$frame) (App Seq$elaborate.frames.P$.len [(Var ps$2)]))
+                   (BinOp <= (Var k$frame) (App Seq$elaborate.frames.P$.len [(Var $t4)]))))
+               (BinOp and
+                 (BinOp ==
+                   (Field elaborate.frames.P$.x
+                     (App Seq$elaborate.frames.P$.at [(Var ps$2) (Var k$frame)]))
+                   (Field elaborate.frames.P$.x
+                     (App Seq$elaborate.frames.P$.at [(Var $t4) (Var k$frame)])))
+                 (BinOp ==
+                   (Field elaborate.frames.P$.q
+                     (App Seq$elaborate.frames.P$.at [(Var ps$2) (Var k$frame)]))
+                   (Field elaborate.frames.P$.q
+                     (App Seq$elaborate.frames.P$.at [(Var $t4) (Var k$frame)])))))))
+         (Block loop$3
+           [(Havoc i$5)
+            (Assume 14
+              (BinOp and
+                (BinOp <= (Int 1) (Var i$5))
+                (BinOp <= (Var i$5) (BinOp + (Int 2) (Int 1)))))
+            (Havoc ps$2)
+            (Assume 15 (App Seq$elaborate.frames.P$wf [(Var ps$2)]))
+            (Assume 16
+              (BinOp and
+                (BinOp >=
+                  (App Seq$elaborate.frames.P$.len [(Var $t4)])
+                  (App Seq$elaborate.frames.P$.len [(Var ps$2)]))
+                (Forall
+                  [(VarDecl k$frame int)]
+                  [(Trigger [(App Seq$elaborate.frames.P$.at [(Var ps$2) (Var k$frame)])])]
+                  (BinOp =>
+                    (BinOp and
+                      (BinOp <= (Int 1) (Var k$frame))
+                      (BinOp <= (Var k$frame) (App Seq$elaborate.frames.P$.len [(Var ps$2)])))
+                    (BinOp ==
+                      (App Seq$elaborate.frames.P$.at [(Var ps$2) (Var k$frame)])
+                      (App Seq$elaborate.frames.P$.at [(Var $t4) (Var k$frame)]))))))
+            (Assume 17
+              (Forall
+                [(VarDecl k$frame int)]
+                [(Trigger [(App Seq$elaborate.frames.P$.at [(Var ps$2) (Var k$frame)])])]
+                (BinOp =>
+                  (BinOp and
+                    (BinOp <= (Int 1) (Var k$frame))
+                    (BinOp and
+                      (BinOp <= (Var k$frame) (App Seq$elaborate.frames.P$.len [(Var ps$2)]))
+                      (BinOp <= (Var k$frame) (App Seq$elaborate.frames.P$.len [(Var $t4)]))))
+                  (BinOp and
+                    (BinOp ==
+                      (Field elaborate.frames.P$.x
+                        (App Seq$elaborate.frames.P$.at [(Var ps$2) (Var k$frame)]))
+                      (Field elaborate.frames.P$.x
+                        (App Seq$elaborate.frames.P$.at [(Var $t4) (Var k$frame)])))
+                    (BinOp ==
+                      (Field elaborate.frames.P$.q
+                        (App Seq$elaborate.frames.P$.at [(Var ps$2) (Var k$frame)]))
+                      (Field elaborate.frames.P$.q
+                        (App Seq$elaborate.frames.P$.at [(Var $t4) (Var k$frame)])))))))
+            (Branch
+              (BinOp <= (Var i$5) (Int 2))
+              [(Check 23
+                 (BinOp and
+                   (BinOp <= (Int 1) (App Seq$elaborate.frames.P$.len [(Var ps$2)]))
+                   (BinOp <=
+                     (App Seq$elaborate.frames.P$.len [(Var ps$2)])
+                     (App Seq$elaborate.frames.P$.len [(Var ps$2)]))))
+               (Assign ps$2
+                 (App Seq$elaborate.frames.P$.sub
+                   [(Var ps$2)
+                    (Int 1)
+                    (BinOp - (App Seq$elaborate.frames.P$.len [(Var ps$2)]) (Int 1))]))
+               (Assign i$5 (BinOp + (Var i$5) (Int 1)))
+               (Check 24
+                 (BinOp and
+                   (BinOp <= (Int 1) (Var i$5))
+                   (BinOp <= (Var i$5) (BinOp + (Int 2) (Int 1)))))
+               (Check 25
+                 (BinOp and
+                   (BinOp >=
+                     (App Seq$elaborate.frames.P$.len [(Var $t4)])
+                     (App Seq$elaborate.frames.P$.len [(Var ps$2)]))
+                   (Forall
+                     [(VarDecl k$frame int)]
+                     [(Trigger [(App Seq$elaborate.frames.P$.at [(Var ps$2) (Var k$frame)])])]
+                     (BinOp =>
+                       (BinOp and
+                         (BinOp <= (Int 1) (Var k$frame))
+                         (BinOp <= (Var k$frame) (App Seq$elaborate.frames.P$.len [(Var ps$2)])))
+                       (BinOp ==
+                         (App Seq$elaborate.frames.P$.at [(Var ps$2) (Var k$frame)])
+                         (App Seq$elaborate.frames.P$.at [(Var $t4) (Var k$frame)]))))))
+               (Check 26
+                 (Forall
+                   [(VarDecl k$frame int)]
+                   [(Trigger [(App Seq$elaborate.frames.P$.at [(Var ps$2) (Var k$frame)])])]
+                   (BinOp =>
+                     (BinOp and
+                       (BinOp <= (Int 1) (Var k$frame))
+                       (BinOp and
+                         (BinOp <= (Var k$frame) (App Seq$elaborate.frames.P$.len [(Var ps$2)]))
+                         (BinOp <= (Var k$frame) (App Seq$elaborate.frames.P$.len [(Var $t4)]))))
+                     (BinOp and
+                       (BinOp ==
+                         (Field elaborate.frames.P$.x
+                           (App Seq$elaborate.frames.P$.at [(Var ps$2) (Var k$frame)]))
+                         (Field elaborate.frames.P$.x
+                           (App Seq$elaborate.frames.P$.at [(Var $t4) (Var k$frame)])))
+                       (BinOp ==
+                         (Field elaborate.frames.P$.q
+                           (App Seq$elaborate.frames.P$.at [(Var ps$2) (Var k$frame)]))
+                         (Field elaborate.frames.P$.q
+                           (App Seq$elaborate.frames.P$.at [(Var $t4) (Var k$frame)])))))))
+               (Assume 18 (Bool false))]
               [])])]
         [])])])
 
@@ -621,28 +809,44 @@
 (obligation 2 :kind invariant_entry :node 30)
 (obligation 3 :kind invariant_entry :node 30)
 (obligation 4 :kind invariant_entry :node 30)
-(obligation 5 :kind index :node 22)
-(obligation 6 :kind invariant_preserved :node 30)
+(obligation 5 :kind invariant_entry :node 30)
+(obligation 6 :kind index :node 22)
 (obligation 7 :kind invariant_preserved :node 30)
 (obligation 8 :kind invariant_preserved :node 30)
-(obligation 9 :kind for_bound :node 55)
-(obligation 10 :kind invariant_entry :node 55)
-(obligation 11 :kind invariant_entry :node 55)
+(obligation 9 :kind invariant_preserved :node 30)
+(obligation 10 :kind invariant_preserved :node 30)
+(obligation 11 :kind for_bound :node 55)
 (obligation 12 :kind invariant_entry :node 55)
-(obligation 13 :kind range :node 38)
-(obligation 14 :kind invariant_preserved :node 55)
-(obligation 15 :kind invariant_preserved :node 55)
+(obligation 13 :kind invariant_entry :node 55)
+(obligation 14 :kind invariant_entry :node 55)
+(obligation 15 :kind range :node 38)
 (obligation 16 :kind invariant_preserved :node 55)
+(obligation 17 :kind invariant_preserved :node 55)
+(obligation 18 :kind invariant_preserved :node 55)
+(obligation 19 :kind for_bound :node 66)
+(obligation 20 :kind invariant_entry :node 66)
+(obligation 21 :kind invariant_entry :node 66)
+(obligation 22 :kind invariant_entry :node 66)
+(obligation 23 :kind index :node 62)
+(obligation 24 :kind invariant_preserved :node 66)
+(obligation 25 :kind invariant_preserved :node 66)
+(obligation 26 :kind invariant_preserved :node 66)
 
-(assumption 1 :kind boundary :node 16 :decl 57)
+(assumption 1 :kind boundary :node 16 :decl 68)
 (assumption 2 :kind invariant :node 30)
 (assumption 3 :kind type_fact :node 30)
 (assumption 4 :kind invariant :node 30)
 (assumption 5 :kind invariant :node 30)
-(assumption 6 :kind back_edge :node 30)
-(assumption 7 :kind invariant :node 55)
-(assumption 8 :kind type_fact :node 55)
-(assumption 9 :kind invariant :node 55)
+(assumption 6 :kind invariant :node 30)
+(assumption 7 :kind back_edge :node 30)
+(assumption 8 :kind invariant :node 55)
+(assumption 9 :kind type_fact :node 55)
 (assumption 10 :kind invariant :node 55)
-(assumption 11 :kind length_bound :node 39)
-(assumption 12 :kind back_edge :node 55)
+(assumption 11 :kind invariant :node 55)
+(assumption 12 :kind length_bound :node 39)
+(assumption 13 :kind back_edge :node 55)
+(assumption 14 :kind invariant :node 66)
+(assumption 15 :kind type_fact :node 66)
+(assumption 16 :kind invariant :node 66)
+(assumption 17 :kind invariant :node 66)
+(assumption 18 :kind back_edge :node 66)

@@ -21,13 +21,14 @@
 --
 -- A write to an element of a Seq, `t[i] = v` or `s.ps[i].hp = 0`, writes the whole Seq, `t` or `s.ps`,
 -- since the index may differ in each iteration. So for each Seq that a loop writes, the pass also finds
--- the frame that its body can't change: the length, the elements on entry, or field paths of the
--- elements. Elaboration turns it into generated invariants:
+-- the frame that its body can't change: the length, the elements on entry or those of them left after
+-- pops, field paths of the elements, or the elements that the loop's counter hasn't reached. Elaboration turns it into generated invariants:
 --
---   for i = 1, #ps do     -- keeps #ps, and each ps[k].name
+--   for i = 1, #ps do     -- keeps #ps, each ps[k].name, and each ps[k] from i on
 --       ps[i].hp = 0
 --   end
 
+local arena = require 'clavius.ir.arena'
 local source_nodes = require 'clavius.ir.source_nodes'
 local support = require 'clavius.ir.support'
 local typetab = require 'clavius.ir.typetab'
@@ -41,13 +42,17 @@ local typetab = require 'clavius.ir.typetab'
 --- @field path FieldPath
 --- @field kind FrameWriteKind
 
---- What a loop keeps of a Seq that it writes.
+--- What a loop keeps of a Seq that it writes. When `prefix` is set, the body only pushes or only pops,
+--- which keeps the elements on entry, or those of them that are left. When `unreached` is set, the
+--- elements that the loop's counter hasn't reached are kept: those from the counter on when it moves
+--- up, and up to it when down.
 --- @class SeqFrame
 --- @field path FieldPath the Seq's place, which only has fields
 --- @field ty TypeId the Seq's type
 --- @field length boolean whether its length is kept
---- @field prefix boolean whether its elements on entry are kept
+--- @field prefix 'push'|'pop'|nil how the body resizes it, when it does nothing else under it
 --- @field fields string[][] the field paths of its elements that are kept
+--- @field unreached 'up'|'down'|nil the way the counter moves, when the loop writes only at its index
 
 --- @class Effects
 --- @field writes table<NodeId, FieldPath[]> what each loop in marked code writes of the locals declared outside it: what assignments write, then calls
@@ -111,6 +116,7 @@ end
 --- @class FrameState
 --- @field src SrcArena
 --- @field own Ownership
+--- @field res Resolution
 --- @field typeinfo TypeInfo
 --- @field tt TypeTab
 
@@ -174,6 +180,29 @@ local function kept(st, ty, reached, prefix, out)
     end
 end
 
+--- Returns the Binder of a counting loop's counter and the way it moves: up for an `ipairs` loop and a
+--- numeric `for` without a step or with a positive literal one, and down with a negative literal one.
+--- Nil for any other loop.
+--- @param st FrameState
+--- @param id NodeId the loop
+--- @return NodeId|nil counter
+--- @return 'up'|'down'|nil way
+local function counter(st, id)
+    local n = st.src.nodes[id]
+    if n.tag == 'Forin' then
+        return n.names[1], 'up'
+    elseif n.tag ~= 'Fornum' then
+        return nil, nil
+    elseif n.step == nil then
+        return n.var, 'up'
+    end
+    local literal, negative = arena.nonzero_literal(st.src, n.step)
+    if literal == nil then
+        return nil, nil
+    end
+    return n.var, negative and 'down' or 'up'
+end
+
 --- Works out what the loop `id` keeps of the Seq at `w` from the writes of its body. Each write under `w`
 --- is one of:
 --- - a `set` at `w` or a table above it: the Seq may be replaced, so nothing is kept (nil)
@@ -182,8 +211,9 @@ end
 ---   (`ps[i].q.on` -> {q, on}, `ps[i].xs[j]` -> {xs}, `ps[i]` -> {} for the whole element)
 ---
 --- Then it keeps the length when nothing resized the Seq (unless it is the `ipairs` loop's own Seq), the
---- elements on entry when every write under `w` was a push, and the fields that `kept` finds untouched.
---- Nil when none of these is kept.
+--- elements on entry when every write under `w` was a push, or those left when every one was a pop, the
+--- fields that `kept` finds untouched, and the elements the counter hasn't reached when every write
+--- under `w` is at the counter's index, `t[i]` or the `ipairs` element. Nil when none of these is kept.
 --- @param st FrameState
 --- @param id NodeId the loop
 --- @param w FieldPath the Seq's place, fields only (`ps`, `s.ps`)
@@ -192,7 +222,9 @@ end
 --- @return SeqFrame|nil
 local function frame(st, id, w, ty, body)
     local m = #w.steps
-    local resized, only_push = false, true
+    local resized, only_push, only_pop = false, true, true
+    local binder, way = counter(st, id)
+    local at_counter = true
     --- @type string[][]
     local reached = {}
     local all_reached = false
@@ -208,6 +240,7 @@ local function frame(st, id, w, ty, body)
         elseif within and #p.steps == m then
             resized = true
             only_push = only_push and write.kind == 'push'
+            only_pop = only_pop and write.kind == 'pop'
         elseif within then
             -- an element, or a field path below one, up to the next index
             local rest = {}
@@ -220,6 +253,12 @@ local function frame(st, id, w, ty, body)
             all_reached = all_reached or #rest == 0
             reached[#reached + 1] = rest
             only_push = false
+            only_pop = false
+            -- the key is the counter itself, or the `ipairs` element's, which is its Binder
+            local key = p.steps[m + 1] --[[@as NodeId]]
+            local k = st.src.nodes[key]
+            local named = k.tag == 'Id' and st.res.decl[key] or (k.tag == 'Binder' and key or nil)
+            at_counter = at_counter and named == binder
         end
     end
     local elem = typetab.elem(st.tt, ty)
@@ -235,11 +274,18 @@ local function frame(st, id, w, ty, body)
         own = own and iterated.steps[i] == w.steps[i]
     end
     local length = not resized and not own
-    local prefix = resized and only_push
-    if not length and not prefix and #fields == 0 then
+    --- @type 'push'|'pop'|nil
+    local prefix = nil
+    if resized and only_push then
+        prefix = 'push'
+    elseif resized and only_pop then
+        prefix = 'pop'
+    end
+    local unreached = at_counter and not resized and way or nil
+    if not length and prefix == nil and #fields == 0 and unreached == nil then
         return nil
     end
-    return { path = w, ty = ty, length = length, prefix = prefix, fields = fields }
+    return { path = w, ty = ty, length = length, prefix = prefix, fields = fields, unreached = unreached }
 end
 
 --- Returns the frames of the Seqs among the places `ws` that the loop `id` writes.
@@ -275,10 +321,11 @@ end
 --- @param src SrcArena
 --- @param own Ownership
 --- @param idx NodeIndex
+--- @param res Resolution
 --- @param typeinfo TypeInfo
 --- @param tt TypeTab
 --- @return Effects
-function M.run(src, own, idx, typeinfo, tt)
+function M.run(src, own, idx, res, typeinfo, tt)
     --- @type Effects
     local out = { writes = {}, frames = {} }
     --- @type table<NodeId, table<string, boolean>>
@@ -302,7 +349,7 @@ function M.run(src, own, idx, typeinfo, tt)
     end
 
     --- @type FrameState
-    local st = { src = src, own = own, typeinfo = typeinfo, tt = tt }
+    local st = { src = src, own = own, res = res, typeinfo = typeinfo, tt = tt }
     for id = 1, #src.nodes do
         if out.writes[id] ~= nil then
             local frames = frames_of(st, id, out.writes[id])
