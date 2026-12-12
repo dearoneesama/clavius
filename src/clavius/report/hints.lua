@@ -64,18 +64,20 @@ function M.stores(src)
     return out
 end
 
---- Returns whether a Function takes or returns a Seq, or a class that holds one.
+--- Returns whether a Function takes or returns a value of the kind `tag`, such as a Seq, or a class or
+--- Seq that holds one.
 --- @param src SrcArena
 --- @param typeinfo TypeInfo
 --- @param tt TypeTab
 --- @param id NodeId
+--- @param tag 'seq' | 'opaque'
 --- @return boolean
-function M.holds_arrays(src, typeinfo, tt, id)
+function M.crosses(src, typeinfo, tt, id, tag)
     local fn = src.nodes[id] --[[@as SrcFunction]]
     local places = { unpack(fn.params) }
     places[#places + 1] = arena.directives(src, fn, 'ClvReturn')[1]
     for _, p in ipairs(places) do
-        if typetab.holds_seq(tt, typeinfo.types[p]) then
+        if typetab.holds(tt, typeinfo.types[p], tag) then
             return true
         end
     end

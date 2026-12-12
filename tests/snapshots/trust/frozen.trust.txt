@@ -1,0 +1,34 @@
+Trust report: frozen.lua
+
+  @unsafe functions
+    load         frozen.lua:28  tables frozen
+    show         frozen.lua:33  tables
+    reload       frozen.lua:38  tables frozen
+    next_level   frozen.lua:92  tables frozen
+
+  callers outside verification
+    start        frozen.lua:43  tables frozen
+    restart      frozen.lua:50  tables frozen
+    defs_of      frozen.lua:57  tables frozen
+    score        frozen.lua:68  tables frozen
+    width        frozen.lua:74  tables frozen
+    stage_width  frozen.lua:80  tables frozen
+    count        frozen.lua:86  tables frozen arrays
+
+  tables
+    the tables that the functions marked `tables` take from callers outside verification, or return
+    or write when they are trusted, hold their classes' fields and no other keys, have no metatable,
+    and share no table with another place. A trusted function writes only the tables it takes as
+    `---@mut` or `---@move`, and keeps only those it takes as `---@move` and frozen ones
+
+  frozen
+    nothing writes the frozen tables that the functions marked `frozen` take from callers outside
+    verification, or return or write when they are trusted: those that a `---@frozen` parameter,
+    value or field holds, and the values of `---@frozen` classes
+
+  arrays
+    a `T[]` among the tables of the functions marked `arrays` holds a `T` at and only at the
+    indices in `1..#t`
+
+  length bound
+    an array that exec code holds has at most 2^53 - 1 elements

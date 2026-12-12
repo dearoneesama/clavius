@@ -1,0 +1,21 @@
+Trust report: opaque.lua
+
+  callers outside verification
+    count  opaque.lua:6  tables opaque arrays
+
+  tables
+    the tables that the functions marked `tables` take from callers outside verification, or return
+    or write when they are trusted, hold their classes' fields and no other keys, have no metatable,
+    and share no table with another place. A trusted function writes only the tables it takes as
+    `---@mut` or `---@move`, and keeps only those it takes as `---@move` and frozen ones
+
+  opaque values
+    a value of an unverifiable type among the tables of the functions marked `opaque` is assumed
+    only to share no table with another place
+
+  arrays
+    a `T[]` among the tables of the functions marked `arrays` holds a `T` at and only at the
+    indices in `1..#t`
+
+  length bound
+    an array that exec code holds has at most 2^53 - 1 elements

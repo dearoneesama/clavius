@@ -199,7 +199,7 @@ end
 --- @param exec boolean
 --- @return string
 local function predicate_name(tt, ty, exec)
-    if exec or not typetab.holds_seq(tt, ty) then
+    if exec or not typetab.holds(tt, ty, 'seq') then
         return type_name(tt, ty) .. '$wf'
     end
     return type_name(tt, ty) .. '$gwf'
@@ -629,7 +629,7 @@ function M.run(src, file, typeinfo, tt, core)
         if M.has_fact(tt, ty, true) then
             predicate(c, decls, tt, ty, true)
         end
-        if typetab.holds_seq(tt, ty) and M.has_fact(tt, ty, false) then
+        if typetab.holds(tt, ty, 'seq') and M.has_fact(tt, ty, false) then
             predicate(c, decls, tt, ty, false)
         end
     end

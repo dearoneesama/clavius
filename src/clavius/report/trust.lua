@@ -5,14 +5,15 @@
 --
 --     @unsafe functions
 --       bump      prog.lua:8
---       load      prog.lua:10  tables
+--       load      prog.lua:10  tables opaque
 --
 --     @extern functions
 --       host.log  game.meta.lua:12  @no_callback
 --
 --     callers outside verification
 --       inc       prog.lua:15
---       move      prog.lua:22  tables
+--       move      prog.lua:22  tables arrays
+--       draw      prog.lua:26  tables frozen
 --
 --     assumptions
 --       n > 0     prog.lua:30
@@ -27,10 +28,20 @@
 --       the tables that the functions marked `tables` take from callers outside verification, or return
 --       or write when they are trusted, hold their classes' fields and no other keys, have no metatable,
 --       and share no table with another place. A trusted function writes only the tables it takes as
---       `---@mut` or `---@move`, and keeps only those it takes as `---@move`
+--       `---@mut` or `---@move`, and keeps only those it takes as `---@move` and frozen ones
+--
+--     frozen
+--       nothing writes the frozen tables that the functions marked `frozen` take from callers outside
+--       verification, or return or write when they are trusted: those that a `---@frozen` parameter,
+--       value or field holds, and the values of `---@frozen` classes
+--
+--     opaque values
+--       a value of an unverifiable type among the tables of the functions marked `opaque` is assumed
+--       only to share no table with another place
 --
 --     arrays
---       a `T[]` among those tables holds a `T` at each index in `1..#t` and nothing else
+--       a `T[]` among the tables of the functions marked `arrays` holds a `T` at and only at the
+--       indices in `1..#t`
 --
 --     length bound
 --       an array that exec code holds has at most 2^53 - 1 elements
@@ -47,16 +58,21 @@
 --   proves those at each call, but a caller in unmarked code doesn't, so they are trusted to hold there.
 -- - `move` takes a table, which a caller in unmarked code is trusted to pass in the shape of its
 --   class: its fields and nothing else, no metatable, and no table in two places.
+-- - `draw` takes a frozen table, which verified code may keep, so a caller in unmarked code is trusted
+--   never to write it.
 -- - The `---@assume n > 0` on line 30 is a fact that nothing proves.
 -- - `math.min`'s shipped spec is trusted, as written by the Clavius version named.
 -- - Verified code that calls a library function, `math.floor(a / b)` included, relies on nothing outside
 --   verification replacing it, as `math.min = f` would.
--- - The arrays among those tables have no gaps, and those that exec code holds fit the length bound.
+-- - A value of an unverifiable type among `load`'s tables, which verified code only passes on, comes
+--   with no shape to trust.
+-- - The arrays among `move`'s tables have no gaps, and those that exec code holds fit the length bound.
 
 local arena = require 'clavius.ir.arena'
 local clavius = require 'clavius'
 local hints = require 'clavius.report.hints'
 local support = require 'clavius.ir.support'
+local typetab = require 'clavius.ir.typetab'
 
 local M = {}
 
@@ -115,19 +131,23 @@ end
 --- @param prog CoreProgram
 --- @param src SrcArena
 --- @param index NodeIndex
+--- @param res Resolution
 --- @param typeinfo TypeInfo
 --- @param tt TypeTab
 --- @param files table<FileId, SourceFile> every file of the run
 --- @param main FileId the Lua file that was verified
 --- @return string[]
-function M.report(prog, src, index, typeinfo, tt, files, main)
+function M.report(prog, src, index, res, typeinfo, tt, files, main)
     local seen, fns, assumes = {}, {}, {}
     -- a library function that Clavius builds in relies on the library's, as a stdlib spec does
     local builtin = false
-    -- the functions whose tables cross the boundary
+    -- the functions whose tables cross the boundary, and those of them whose tables hold arrays or
+    -- opaque values
     local tables = {}
-    -- whether arrays cross it, and whether exec code grows one
-    local crossing, grown = false, false
+    local arrays = {}
+    local opaques = {}
+    -- whether exec code grows an array
+    local grown = false
     for _, a in ipairs(prog.assumptions) do
         if a.kind == 'trusted' and a.decl ~= nil and not seen[a.decl] then
             seen[a.decl] = true
@@ -135,7 +155,8 @@ function M.report(prog, src, index, typeinfo, tt, files, main)
         elseif a.kind == 'boundary' then
             local decl = assert(a.decl)
             tables[decl] = true
-            crossing = crossing or hints.holds_arrays(src, typeinfo, tt, decl)
+            arrays[decl] = arrays[decl] or hints.crosses(src, typeinfo, tt, decl, 'seq')
+            opaques[decl] = opaques[decl] or hints.crosses(src, typeinfo, tt, decl, 'opaque')
             if not seen[decl] then
                 seen[decl] = true
                 fns[#fns + 1] = decl
@@ -164,6 +185,10 @@ function M.report(prog, src, index, typeinfo, tt, files, main)
     local callers = {}
     --- @type TrustEntry[]
     local stdlib = {}
+    -- whether frozen tables, opaque values and arrays cross the boundary
+    local frozen = false
+    local opaque = false
+    local crossing = false
     -- the longest name, so the locations line up across the sections
     local width = 0
     for _, id in ipairs(fns) do
@@ -179,6 +204,34 @@ function M.report(prog, src, index, typeinfo, tt, files, main)
         end
         if tables[id] then
             flags[#flags + 1] = 'tables'
+        end
+        -- verified code relies on the frozen tables it is given: a trusted function gives them by its
+        -- value and the `---@mut` parameters it writes
+        local trusted = f.kind ~= 'module' or arena.has_directive(src, fn, 'ClvUnsafe')
+        local places = trusted and arena.directives(src, fn, 'ClvReturn') or fn.params
+        if trusted then
+            for _, p in ipairs(fn.params) do
+                if res.mut[p] then
+                    places[#places + 1] = p
+                end
+            end
+        end
+        local shares = false
+        for _, p in ipairs(places) do
+            local ty = typeinfo.types[p]
+            shares = shares or res.frozen[p] == true or (ty ~= nil and typetab.holds_frozen(tt, ty))
+        end
+        if shares then
+            flags[#flags + 1] = 'frozen'
+            frozen = true
+        end
+        if opaques[id] then
+            flags[#flags + 1] = 'opaque'
+            opaque = true
+        end
+        if arrays[id] then
+            flags[#flags + 1] = 'arrays'
+            crossing = true
         end
         local entry = {
             name = name_of(src, index, id),
@@ -227,12 +280,26 @@ function M.report(prog, src, index, typeinfo, tt, files, main)
         out[#out + 1] = '    the tables that the functions marked `tables` take from callers outside verification, or return'
         out[#out + 1] = "    or write when they are trusted, hold their classes' fields and no other keys, have no metatable,"
         out[#out + 1] = '    and share no table with another place. A trusted function writes only the tables it takes as'
-        out[#out + 1] = '    `---@mut` or `---@move`, and keeps only those it takes as `---@move`'
+        out[#out + 1] = '    `---@mut` or `---@move`, and keeps only those it takes as `---@move` and frozen ones'
+    end
+    if frozen then
+        out[#out + 1] = ''
+        out[#out + 1] = '  frozen'
+        out[#out + 1] = '    nothing writes the frozen tables that the functions marked `frozen` take from callers outside'
+        out[#out + 1] = '    verification, or return or write when they are trusted: those that a `---@frozen` parameter,'
+        out[#out + 1] = '    value or field holds, and the values of `---@frozen` classes'
+    end
+    if opaque then
+        out[#out + 1] = ''
+        out[#out + 1] = '  opaque values'
+        out[#out + 1] = '    a value of an unverifiable type among the tables of the functions marked `opaque` is assumed'
+        out[#out + 1] = '    only to share no table with another place'
     end
     if crossing then
         out[#out + 1] = ''
         out[#out + 1] = '  arrays'
-        out[#out + 1] = '    a `T[]` among those tables holds a `T` at each index in `1..#t` and nothing else'
+        out[#out + 1] = '    a `T[]` among the tables of the functions marked `arrays` holds a `T` at and only at the'
+        out[#out + 1] = '    indices in `1..#t`'
     end
     if crossing or grown then
         out[#out + 1] = ''

@@ -201,7 +201,7 @@ local function run_lua(args, text, out, err)
     -- empty unless asked for
     sections[#sections + 1] = profile_report.report(c.src, assert(c.res), prog, profile, c.files)
     if args.trust_report then
-        sections[#sections + 1] = trust.report(prog, c.src, assert(c.index), assert(c.typeinfo), c.typetab, c.files, c.file)
+        sections[#sections + 1] = trust.report(prog, c.src, assert(c.index), assert(c.res), assert(c.typeinfo), c.typetab, c.files, c.file)
     end
     write_sections(out, sections)
     return #failed > 0 and M.EXIT_FAILED or M.EXIT_OK

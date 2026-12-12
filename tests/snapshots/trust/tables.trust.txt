@@ -20,4 +20,4 @@ Trust report: tables.lua
     the tables that the functions marked `tables` take from callers outside verification, or return
     or write when they are trusted, hold their classes' fields and no other keys, have no metatable,
     and share no table with another place. A trusted function writes only the tables it takes as
-    `---@mut` or `---@move`, and keeps only those it takes as `---@move`
+    `---@mut` or `---@move`, and keeps only those it takes as `---@move` and frozen ones

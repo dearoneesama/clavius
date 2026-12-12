@@ -144,19 +144,44 @@ function M.is_seq(tt, id)
     return tt.types[id].tag == 'seq'
 end
 
---- Returns whether a type is a Seq's or holds one in a field.
+--- Returns whether a type is of the kind `tag`, such as `seq`, or holds one in a field or element.
+--- @param tt TypeTab
+--- @param id TypeId
+--- @param tag 'seq' | 'opaque'
+--- @return boolean
+function M.holds(tt, id, tag)
+    local desc = tt.types[id]
+    if desc.tag == tag then
+        return true
+    elseif desc.tag == 'seq' then
+        return M.holds(tt, desc.elem, tag)
+    elseif desc.tag ~= 'struct' then
+        return false
+    end
+    for _, f in ipairs(desc.fields) do
+        if M.holds(tt, f.type, tag) then
+            return true
+        end
+    end
+    return false
+end
+
+--- Returns whether a value of a type may hold a frozen table: it is a frozen class's, or has a frozen
+--- field, or holds a value that does.
 --- @param tt TypeTab
 --- @param id TypeId
 --- @return boolean
-function M.holds_seq(tt, id)
-    if M.is_seq(tt, id) then
+function M.holds_frozen(tt, id)
+    local desc = tt.types[id]
+    if M.is_frozen(tt, id) then
         return true
-    elseif not M.is_struct(tt, id) then
+    elseif desc.tag == 'seq' then
+        return M.holds_frozen(tt, desc.elem)
+    elseif desc.tag ~= 'struct' then
         return false
     end
-    local desc = tt.types[id] --[[@as TypeStruct]]
     for _, f in ipairs(desc.fields) do
-        if M.holds_seq(tt, f.type) then
+        if f.frozen or M.holds_frozen(tt, f.type) then
             return true
         end
     end
