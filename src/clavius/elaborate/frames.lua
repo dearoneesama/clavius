@@ -128,8 +128,7 @@ end
 --- @param b Builder
 --- @param out NodeId[]
 --- @param id NodeId
---- @mut b
---- @mut out
+--- @mut b, out
 function M.enter(b, out, id)
     local entries = {}
     for i, f in ipairs(b.effects.frames[id] or {}) do
@@ -146,8 +145,7 @@ end
 --- @param b Builder
 --- @param out NodeId[]
 --- @param id NodeId
---- @mut b
---- @mut out
+--- @mut b, out
 function M.assume(b, out, id)
     for i, f in ipairs(b.effects.frames[id] or {}) do
         for _, inv in ipairs(invariants(b, f, b.entries[id][i], id)) do
@@ -160,8 +158,7 @@ end
 --- @param b Builder
 --- @param out NodeId[]
 --- @param id NodeId
---- @mut b
---- @mut out
+--- @mut b, out
 function M.check(b, out, id)
     for i, f in ipairs(b.effects.frames[id] or {}) do
         for _, inv in ipairs(invariants(b, f, b.entries[id][i], id)) do

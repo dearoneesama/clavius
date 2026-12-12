@@ -22,8 +22,7 @@ local FROZEN = [=[
     ---@field own S
     ---@field n integer
     ---@field f_all S[]
-    ---@frozen f_src
-    ---@frozen f_all
+    ---@frozen f_src, f_all
 
     ---@class FSpan
     ---@frozen
@@ -198,10 +197,8 @@ describe('ownership', function()
             ---@param sp FSpan
             ---@param l L
             ---@param fs S[]
-            ---@frozen src
-            ---@frozen fs
-            ---@mut b
-            ---@mut l
+            ---@frozen src, fs
+            ---@mut b, l
             local function f(src, b, sp, l, fs)
                 src.x = 1 --! E-ownership
                 b.f_src.x = 1 --! E-ownership
@@ -239,8 +236,7 @@ describe('ownership', function()
             ---@param l L
             ---@param sp FSpan
             ---@frozen src
-            ---@mut b
-            ---@mut l
+            ---@mut b, l
             ---@return S
             local function f(src, b, l, sp)
                 b.own = src --! E-ownership
@@ -309,8 +305,7 @@ describe('ownership', function()
 
             ---@param src S
             ---@return Box
-            ---@frozen src
-            ---@frozen result
+            ---@frozen src, result
             local function wrap(src)
                 return { inner = src }
             end
@@ -320,9 +315,7 @@ describe('ownership', function()
             ---@param fs S[]
             ---@param g FOdd-name
             ---@param r FRec
-            ---@frozen src
-            ---@frozen bx
-            ---@frozen fs
+            ---@frozen src, bx, fs
             local function k(src, bx, fs, g, r)
                 local q = same_box(bx).inner --! E-ownership
                 local d = make().f_src --! E-ownership
@@ -536,8 +529,7 @@ describe('ownership', function()
 
             ---@param a P
             ---@param b P
-            ---@mut a
-            ---@mut b
+            ---@mut a, b
             local function f(a, b)
                 local s = a.q
                 step(a, s) --! E-ownership
@@ -960,8 +952,7 @@ describe('ownership', function()
 
             ---@param q Q
             ---@param r Q
-            ---@mut q
-            ---@mut r
+            ---@mut q, r
             local function both(q, r) end
 
             ---@param q Q
@@ -975,8 +966,7 @@ describe('ownership', function()
 
             ---@param a P
             ---@param b P
-            ---@mut a
-            ---@mut b
+            ---@mut a, b
             local function f(a, b)
                 step(a, b.q, a.x)
                 step(a, a.q, 1) --! E-ownership
@@ -1085,8 +1075,7 @@ describe('ownership', function()
 
             ---@param a P
             ---@param b Q
-            ---@mut a
-            ---@mut b
+            ---@mut a, b
             ---@return boolean
             local function two(a, b) return true end
 
@@ -1094,8 +1083,7 @@ describe('ownership', function()
             ---@param t integer[]
             ---@param i integer
             ---@param j integer
-            ---@mut ps
-            ---@mut t
+            ---@mut ps, t
             local function f(ps, t, i, j)
                 local p = ps[i].q
                 ps[j] = ps[#ps] -- alias-write, and moving `ps[#ps]` replaced by no target is path-move's
@@ -1230,8 +1218,7 @@ describe('ownership', function()
             ---@param s P[]
             ---@param t integer[]
             ---@param ps P[]
-            ---@mut ps
-            ---@mut t
+            ---@mut ps, t
             local function f(s, t, ps)
                 for i, p in ipairs(ps) do
                     p.x = 1
@@ -1310,8 +1297,7 @@ describe('ownership', function()
             ---@param t integer[]
             ---@param ts integer[][]
             ---@param k integer
-            ---@mut t
-            ---@mut ts
+            ---@mut t, ts
             local function f(t, ts, k)
                 for _, x in ipairs(t) do
                     t[#t + 1] = x --! E-ownership
@@ -1346,8 +1332,7 @@ describe('ownership', function()
             ---@param ps P[]
             ---@param a integer
             ---@param b integer
-            ---@mut ts
-            ---@mut ps
+            ---@mut ts, ps
             local function f(ts, ps, a, b)
                 for _, x in ipairs(ts[a][b]) do
                     ts[a][b][#ts[a][b] + 1] = 1 --! E-ownership

@@ -113,10 +113,7 @@ end
 --- @param assumed table<integer, boolean> the assumptions that an `Assume` in a unit names
 --- @param labels ValidateLabels
 --- @param diags Diag[]
---- @mut checked
---- @mut assumed
---- @mut labels
---- @mut diags
+--- @mut checked, assumed, labels, diags
 local function check_statements(core, ids, tables, checked, assumed, labels, diags)
     for i, id in ipairs(ids) do
         local n = core.nodes[id]

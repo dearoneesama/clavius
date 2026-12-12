@@ -56,11 +56,7 @@ end
 --- @param builtins table<string, boolean>
 --- @param fns NodeId[]
 --- @param diags Diag[]
---- @mut functions
---- @mut kinds
---- @mut builtins
---- @mut fns
---- @mut diags
+--- @mut functions, kinds, builtins, fns, diags
 local function declare(src, m, functions, kinds, builtins, fns, diags)
     local block = src.nodes[m.root] --[[@as SrcBlock]]
     for _, id in ipairs(block.statements) do

@@ -32,8 +32,7 @@ end
 --- @param lhs NodeId
 --- @param rhs NodeId
 --- @param out NodeId[]
---- @mut b
---- @mut out
+--- @mut b, out
 --- @decrease id
 --- @return NodeId term
 local function short_circuit(b, id, op, lhs, rhs, out)
@@ -238,8 +237,7 @@ end
 --- @param b Builder
 --- @param id NodeId the Local, or the Set of an assignment to one name
 --- @param out NodeId[]
---- @mut b
---- @mut out
+--- @mut b, out
 function M.choose(b, id, out)
     local n = b.src.nodes[id] --[[@as SrcLocal|SrcSet]]
     local call = n.values[1]
@@ -286,8 +284,7 @@ end
 --- @param i integer
 --- @param t NodeId
 --- @param out NodeId[]
---- @mut b
---- @mut out
+--- @mut b, out
 --- @return NodeId term
 function M.settle(b, ids, i, t, out)
     for j = i + 1, #ids do
@@ -306,8 +303,7 @@ end
 --- @param n SrcCall
 --- @param fn SrcFunction
 --- @param out NodeId[]
---- @mut b
---- @mut out
+--- @mut b, out
 --- @return table<NodeId, NodeId> subst
 local function arguments(b, n, fn, out)
     --- @type table<NodeId, NodeId>
@@ -330,8 +326,7 @@ end
 --- @param fn_id NodeId
 --- @param subst table<NodeId, NodeId>
 --- @param out NodeId[]
---- @mut b
---- @mut out
+--- @mut b, out
 --- @return boolean recursive whether the call stays in the cycle
 local function check_decrease(b, id, fn_id, subst, out)
     local caller = b.fn and b.fn.id
@@ -364,8 +359,7 @@ end
 --- @param exec boolean whether the callee is exec code, rather than a lemma
 --- @param id NodeId the call
 --- @param decl NodeId|nil the trusted callee
---- @mut b
---- @mut out
+--- @mut b, out
 --- @return NodeId value
 --- @return boolean assumed
 local function havoc_value(b, out, ty, trusted, exec, id, decl)
@@ -393,8 +387,7 @@ end
 --- @param b Builder
 --- @param id NodeId
 --- @param out NodeId[]
---- @mut b
---- @mut out
+--- @mut b, out
 --- @decrease id
 --- @return NodeId|nil term
 function M.call(b, id, out)
@@ -476,8 +469,7 @@ end
 --- @param b Builder
 --- @param id NodeId
 --- @param out NodeId[]
---- @mut b
---- @mut out
+--- @mut b, out
 --- @decrease id
 --- @return NodeId|nil term
 function M.table_call(b, id, out)
@@ -582,8 +574,7 @@ end
 --- @param out NodeId[]
 --- @param d NodeId the divisor
 --- @param origin NodeId
---- @mut b
---- @mut out
+--- @mut b, out
 local function check_divisor(b, out, d, origin)
     local zero = builder.add(b, { tag = 'Int', text = '0' }, origin)
     builder.check(b, out, 'div_zero', builder.add(b, { tag = 'BinOp', op = '!=', lhs = d, rhs = zero }, origin), origin)
@@ -594,8 +585,7 @@ end
 --- @param b Builder
 --- @param id NodeId
 --- @param out NodeId[]
---- @mut b
---- @mut out
+--- @mut b, out
 --- @decrease id
 --- @return NodeId term
 local function floordiv(b, id, out)
@@ -621,8 +611,7 @@ end
 --- @param id NodeId
 --- @param n SrcBinOp
 --- @param out NodeId[]
---- @mut b
---- @mut out
+--- @mut b, out
 --- @decrease id
 --- @return NodeId term
 local function mod(b, id, n, out)
@@ -645,8 +634,7 @@ end
 --- @param b Builder
 --- @param id NodeId
 --- @param out NodeId[]
---- @mut b
---- @mut out
+--- @mut b, out
 --- @decrease id
 --- @return NodeId term
 function M.spec_call(b, id, out)
@@ -677,8 +665,7 @@ end
 --- @param key NodeId
 --- @param origin NodeId
 --- @param past boolean|nil
---- @mut b
---- @mut out
+--- @mut b, out
 function M.check_index(b, out, ty, seq, key, origin, past)
     local one = builder.add(b, { tag = 'Int', text = '1' }, origin)
     local len = builder.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, ty, 'len'), args = { seq } }, origin)
@@ -718,8 +705,7 @@ end
 --- @param out NodeId[]
 --- @param node NodeId
 --- @param values table<NodeId, NodeId>
---- @mut b
---- @mut out
+--- @mut b, out
 function M.disjoint(b, out, node, values)
     for _, p in ipairs(b.own.pending_at[node] or {}) do
         -- not all_equal(differ) or all_equal(same) or values[1] == values[2]
@@ -758,8 +744,7 @@ local SEQ_FNS = {
 --- @param b Builder
 --- @param id NodeId
 --- @param out NodeId[]
---- @mut b
---- @mut out
+--- @mut b, out
 --- @decrease id
 --- @return NodeId term
 local function seq_function(b, id, out)
@@ -791,8 +776,7 @@ end
 --- @param b Builder
 --- @param id NodeId
 --- @param out NodeId[]
---- @mut b
---- @mut out
+--- @mut b, out
 --- @decrease id
 --- @return NodeId term
 function M.lower(b, id, out)
@@ -919,8 +903,7 @@ end
 --- @param b Builder
 --- @param id NodeId
 --- @param out NodeId[]
---- @mut b
---- @mut out
+--- @mut b, out
 --- @decrease id
 --- @return NodeId term
 function constructor(b, id, out)
@@ -955,8 +938,7 @@ end
 --- @param b Builder
 --- @param id NodeId
 --- @param out NodeId[]
---- @mut b
---- @mut out
+--- @mut b, out
 --- @decrease id
 --- @return NodeId term
 function list(b, id, out)

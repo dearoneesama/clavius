@@ -222,8 +222,7 @@ end
 --- @param st TypesState
 --- @param n SrcClvClass
 --- @param fields TypeField[]
---- @mut st
---- @mut fields
+--- @mut st, fields
 --- @return boolean
 local function frozen_fields(st, n, fields)
     --- @type table<string, boolean>

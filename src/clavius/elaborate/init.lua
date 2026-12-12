@@ -22,8 +22,7 @@ local statement, lower_set, snapshot_keys
 --- @param b Builder
 --- @param out NodeId[]
 --- @param origin NodeId a Return, or the Function when its body ends
---- @mut b
---- @mut out
+--- @mut b, out
 local function check_posts(b, out, origin)
     local fn = assert(b.fn)
     for _, post in ipairs(fn.posts) do
@@ -37,8 +36,7 @@ end
 --- @param n SrcIf
 --- @param i integer
 --- @param out NodeId[]
---- @mut b
---- @mut out
+--- @mut b, out
 local function lower_if(b, n, i, out)
     local arm_id = n.arms[i]
     local arm = b.src.nodes[arm_id] --[[@as SrcIfArm]]
@@ -59,8 +57,7 @@ end
 --- @param out NodeId[]
 --- @param kind 'invariant_entry' | 'invariant_preserved'
 --- @param id NodeId the loop
---- @mut b
---- @mut out
+--- @mut b, out
 local function check_invariants(b, out, kind, id)
     if kind == 'invariant_entry' then
         frames.enter(b, out, id)
@@ -81,8 +78,7 @@ end
 --- @param b Builder
 --- @param out NodeId[]
 --- @param id NodeId the loop
---- @mut b
---- @mut out
+--- @mut b, out
 --- @return string[]|nil top
 local function loop_head(b, out, id)
     local loop = b.src.nodes[id] --[[@as SrcWhile|SrcRepeat|SrcFornum|SrcForin]]
@@ -128,8 +124,7 @@ end
 --- @param out NodeId[]
 --- @param id NodeId the loop
 --- @param top string[]|nil the values of the measure's expressions at the head
---- @mut b
---- @mut out
+--- @mut b, out
 local function loop_back(b, out, id, top)
     check_invariants(b, out, 'invariant_preserved', id)
     if top ~= nil then
@@ -154,8 +149,7 @@ end
 --- @param body NodeId
 --- @param label string
 --- @param out NodeId[]
---- @mut b
---- @mut out
+--- @mut b, out
 local function loop_body(b, body, label, out)
     b.breaks[#b.breaks + 1] = label
     statement(b, body, out)
@@ -193,8 +187,7 @@ end
 --- @param id NodeId
 --- @param n SrcWhile
 --- @param out NodeId[]
---- @mut b
---- @mut out
+--- @mut b, out
 local function lower_while(b, id, n, out)
     check_invariants(b, out, 'invariant_entry', id)
     local label = builder.loop_label(b)
@@ -237,8 +230,7 @@ end
 --- @param id NodeId
 --- @param n SrcRepeat
 --- @param out NodeId[]
---- @mut b
---- @mut out
+--- @mut b, out
 local function lower_repeat(b, id, n, out)
     check_invariants(b, out, 'invariant_entry', id)
     local label = builder.loop_label(b)
@@ -257,8 +249,7 @@ end
 --- @param b Builder
 --- @param id NodeId
 --- @param out NodeId[]
---- @mut b
---- @mut out
+--- @mut b, out
 --- @return NodeId term
 local function bound_once(b, id, out)
     local t = expr.lower(b, id, out)
@@ -360,8 +351,7 @@ end
 --- @param id NodeId
 --- @param n SrcFornum
 --- @param out NodeId[]
---- @mut b
---- @mut out
+--- @mut b, out
 local function lower_fornum(b, id, n, out)
     local start = bound_once(b, n.start, out)
     local limit = bound_once(b, n.limit, out)
@@ -479,8 +469,7 @@ end
 --- @param id NodeId
 --- @param n SrcForin
 --- @param out NodeId[]
---- @mut b
---- @mut out
+--- @mut b, out
 local function lower_forin(b, id, n, out)
     local source = assert(b.res.ipairs[id])
     local ty = b.typeinfo.types[source]
@@ -580,8 +569,7 @@ end
 --- @param b Builder
 --- @param id NodeId the Call
 --- @param out NodeId[]
---- @mut b
---- @mut out
+--- @mut b, out
 local function generalize_body(b, id, out)
     local n = b.src.nodes[id] --[[@as SrcCall]]
     local fn = b.src.nodes[n.args[1]] --[[@as SrcFunction]]
@@ -606,8 +594,7 @@ end
 --- @param b Builder
 --- @param id NodeId the Call
 --- @param out NodeId[]
---- @mut b
---- @mut out
+--- @mut b, out
 local function generalize_lemma(b, id, out)
     local fn = b.src.nodes[b.res.generalize_lemmas[id]] --[[@as SrcFunction]]
     local vars = {}
@@ -647,8 +634,7 @@ end
 --- @param b Builder
 --- @param id NodeId
 --- @param out NodeId[]
---- @mut b
---- @mut out
+--- @mut b, out
 --- @decrease id
 function statement(b, id, out)
     local n = b.src.nodes[id]
@@ -755,8 +741,7 @@ end
 --- @param b Builder
 --- @param out NodeId[]
 --- @param alias FieldPath
---- @mut b
---- @mut out
+--- @mut b, out
 function snapshot_keys(b, out, alias)
     for _, step in ipairs(alias.steps) do
         local key = b.key_terms[step]
@@ -797,8 +782,7 @@ end
 --- @param t NodeId
 --- @param v NodeId the value's node
 --- @param value NodeId|nil its term, nil for a pop
---- @mut b
---- @mut out
+--- @mut b, out
 local function store(b, out, id, t, v, value)
     local n = b.src.nodes[id] --[[@as SrcSet]]
     local path = assert(b.own.paths[t])
@@ -852,8 +836,7 @@ end
 --- @param id NodeId
 --- @param n SrcSet
 --- @param out NodeId[]
---- @mut b
---- @mut out
+--- @mut b, out
 function lower_set(b, id, n, out)
     -- the keys, then the values, in the order Lua evaluates them
     local order = {}
@@ -1203,8 +1186,7 @@ end
 --- @param id NodeId the statement
 --- @param in_region boolean
 --- @param units NodeId[]
---- @mut b
---- @mut units
+--- @mut b, units
 --- @return boolean
 local function definition_units(b, id, in_region, units)
     local n = b.src.nodes[id]

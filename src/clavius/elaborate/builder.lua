@@ -156,8 +156,7 @@ end
 --- @param out NodeId[]
 --- @param node CoreNode
 --- @param origin NodeId
---- @mut b
---- @mut out
+--- @mut b, out
 function M.emit(b, out, node, origin)
     out[#out + 1] = M.add(b, node, origin)
 end
@@ -170,8 +169,7 @@ end
 --- @param cond NodeId
 --- @param origin NodeId
 --- @param clause NodeId|nil
---- @mut b
---- @mut out
+--- @mut b, out
 function M.check(b, out, kind, cond, origin, clause)
     b.obligations[#b.obligations + 1] = { kind = kind, node = origin, clause = clause }
     M.emit(b, out, { tag = 'Check', obligation = #b.obligations, cond = cond }, origin)
@@ -182,8 +180,7 @@ end
 --- @param out NodeId[]
 --- @param cond NodeId
 --- @param p PendingObligation
---- @mut b
---- @mut out
+--- @mut b, out
 function M.check_pending(b, out, cond, p)
     b.obligations[#b.obligations + 1] = { kind = p.kind, node = p.node, pending = p.id, places = p.places }
     M.emit(b, out, { tag = 'Check', obligation = #b.obligations, cond = cond }, p.node)
@@ -196,8 +193,7 @@ end
 --- @param kind 'invariant_entry' | 'invariant_preserved'
 --- @param cond NodeId
 --- @param loop NodeId
---- @mut b
---- @mut out
+--- @mut b, out
 function M.check_frame(b, out, kind, cond, loop)
     b.obligations[#b.obligations + 1] = { kind = kind, node = loop, frame = true }
     M.emit(b, out, { tag = 'Check', obligation = #b.obligations, cond = cond }, loop)
@@ -211,8 +207,7 @@ end
 --- @param cond NodeId
 --- @param origin NodeId
 --- @param decl NodeId|nil
---- @mut b
---- @mut out
+--- @mut b, out
 function M.assume(b, out, kind, cond, origin, decl)
     b.assumptions[#b.assumptions + 1] = { kind = kind, node = origin, decl = decl }
     M.emit(b, out, { tag = 'Assume', assumption = #b.assumptions, cond = cond }, origin)
@@ -322,8 +317,7 @@ end
 --- @param ty TypeId
 --- @param t NodeId
 --- @param origin NodeId
---- @mut b
---- @mut out
+--- @mut b, out
 function M.assume_bound(b, out, ty, t, origin)
     M.assume(b, out, 'length_bound', coretypes.within_bound(b.core, b.tt, ty, t, b.src.spans[origin]), origin)
 end
@@ -417,8 +411,7 @@ end
 --- @param path FieldPath
 --- @param value NodeId
 --- @param origin NodeId
---- @mut b
---- @mut out
+--- @mut b, out
 function M.assign(b, out, path, value, origin)
     local name = M.name_of(b, path.root)
     if #path.steps > 0 then
@@ -436,8 +429,7 @@ end
 --- @param from TypeId|nil
 --- @param t NodeId
 --- @param origin NodeId
---- @mut b
---- @mut out
+--- @mut b, out
 function M.narrow(b, out, to, from, t, origin)
     if to == from or b.spec then
         return
@@ -479,8 +471,7 @@ end
 --- @param out NodeId[]
 --- @param except NodeId|nil a spec function's Function node
 --- @param origin NodeId
---- @mut b
---- @mut out
+--- @mut b, out
 function M.definitions(b, out, except, origin)
     -- this spits out all assumptions although some may not needed.
     for _, spec in ipairs(b.specs) do

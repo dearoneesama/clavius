@@ -281,8 +281,7 @@ end
 --- @param from integer
 --- @param chosen integer[]
 --- @param out integer[][]
---- @mut chosen
---- @mut out
+--- @mut chosen, out
 --- @decrease k
 local function subsets(n, k, from, chosen, out)
     if k == 0 then
@@ -418,9 +417,7 @@ end
 --- @param groups table<NodeId, NodeId[]>
 --- @param bad table<NodeId, boolean>
 --- @param diags Diag[]
---- @mut groups
---- @mut bad
---- @mut diags
+--- @mut groups, bad, diags
 local function marks(st, idx, groups, bad, diags)
     for _, id in ipairs(idx.by_tag.Call or {}) do
         if st.res.prelude[id] == 'trigger' then

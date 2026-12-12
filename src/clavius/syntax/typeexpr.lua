@@ -261,8 +261,7 @@ end
 --- Parses the `<T, U>` after `fun`, a class name or an alias name into ClvTypeGeneric nodes.
 --- @param src SrcArena
 --- @param lx DocLexer
---- @mut src
---- @mut lx
+--- @mut src, lx
 --- @return NodeId[]
 function M.generics(src, lx)
     local out = {}
@@ -283,8 +282,7 @@ end
 --- it.
 --- @param src SrcArena
 --- @param lx DocLexer
---- @mut src
---- @mut lx
+--- @mut src, lx
 --- @return NodeId
 local function fun_type(src, lx)
     local first = M.next(lx) --[[@as DocToken]]
@@ -351,8 +349,7 @@ end
 --- Parses a table type `{ x: T, y?: U, [K]: V }`. A field may be wrapped in parentheses.
 --- @param src SrcArena
 --- @param lx DocLexer
---- @mut src
---- @mut lx
+--- @mut src, lx
 --- @return NodeId
 local function table_type(src, lx)
     local open = M.next(lx) --[[@as DocToken]]
@@ -394,8 +391,7 @@ end
 --- Parses a tuple type `[A, B]`.
 --- @param src SrcArena
 --- @param lx DocLexer
---- @mut src
---- @mut lx
+--- @mut src, lx
 --- @return NodeId
 local function tuple_type(src, lx)
     local open = M.next(lx) --[[@as DocToken]]
@@ -418,8 +414,7 @@ end
 --- nil and takes nothing when the touching tokens hold no backtick type.
 --- @param src SrcArena
 --- @param lx DocLexer
---- @mut src
---- @mut lx
+--- @mut src, lx
 --- @return NodeId|nil
 local function code_type(src, lx)
     local parts, code, count = {}, nil, 0
@@ -454,8 +449,7 @@ end
 --- type. Any `<args>` and then any `[]` may follow it.
 --- @param src SrcArena
 --- @param lx DocLexer
---- @mut src
---- @mut lx
+--- @mut src, lx
 --- @return NodeId
 function M.unit(src, lx)
     local t = M.peek(lx)
@@ -521,9 +515,7 @@ end
 --- @param src SrcArena
 --- @param lx DocLexer
 --- @param members NodeId[]
---- @mut src
---- @mut lx
---- @mut members
+--- @mut src, lx, members
 local function continued_members(src, lx, members)
     for i = lx.used + 1, #lx.lines do
         local line = lx.lines[i]
@@ -545,8 +537,7 @@ end
 --- @param src SrcArena
 --- @param lx DocLexer
 --- @param top boolean
---- @mut src
---- @mut lx
+--- @mut src, lx
 --- @return NodeId
 function parse_type(src, lx, top)
     local members = {}
@@ -577,8 +568,7 @@ end
 --- Parses a type at the top of a directive, with its `---|` lines.
 --- @param src SrcArena
 --- @param lx DocLexer
---- @mut src
---- @mut lx
+--- @mut src, lx
 --- @return NodeId
 function M.parse(src, lx)
     return parse_type(src, lx, true)
@@ -587,8 +577,7 @@ end
 --- Parses a type nested in a directive's arguments, such as a generic's bound.
 --- @param src SrcArena
 --- @param lx DocLexer
---- @mut src
---- @mut lx
+--- @mut src, lx
 --- @return NodeId
 function M.parse_inner(src, lx)
     return parse_type(src, lx, false)

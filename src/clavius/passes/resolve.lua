@@ -832,8 +832,7 @@ end
 --- @param d NodeId the ClvRevealWithFuel
 --- @param scope integer
 --- @param revealed table<NodeId, boolean>
---- @mut st
---- @mut revealed
+--- @mut st, revealed
 local function visit_fuel(st, d, scope, revealed)
     local dn = st.src.nodes[d] --[[@as SrcClvRevealWithFuel]]
     local b = lookup(st, scope, dn.name, true)

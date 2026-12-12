@@ -464,10 +464,8 @@ describe('types', function()
             ---@param p P
             ---@param n integer
             ---@return integer
-            ---@frozen p, n
-            --! E-misplaced-directive
-            ---@frozen result
-            --! E-misplaced-directive
+            ---@frozen p, n, result
+            --! E-misplaced-directive E-misplaced-directive
             local function f(p, n)
                 ---@frozen
                 local q = p
@@ -615,9 +613,8 @@ describe('types', function()
             ---@param p P
             ---@param n integer
             ---@param s thread
-            ---@mut p, n
+            ---@mut p, n, s
             --! E-misplaced-directive
-            ---@mut s
             ---@post old(p).x <= p.x
             local function f(p, n, s)
                 p.x = n

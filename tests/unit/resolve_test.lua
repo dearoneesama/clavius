@@ -355,15 +355,14 @@ describe('resolve', function()
             ---@param c P
             ---@param d P
             ---@param e P
-            ---@mut a, b, e
+            ---@mut a, b
+            ---@mut e
             ---@mut b
             --! E-misplaced-directive
             ---@move c, c
             --! E-misplaced-directive
-            ---@frozen d, z
-            --! E-misplaced-directive
-            ---@frozen e
-            --! E-misplaced-directive
+            ---@frozen d, z, e
+            --! E-misplaced-directive E-misplaced-directive
             local function f(a, b, c, d, e) end
             ---@clavius end
             ]=]

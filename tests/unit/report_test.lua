@@ -221,8 +221,7 @@ describe('report.messages', function()
             ---@param i integer
             ---@param j integer
             ---@param k integer
-            ---@mut t
-            ---@mut ps
+            ---@mut t, ps
             ---@pre 1 <= i and i <= #t and 1 <= j and j <= #t and 1 <= k and k <= #t and i <= #ps
             local function f(t, ps, i, j, k)
                 t[i], t[j], t[k] = t[j], t[k], t[i]
@@ -236,10 +235,10 @@ describe('report.messages', function()
         assert.are.same({}, c.diags)
         local prog = assert(c.prog)
         assert.are.same({
-            '14:11: disjoint: `t[i]` and `t[j]` may be one place, since their indices may be equal [O4]',
-            '14:17: disjoint: `t[i]` and `t[k]` may be one place, since their indices may be equal [O5]',
-            '14:17: disjoint: `t[j]` and `t[k]` may be one place, since their indices may be equal [O6]',
-            '16:5: disjoint: `p` and `ps[j]` may be one place, since their indices may be equal [O11]',
+            '13:11: disjoint: `t[i]` and `t[j]` may be one place, since their indices may be equal [O4]',
+            '13:17: disjoint: `t[i]` and `t[k]` may be one place, since their indices may be equal [O5]',
+            '13:17: disjoint: `t[j]` and `t[k]` may be one place, since their indices may be equal [O6]',
+            '15:5: disjoint: `p` and `ps[j]` may be one place, since their indices may be equal [O11]',
         }, messages.failures({ 4, 5, 6, 11 }, prog, c.src, c.files))
     end)
 
@@ -249,8 +248,7 @@ describe('report.messages', function()
             ---@param ps integer[]
             ---@param t integer[]
             ---@param j integer
-            ---@mut ps
-            ---@mut t
+            ---@mut ps, t
             local function f(ps, t, j)
                 table.insert(ps, j, 0)
                 ps[1] = table.remove(t)
@@ -261,8 +259,8 @@ describe('report.messages', function()
         assert.are.same({}, c.diags)
         local prog = assert(c.prog)
         assert.are.same({
-            '8:5: index: `table.insert(ps, j, 0)` may take a position outside its array, or remove from an empty one [O1]',
-            '9:13: index: `table.remove(t)` may take a position outside its array, or remove from an empty one [O2]',
+            '7:5: index: `table.insert(ps, j, 0)` may take a position outside its array, or remove from an empty one [O1]',
+            '8:13: index: `table.remove(t)` may take a position outside its array, or remove from an empty one [O2]',
         }, messages.failures({ 1, 2 }, prog, c.src, c.files))
     end)
 

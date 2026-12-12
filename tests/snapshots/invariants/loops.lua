@@ -25,8 +25,7 @@ end
 ---@param n integer
 ---@param m integer
 ---@param step integer
----@mut s
----@mut t
+---@mut s, t
 local function f(s, t, n, m, step)
     -- whole steps; the length, `q` and the elements from `i` on
     for i = 1, n, 3 do

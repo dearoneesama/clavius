@@ -122,8 +122,7 @@ describe('effects', function()
 
             ---@param p P
             ---@param q P
-            ---@mut p
-            ---@mut q
+            ---@mut p, q
             local function f(p, q)
                 while p.x < 1 do
                     while p.y < 1 do
@@ -148,8 +147,7 @@ describe('effects', function()
 
             ---@param t integer[]
             ---@param b B
-            ---@mut t
-            ---@mut b
+            ---@mut t, b
             local function f(t, b)
                 for i = 1, 2 do
                     t[i] = 0
@@ -232,8 +230,7 @@ describe('effects', function()
         local text = [=[
             ---@param ps P[]
             ---@param t integer[]
-            ---@mut ps
-            ---@mut t
+            ---@mut ps, t
             local function f(ps, t)
                 for i = 1, 2 do
                     table.insert(t, i)
@@ -304,8 +301,7 @@ describe('effects', function()
         local text = [=[
             ---@param ps P[]
             ---@param t integer[]
-            ---@mut ps
-            ---@mut t
+            ---@mut ps, t
             local function f(ps, t)
                 for i = 2, 1, -1 do
                     ps[i].x = 0

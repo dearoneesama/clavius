@@ -86,8 +86,7 @@ end
 --- @param w FieldPath
 --- @param out Effects
 --- @param seen table<NodeId, table<string, boolean>> loop -> place -> already recorded
---- @mut out
---- @mut seen
+--- @mut out, seen
 local function record(src, idx, id, w, out, seen)
     -- the Seq that holds the first index
     local steps = {}
