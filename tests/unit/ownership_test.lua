@@ -856,7 +856,7 @@ describe('ownership', function()
             end
 
             ---@clavius end
-        ]=])
+        ]=], nil, true)
     end)
 
     it('takes the Seq of `table.insert` and `table.remove` as a `---@mut` argument, past a live alias of an element', function()
@@ -875,7 +875,7 @@ describe('ownership', function()
                 table.remove(ps)
             end
             ---@clavius end
-            ]=])
+            ]=], nil, true)
     end)
 
     it('keeps the Seq of an `ipairs` loop, with its length, and aliases a table element for an iteration', function()
@@ -913,7 +913,7 @@ describe('ownership', function()
             end
 
             ---@clavius end
-        ]=])
+        ]=], nil, true)
         local own = assert(c.ownership)
         local found = {}
         for id, n in ipairs(c.src.nodes) do
@@ -953,7 +953,7 @@ describe('ownership', function()
             end
 
             ---@clavius end
-        ]=])
+        ]=], nil, true)
         assert.are.same({
             'qs[j] = {}: j~=k',
             'qs[j][#qs[j] + 1] = { x = 1, q = { on = true }, r = { on = true } }: j~=k',
@@ -989,7 +989,9 @@ describe('ownership', function()
             end
 
             ---@clavius end
-        ]=]
+        ]=],
+            nil,
+            true
         )
         local keys = {}
         for i, d in ipairs(c.diags) do

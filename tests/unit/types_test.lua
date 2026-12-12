@@ -1172,7 +1172,9 @@ describe('types', function()
                 local d = table.remove(t, true) --! E-type-mismatch
                 local e = table.insert(t, 1) --! E-type-mismatch
             end
-            ]=]
+            ]=],
+            nil,
+            true
         )
         local found = {}
         for id, n in ipairs(c.src.nodes) do

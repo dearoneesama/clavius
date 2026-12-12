@@ -1015,7 +1015,9 @@ describe('resolve', function()
                 --! E-mode
             end
             ---@clavius end
-            ]=]
+            ]=],
+            nil,
+            true
         )
         local res = assert(c.res)
         local found = {}
@@ -1025,6 +1027,22 @@ describe('resolve', function()
             end
         end
         assert.are.same({ 'table.insert', 'table.insert', 'table.remove', 'table.maxn' }, found)
+    end)
+
+    it('has the built-in `table` functions only in a run with the shipped specs', function()
+        local c = markers.expect_diags(
+            'resolve',
+            [=[
+            ---@clavius begin
+            ---@param t integer[]
+            ---@mut t
+            local function f(t)
+                table.insert(t, 1) --! E-unsupported-call
+            end
+            ---@clavius end
+            ]=]
+        )
+        assert.are.same({}, assert(c.res).table_calls)
     end)
 
     it('takes a generic `for` loop only as `for i, v in ipairs(t)`, whose names the body may not assign', function()

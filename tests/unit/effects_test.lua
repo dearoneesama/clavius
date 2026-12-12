@@ -49,11 +49,13 @@ local CLASSES = [=[
 
 --- Runs the stages up to `effects` on `text` after the frame tests' classes, and returns, for each loop in
 --- id order, its kind and what it keeps of each Seq that it writes: the Seq's unique name, then `length`,
---- `prefix` for its elements on entry, and the kept field paths of its elements.
+--- `prefix` for its elements on entry, and the kept field paths of its elements. `load_stdlib` adds the
+--- shipped specs to the run.
 --- @param text string
+--- @param load_stdlib boolean|nil
 --- @return string[]
-local function frames(text)
-    local c = driver.run_until('effects', '---@clavius begin\n' .. CLASSES .. text .. '\n---@clavius end\n', 1)
+local function frames(text, load_stdlib)
+    local c = driver.run_until('effects', '---@clavius begin\n' .. CLASSES .. text .. '\n---@clavius end\n', 1, nil, nil, load_stdlib)
     assert.are.same({}, c.diags)
     local res = assert(c.res)
     local effects = assert(c.effects)
@@ -229,7 +231,7 @@ describe('effects', function()
                 end
             end
         ]=]
-        assert.are.same({ 'Fornum', 'Fornum', 'Fornum' }, frames(text))
+        assert.are.same({ 'Fornum', 'Fornum', 'Fornum' }, frames(text, true))
     end)
 
     it('keeps only the length of a Seq whose element a call may replace', function()

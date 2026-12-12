@@ -1,3 +1,4 @@
+-- with: stdlib
 -- The deprecated `table` functions are banned, as `#t`, `ipairs` and `pairs` do their work.
 ---@clavius begin
 ---@param t integer[]

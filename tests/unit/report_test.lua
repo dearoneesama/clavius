@@ -257,7 +257,7 @@ describe('report.messages', function()
             end
             ---@clavius end
         ]=]
-        local c = driver.run_until('validate', text, 1)
+        local c = driver.run_until('validate', text, 1, nil, nil, true)
         assert.are.same({}, c.diags)
         local prog = assert(c.prog)
         assert.are.same({

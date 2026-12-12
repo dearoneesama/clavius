@@ -70,6 +70,7 @@ local support = require 'clavius.ir.support'
 --- @field generalize_initializer_of table<NodeId, NodeId> the initializer of each `local` in the body of a `generalize`
 --- @field calls PendingUse[]
 --- @field iface Interface|nil what the run's `---@meta` files declare
+--- @field use_stdlib boolean whether the run has the shipped specs, which the built-in `table` functions need
 --- @field meta_kind MetaKind|nil the kind of `---@meta` file being resolved, or nil for a Lua module
 --- @field meta_functions table<NodeId, boolean> the Function nodes that the run's `---@meta` files declare
 --- @field top_statements table<NodeId, boolean> the file's top-level statements, outside regions
@@ -654,7 +655,7 @@ local function visit_call(st, id, scope, unit, is_statement)
         visit(st, q.rhs, scope, unit)
         return
     end
-    local builtin = path ~= nil and support.TABLE_FUNCTIONS[path]
+    local builtin = path ~= nil and st.use_stdlib and support.TABLE_FUNCTIONS[path]
     if unit ~= 0 and builtin and not st.in_clause then
         if st.mode ~= 'exec' then
             report(st, 'E-mode', id, { 'ghost-exec-call' })
@@ -1527,6 +1528,7 @@ local function new_state(src, iface, meta_kind, out)
         generalize_initializer_of = {},
         calls = {},
         iface = iface,
+        use_stdlib = false,
         meta_kind = meta_kind,
         meta_functions = {},
         top_statements = {},
@@ -1565,10 +1567,12 @@ end
 --- @param src SrcArena
 --- @param root NodeId
 --- @param iface Interface|nil
+--- @param use_stdlib boolean whether the run has the shipped specs
 --- @return Resolution res
 --- @return Diag[] diags
-function M.run(src, root, iface)
+function M.run(src, root, iface, use_stdlib)
     local st = new_state(src, iface, nil, new_resolution())
+    st.use_stdlib = use_stdlib
     -- the run's resolution covers the `---@meta` files too, since a call lowers its callee's contract
     if iface ~= nil then
         for id = 1, #src.nodes do
