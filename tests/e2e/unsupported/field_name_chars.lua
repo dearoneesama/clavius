@@ -1,8 +1,11 @@
 ---@class unsupported.field_name_chars.P
+---@field n integer
 ---@field my-x integer
---! E-unsupported-feature
 
 ---@clavius begin
 ---@param p unsupported.field_name_chars.P
-local function f(p) end
+---@return integer
+local function f(p)
+    return p.n --! E-unsupported-feature
+end
 ---@clavius end

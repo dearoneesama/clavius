@@ -161,22 +161,30 @@ describe('types', function()
         )
     end)
 
-    it('rejects unsupported types', function()
-        markers.expect_diags(
+    it('gives a literal of a type that Clavius does not verify an opaque type, and rejects `nil`', function()
+        local c = markers.expect_diags(
             'types',
             [=[
             ---@clavius begin
-            local a = 1.5 --! E-unsupported-type
-            local b = 1LL --! E-unsupported-type
-            local c = 1ULL --! E-unsupported-type
-            local d = 1i --! E-unsupported-type
-            local e = 9007199254740993 --! E-unsupported-type
-            local f = 'text' --! E-unsupported-type
-            local g = nil --! E-unsupported-type
-            local h = -0x20000000000001 --! E-unsupported-type
+            local a = 1.5
+            local b = 1LL
+            local c = 1ULL
+            local d = 1i
+            local e = 9007199254740993
+            local f = nil --! E-unsupported-feature
+            local g = 0x20000000000001
             ---@clavius end
             ]=]
         )
+        local found = {}
+        for id, n in ipairs(c.src.nodes) do
+            local ty = n.tag == 'Binder' and assert(c.typeinfo).types[id] or nil
+            if ty ~= nil and typetab.is_opaque(c.typetab, ty) then
+                found[#found + 1] = ('%s %s'):format(n.name, typetab.text(c.typetab, ty))
+            end
+        end
+        local want = { 'a float64', 'b int64', 'c uint64', 'd complex', 'e float64', 'g float64' }
+        assert.are.same(want, found)
     end)
 
     it('checks operands and values against their types', function()
@@ -218,8 +226,7 @@ describe('types', function()
             ---@type integer, integer
             --! E-misplaced-directive
             local z = 1
-            ---@type string
-            --! E-unsupported-type
+            ---@type thread
             local s
             ---@type Int
             --! E-type-mismatch
@@ -271,7 +278,7 @@ describe('types', function()
         assert.are.same({ 'x int53', 'p boolean', 'q int53', 'n Int' }, found)
     end)
 
-    it('makes a class a Struct only when one class has its name and its fields can be one', function()
+    it('makes a class a Struct only when one class has its name and its fields are of types that can be used', function()
         markers.expect_diags(
             'types',
             [=[
@@ -288,55 +295,105 @@ describe('types', function()
             ---@class Twice
             --! E-misplaced-directive
 
-            ---@class Gen<T>
-            --! E-unsupported-feature
-
-            ---@class Kid: Ok
-            --! E-unsupported-feature
-
-            ---@class Bad-name
-            --! E-unsupported-feature
-
             ---@class Fields
-            ---@field [integer] integer
-            --! E-unsupported-feature
-            ---@field o? integer
-            --! E-unsupported-feature
-            ---@field a.b integer
-            --! E-unsupported-feature
             ---@field d integer
             ---@field d boolean
             --! E-misplaced-directive
-            ---@field s string
-            --! E-unsupported-type
             ---@field i Int
             --! E-type-mismatch
 
-            ---@class Self
-            ---@field me Self
-            --! E-unsupported-feature
-
-            ---@class Loop1
-            ---@field next Loop2
-
-            ---@class Loop2
-            ---@field back Loop1
-            --! E-unsupported-feature
-
             ---@param a Ok
             ---@param b Twice
-            ---@param c Gen
-            ---@param d Kid
-            ---@param e Bad-name
             ---@param f Fields
-            ---@param g Self
-            ---@param h Loop1
-            ---@param i Missing
-            --! E-unsupported-type
-            local function use(a, b, c, d, e, f, g, h, i) end
+            local function use(a, b, f) end
             ---@clavius end
             ]=]
         )
+    end)
+
+    it("makes a class opaque when it can't be a Struct, and reports a read of its fields by why", function()
+        local c = markers.expect_diags(
+            'types',
+            [=[
+            ---@clavius begin
+            ---@class Gen<T>
+            ---@field x integer
+
+            ---@class Kid: Two
+            ---@field x integer
+
+            ---@class Bad-name
+            ---@field x integer
+
+            ---@class Keyed
+            ---@field x integer
+            ---@field [integer] integer
+
+            ---@class Optional
+            ---@field x integer
+            ---@field o? integer
+
+            ---@class Dotted
+            ---@field x integer
+            ---@field a.b integer
+
+            ---@class Self
+            ---@field x integer
+            ---@field me Self
+
+            ---@class Loop1
+            ---@field x integer
+            ---@field next Loop2
+
+            ---@class Loop2
+            ---@field x integer
+            ---@field back Loop1
+
+            ---@class Two
+            ---@field x integer
+            ---@field self Self
+
+            ---@param c Gen<integer>
+            ---@param d Kid
+            ---@param e Bad-name
+            ---@param f Keyed
+            ---@param g Optional
+            ---@param h Dotted
+            ---@param i Self
+            ---@param j Loop1
+            ---@param k Loop2
+            ---@param l Two
+            local function use(c, d, e, f, g, h, i, j, k, l)
+                local a = c.x --! E-unsupported-feature
+                a = d.x --! E-unsupported-feature
+                a = e.x --! E-unsupported-feature
+                a = f.x --! E-unsupported-feature
+                a = g.x --! E-unsupported-feature
+                a = h.x --! E-unsupported-feature
+                a = i.x --! E-unsupported-feature
+                a = j.x --! E-unsupported-feature
+                a = k.x --! E-unsupported-feature
+                a = l.x
+            end
+            ---@clavius end
+            ]=]
+        )
+        local found = {}
+        for _, d in ipairs(c.diags) do
+            found[#found + 1] = d.args[1]
+        end
+        local want = {
+            'generic-class',
+            'class-parent',
+            'class-name-chars',
+            'key-field',
+            'optional-field',
+            'field-name-chars',
+            'recursive-class',
+            'recursive-class',
+            'recursive-class',
+        }
+        assert.are.same(want, found)
     end)
 
     it('reads fields of Structs only, by name', function()
@@ -462,7 +519,7 @@ describe('types', function()
         )
     end)
 
-    it('takes `---@mut` on a Struct parameter only, and gives `old(p)` the type of `p`', function()
+    it('takes `---@mut` on a parameter that may hold a table only, and gives `old(p)` the type of `p`', function()
         local c = markers.expect_diags(
             'types',
             [=[
@@ -472,11 +529,13 @@ describe('types', function()
 
             ---@param p P
             ---@param n integer
+            ---@param s thread
             ---@mut p
             ---@mut n
             --! E-misplaced-directive
+            ---@mut s
             ---@post old(p).x <= p.x
-            local function f(p, n)
+            local function f(p, n, s)
                 p.x = n
             end
             ---@clavius end
@@ -529,7 +588,7 @@ describe('types', function()
             'types',
             [=[
             ---@clavius begin
-            local a = 1.5 --! E-unsupported-type
+            local a = nil --! E-unsupported-feature
             local b = a + 1
             local c = b < 2 and true
             ---@clavius end
@@ -562,19 +621,109 @@ describe('types', function()
         assert.are.same({ 'n int53', 'on boolean', 'sum int53' }, found)
     end)
 
-    it('rejects types in signatures that this version does not support', function()
+    it('makes a type that Clavius does not verify opaque, written as the annotation writes it, with `number` as `float64`', function()
+        local c = markers.expect_diags(
+            'types',
+            [=[
+            ---@clavius begin
+            ---@param x number
+            local function take(x) end
+
+            ---@param s thread
+            ---@param m Missing
+            ---@param f fun(a: integer, b?: `T`): boolean
+            ---@param t { x: integer, [boolean]: integer[] }
+            ---@param u [integer, boolean]
+            ---@param ss thread[]
+            ---@param n number
+            ---@return table<integer, integer>
+            local function f(s, m, f, t, u, ss, n, untyped) --! E-unsupported-type
+                take(1.5)
+                return m --! E-type-mismatch
+            end
+            ---@clavius end
+            ]=]
+        )
+        local found = {}
+        for id, n in ipairs(c.src.nodes) do
+            if n.tag == 'Binder' or n.tag == 'ClvReturn' then
+                local ty = assert(c.typeinfo).types[id]
+                if ty ~= nil then
+                    local kind = typetab.is_opaque(c.typetab, ty) and 'opaque' or 'seq'
+                    found[#found + 1] = ('%s %s %s'):format(n.name or 'result', kind, typetab.text(c.typetab, ty))
+                end
+            end
+        end
+        local want = {
+            'x opaque float64',
+            'result opaque table<integer, integer>',
+            's opaque thread',
+            'm opaque Missing',
+            'f opaque fun(a: integer, b?: `T`): boolean',
+            't opaque { x: integer, [boolean]: integer[] }',
+            'u opaque [integer, boolean]',
+            'ss seq thread[]',
+            'n opaque float64',
+        }
+        assert.are.same(want, found)
+    end)
+
+    it('tells opaque types apart by how they are written', function()
         markers.expect_diags(
             'types',
             [=[
-            ---@clavius
-            ---@param s string
-            --! E-unsupported-type
-            ---@return table<int53, int53>
-            --! E-unsupported-type
-            local function f(s, untyped) --! E-unsupported-type
-                return 1
+            ---@clavius begin
+            ---@param a fun(x: integer)
+            ---@param b table<boolean, integer>
+            local function take(a, b) end
+
+            ---@param a fun(x: integer)
+            ---@param b table<boolean,integer>
+            ---@param c fun(y: integer)
+            ---@param d Map<boolean, integer>
+            local function f(a, b, c, d)
+                take(a, b)
+                take(c, b) --! E-type-mismatch
+                take(a, d) --! E-type-mismatch
             end
+            ---@clavius end
             ]=]
+        )
+    end)
+
+    it('reports a use of an opaque value that needs to know what it holds', function()
+        markers.expect_diags(
+            'types',
+            [=[
+            ---@clavius begin
+            ---@param s thread
+            ---@param t thread
+            ---@param ss thread[]
+            ---@return thread
+            local function f(s, t, ss)
+                local a = s.x --! E-unsupported-type
+                local b = s[1] --! E-unsupported-type
+                local n = #s --! E-unsupported-type
+                local e = s == t --! E-unsupported-type
+                e = {} == s --! E-unsupported-type
+                e = 1 == s --! E-unsupported-type
+                for i, v in ipairs(s) do --! E-unsupported-type
+                end
+                table.insert(s, 1) --! E-unsupported-type
+                ---@type thread
+                local u = {} --! E-unsupported-type
+                local m = #ss
+                local first = ss[1]
+                table.insert(ss, t)
+                --[[@proof
+                    local l = Seq.last(s) --! E-unsupported-type
+                ]]
+                return first
+            end
+            ---@clavius end
+            ]=],
+            nil,
+            true
         )
     end)
 
@@ -647,7 +796,7 @@ describe('types', function()
             ---@decrease n, on
             --! E-type-mismatch
             repeat local m = n until m --! E-unsupported-feature
-            for i = on, 2, 1.5 do end --! E-type-mismatch E-unsupported-type
+            for i = on, 2, 1.5 do end --! E-type-mismatch E-type-mismatch
             ---@invariant i
             --! E-unsupported-feature
             for i = 1, n do

@@ -798,7 +798,10 @@ end
 function M.lower(b, id, out)
     local n = b.src.nodes[id]
     local op = b.typeinfo.ops[id]
-    if n.tag == 'Literal' and n.kind == 'number' then
+    local ty = b.typeinfo.types[id]
+    if n.tag == 'Literal' and ty ~= nil and typetab.is_opaque(b.tt, ty) then
+        return builder.add(b, { tag = 'App', fn = coretypes.literal(b.tt, ty, n.text), args = {} }, id)
+    elseif n.tag == 'Literal' and n.kind == 'number' then
         return builder.add(b, { tag = 'Int', text = M.int_text(n.text) }, id)
     elseif n.tag == 'Literal' then
         return builder.add(b, { tag = 'Bool', value = n.kind == 'true' }, id)

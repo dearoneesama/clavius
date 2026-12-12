@@ -1,6 +1,7 @@
 -- Interned types. A run has one type table, which holds each distinct type once, so passes compare
 -- types as integers and side tables hold ids. A class's type is its declaration's (nominal), and a Seq's
--- is its element type's. The scalar types have fixed ids:
+-- is its element type's. A type that Clavius can't verify is opaque: its values may be held and passed,
+-- but nothing about them is known. The scalar types have fixed ids:
 --
 --   local tt = typetab.new()
 --   typetab.text(tt, typetab.INT53) -- 'int53'
@@ -33,7 +34,18 @@
 --- @field elem TypeId
 --- @field node NodeId the type expression that first named it, where its declarations point
 
---- @alias TypeDesc TypeScalar | TypeStruct | TypeSeq
+--- A type whose values verified code holds without knowing anything about them, such as `thread`. A
+--- class is opaque by its declaration, and any other type by how it is written. An opaque class's
+--- `feature` is the `E-unsupported-feature` key of what makes it opaque.
+--- @class TypeOpaque
+--- @field tag 'opaque'
+--- @field name string as messages write it
+--- @field class NodeId|nil the ClvClass of an opaque class
+--- @field node NodeId the ClvClass, or the type expression or literal that first named it
+--- @field feature string|nil for a class, why it is opaque
+--- @field at NodeId|nil for a class, the node that has that feature
+
+--- @alias TypeDesc TypeScalar | TypeStruct | TypeSeq | TypeOpaque
 
 --- @class TypeTab
 --- @field types TypeDesc[] each type by its id
@@ -69,6 +81,10 @@ local function key(desc)
         return ('class %d'):format(desc.class)
     elseif desc.tag == 'seq' then
         return ('seq %d'):format(desc.elem)
+    elseif desc.tag == 'opaque' and desc.class ~= nil then
+        return ('opaque class %d'):format(desc.class)
+    elseif desc.tag == 'opaque' then
+        return 'opaque ' .. desc.name
     end
     return desc.name
 end
@@ -143,13 +159,21 @@ function M.holds_seq(tt, id)
     return false
 end
 
---- Returns whether a type's values are tables: a class's or a Seq's.
+--- Returns whether a type is opaque.
+--- @param tt TypeTab
+--- @param id TypeId
+--- @return boolean
+function M.is_opaque(tt, id)
+    return tt.types[id].tag == 'opaque'
+end
+
+--- Returns whether a type's values may be tables: a class's, a Seq's, or an opaque type's.
 --- @param tt TypeTab
 --- @param id TypeId
 --- @return boolean
 function M.is_table(tt, id)
     local tag = tt.types[id].tag
-    return tag == 'struct' or tag == 'seq'
+    return tag == 'struct' or tag == 'seq' or tag == 'opaque'
 end
 
 --- Returns the field of a class's type that has this name, or nil when it has none.
@@ -179,6 +203,30 @@ end
 function M.seq(tt, elem, node)
     local name = M.text(tt, elem) .. '[]'
     return M.intern(tt, { tag = 'seq', name = name, elem = elem, node = node })
+end
+
+--- Returns the opaque type written `name`, adding it to the table the first time. `node` is the type
+--- expression or literal that names it.
+--- @param tt TypeTab
+--- @param name string
+--- @param node NodeId
+--- @mut tt
+--- @return TypeId
+function M.opaque(tt, name, node)
+    return M.intern(tt, { tag = 'opaque', name = name, node = node })
+end
+
+--- Returns the opaque type of the class `class`, named `name`, adding it to the table the first time with
+--- the `feature` of the node `at` that makes it opaque.
+--- @param tt TypeTab
+--- @param class NodeId
+--- @param name string
+--- @param feature string
+--- @param at NodeId
+--- @mut tt
+--- @return TypeId
+function M.opaque_class(tt, class, name, feature, at)
+    return M.intern(tt, { tag = 'opaque', name = name, class = class, node = class, feature = feature, at = at })
 end
 
 --- Returns the element type of a Seq's type.

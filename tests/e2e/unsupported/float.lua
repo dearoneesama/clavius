@@ -1,3 +1,3 @@
 ---@clavius begin
-local x = 1.5 --! E-unsupported-type
+local x = 1.5 + 1 --! E-type-mismatch
 ---@clavius end

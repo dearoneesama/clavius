@@ -10,7 +10,7 @@
 --- | 'E-syntax' # the file doesn't parse, or uses unsupported syntax
 --- | 'E-misplaced-directive' # a directive where it can't apply, such as an unpaired `---@clavius end`
 --- | 'E-unsupported-feature' # a node kind, operator or form that Clavius doesn't verify
---- | 'E-unsupported-type' # a type that Clavius doesn't verify
+--- | 'E-unsupported-type' # a read of a value's contents, when Clavius doesn't verify the value's type
 --- | 'E-unsupported-directive' # a directive that Clavius doesn't verify
 --- | 'E-unsupported-call' # a library name that Clavius doesn't verify
 --- | 'E-banned-global' # a global variable in verified code

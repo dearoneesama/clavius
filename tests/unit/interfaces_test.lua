@@ -179,9 +179,7 @@ describe('interfaces', function()
             ---@param n integer
             ---@pre n + true
             --! E-type-mismatch
-            ---@param s string
-            --! E-unsupported-type
-            function host.f(n, s) end
+            function host.f(n) end
             ]=]
         )
     end)

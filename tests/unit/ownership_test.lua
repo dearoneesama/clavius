@@ -111,6 +111,36 @@ describe('ownership', function()
         ]=])
     end)
 
+    it('treats an opaque value as a table that the caller lends', function()
+        markers.expect_diags(
+            'ownership',
+            [=[
+            ---@clavius begin
+            ---@param s thread
+            ---@mut s
+            local function poke(s) end
+
+            ---@param s thread
+            ---@param t thread
+            ---@return thread
+            local function f(s, t)
+                poke(s) --! E-ownership
+                local u = s
+                return t --! E-ownership
+            end
+
+            ---@param s thread
+            ---@mut s
+            ---@return thread
+            local function g(s)
+                poke(s)
+                return s --! E-ownership
+            end
+            ---@clavius end
+            ]=]
+        )
+    end)
+
     it('never assigns an alias', function()
         markers.expect_diags('ownership', CLASSES .. [=[
             ---@clavius begin
@@ -733,7 +763,7 @@ describe('ownership', function()
                 b[#b] = nil --! E-ownership
             end
             ---@clavius end
-        ]=]
+            ]=]
         )
     end)
 
@@ -989,7 +1019,7 @@ describe('ownership', function()
             end
 
             ---@clavius end
-        ]=],
+            ]=],
             nil,
             true
         )

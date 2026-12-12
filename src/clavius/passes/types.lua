@@ -2,10 +2,11 @@
 -- literal's type comes from its spelling, a local's from its `---@type` or its initializer, and a
 -- parameter's and a function's value from its `---@param` and `---@return`. A table constructor's
 -- type, a class or a Seq, comes from where its value goes: a `---@type`, a parameter, a field, a
--- return, the other side of `==` or a `Seq` function's argument. `T[]` and `Seq<T>` are one type, which messages write `T[]`. In spec and
--- proof code, which never runs, arithmetic is exact and gives an `Int`, and so does a ghost local with
--- an integer initializer. Integer types convert into each other, and `elaborate` checks where a value
--- narrows.
+-- return, the other side of `==` or a `Seq` function's argument. `T[]` and `Seq<T>` are one type,
+-- which messages write `T[]`. In spec and proof code, which never runs, arithmetic is exact and
+-- gives an `Int`, and so does a ghost local with an integer initializer. Integer types convert into
+-- each other, and `elaborate` checks where a value narrows. A type that Clavius can't verify is
+-- opaque, such as `thread`: code may hold and pass its values, but not read what they hold.
 
 local arena = require 'clavius.ir.arena'
 local diag = require 'clavius.ir.diag'
@@ -40,7 +41,8 @@ local typetab = require 'clavius.ir.typetab'
 --- @field ghost boolean whether spec or proof code is being typed
 --- @field classes table<string, NodeId[]> the ClvClass nodes of each class name
 --- @field class_types table<NodeId, TypeId|false> the type of each class resolved so far, or false for one reported
---- @field resolving table<NodeId, boolean> the classes whose fields are being resolved
+--- @field resolving NodeId[] the classes whose fields are being resolved, outermost first
+--- @field recursive table<NodeId, NodeId> each class in a field cycle, and the type node that closes the cycle
 
 local M = {}
 
@@ -133,51 +135,80 @@ local function want_bool(st, id, ty)
     return ty == typetab.BOOLEAN
 end
 
---- Returns a type expression as it would be written, for messages.
+--- Returns a type expression as it would be written: for messages, and as the name of an opaque type,
+--- which tells it apart from the others.
 --- @param st TypesState
 --- @param id NodeId
 --- @decrease id
 --- @return string
 local function type_text(st, id)
+    --- @param ids NodeId[]
+    --- @param sep string
+    --- @return string
+    local function join(ids, sep)
+        local parts = {}
+        for i, kid in ipairs(ids) do
+            parts[i] = type_text(st, kid)
+        end
+        return table.concat(parts, sep)
+    end
+
     local n = st.src.nodes[id]
-    if n.tag == 'ClvTypeName' then
+    if n.tag == 'ClvTypeName' or n.tag == 'ClvTypeGeneric' then
         return n.name
     elseif n.tag == 'ClvTypeLiteral' then
         return n.kind == 'string' and ('%q'):format(n.text) or n.text
+    elseif n.tag == 'ClvTypeCode' then
+        return (n.pattern or '%s'):format(('`%s`'):format(n.text))
     elseif n.tag == 'ClvTypeApply' then
-        local args = {}
-        for i, a in ipairs(n.args) do
-            args[i] = type_text(st, a)
-        end
-        return ('%s<%s>'):format(type_text(st, n.base), table.concat(args, ', '))
+        return ('%s<%s>'):format(type_text(st, n.base), join(n.args, ', '))
     elseif n.tag == 'ClvTypeArray' then
         return type_text(st, n.elem) .. '[]'
     elseif n.tag == 'ClvTypeUnion' then
-        local members = {}
-        for i, m in ipairs(n.members) do
-            members[i] = type_text(st, m)
-        end
-        return table.concat(members, ' | ')
+        return join(n.members, ' | ')
     elseif n.tag == 'ClvTypeOptional' then
         return type_text(st, n.inner) .. '?'
     elseif n.tag == 'ClvTypeFun' then
-        return 'fun(…)'
+        local generics = #n.generics > 0 and ('<%s>'):format(join(n.generics, ', ')) or ''
+        local returns = #n.returns > 0 and (': ' .. join(n.returns, ', ')) or ''
+        return ('%sfun%s(%s)%s'):format(n.async and 'async ' or '', generics, join(n.params, ', '), returns)
+    elseif n.tag == 'ClvTypeParam' then
+        local name = n.name .. (n.optional and '?' or '')
+        return n.type and ('%s: %s'):format(name, type_text(st, n.type)) or name
+    elseif n.tag == 'ClvTypeReturn' then
+        return n.name and ('%s: %s'):format(n.name, type_text(st, n.type)) or type_text(st, n.type)
     elseif n.tag == 'ClvTypeTable' then
-        return '{…}'
-    elseif n.tag == 'ClvTypeTuple' then
-        return '[…]'
+        return ('{ %s }'):format(join(n.fields, ', '))
+    elseif n.tag == 'ClvTypeField' then
+        local key = n.key and ('[%s]'):format(type_text(st, n.key)) or assert(n.name)
+        return ('%s%s: %s'):format(key, n.optional and '?' or '', type_text(st, n.type))
     end
-    return '`…`'
+    local tuple = n --[[@as SrcClvTypeTuple]]
+    return ('[%s]'):format(join(tuple.items, ', '))
+end
+
+--- Reports that `id` uses a value of the opaque type `ty` in a way that needs to know what the value is:
+--- an opaque class's value by the feature that makes the class opaque.
+--- @param st TypesState
+--- @param id NodeId
+--- @param ty TypeId
+--- @mut st
+local function opaque_use(st, id, ty)
+    local desc = st.tt.types[ty] --[[@as TypeOpaque]]
+    if desc.feature ~= nil then
+        report(st, 'E-unsupported-feature', id, { desc.feature }, { assert(desc.at) })
+    else
+        report(st, 'E-unsupported-type', id, { desc.name })
+    end
 end
 
 --- Forward declaration.
 local declared
 
 --- Returns the type of the class `name`, which the type node `at` names, and resolves its fields the
---- first time. A class that can't be a Struct is reported and gives nil: one whose name another class
---- has, one with type parameters or parents, or a field that is optional, keyed, repeated or of a type
---- that can't be used, and one whose fields lead back to it. Class names may hold dots, and field
---- names are Lua names.
+--- first time. A class whose name another class has, or with a field that is repeated or of a type that
+--- can't be used, is reported and gives nil. A class that can't be a Struct is opaque. Class names may
+--- hold dots, and field names are Lua names.
 --- @param st TypesState
 --- @param name string
 --- @param at NodeId
@@ -186,28 +217,36 @@ local declared
 local function class_type(st, name, at)
     local decls = st.classes[name]
     local id = decls[1]
-    if st.resolving[id] then
-        report(st, 'E-unsupported-feature', at, { 'recursive-class' })
-        return nil
-    elseif st.class_types[id] ~= nil then
+    for i, r in ipairs(st.resolving) do
+        if r == id then
+            -- every class from here up leads back to itself
+            for k = i, #st.resolving do
+                st.recursive[st.resolving[k]] = st.recursive[st.resolving[k]] or at
+            end
+            return typetab.opaque_class(st.tt, id, name, 'recursive-class', at)
+        end
+    end
+    if st.class_types[id] ~= nil then
         return st.class_types[id] or nil
     end
-    st.resolving[id] = true
+    st.resolving[#st.resolving + 1] = id
+
     local n = st.src.nodes[id] --[[@as SrcClvClass]]
     local ok = true
     for i = 2, #decls do
         report(st, 'E-misplaced-directive', decls[i], { 'repeated-class' }, { id })
         ok = false
     end
+    -- the first feature that makes it opaque, and the node that has it
+    --- @type string|nil
+    local feature = nil
+    local feature_at = id
     if #n.generics > 0 then
-        report(st, 'E-unsupported-feature', id, { 'generic-class' })
-        ok = false
+        feature = 'generic-class'
     elseif #n.parents > 0 then
-        report(st, 'E-unsupported-feature', id, { 'class-parent' })
-        ok = false
+        feature = 'class-parent'
     elseif not name:match '^[%a_][%w_.]*$' then
-        report(st, 'E-unsupported-feature', id, { 'class-name-chars' })
-        ok = false
+        feature = 'class-name-chars'
     end
     --- @type TypeField[]
     local fields = {}
@@ -215,15 +254,14 @@ local function class_type(st, name, at)
     local seen = {} -- field name -> its first ClvField
     for _, f in ipairs(n.fields) do
         local fn = st.src.nodes[f] --[[@as SrcClvField]]
+        --- @type string|nil
+        local unsupported = nil
         if fn.key ~= nil then
-            report(st, 'E-unsupported-feature', f, { 'key-field' })
-            ok = false
+            unsupported = 'key-field'
         elseif fn.optional then
-            report(st, 'E-unsupported-feature', f, { 'optional-field' })
-            ok = false
+            unsupported = 'optional-field'
         elseif not assert(fn.name):match '^[%a_][%w_]*$' then
-            report(st, 'E-unsupported-feature', f, { 'field-name-chars' })
-            ok = false
+            unsupported = 'field-name-chars'
         elseif seen[fn.name] then
             report(st, 'E-misplaced-directive', f, { 'repeated-field' }, { seen[fn.name] })
             ok = false
@@ -236,15 +274,27 @@ local function class_type(st, name, at)
                 fields[#fields + 1] = { name = assert(fn.name), type = ty }
             end
         end
+        if unsupported ~= nil and feature == nil then
+            feature, feature_at = unsupported, f
+        end
     end
-    st.resolving[id] = nil
-    local ty = ok and typetab.intern(st.tt, { tag = 'struct', name = name, class = id, fields = fields }) or nil
+    st.resolving[#st.resolving] = nil
+    --- @type TypeId|nil
+    local ty = nil
+    if ok and feature ~= nil then
+        ty = typetab.opaque_class(st.tt, id, name, feature, feature_at)
+    elseif ok and st.recursive[id] ~= nil then
+        ty = typetab.opaque_class(st.tt, id, name, 'recursive-class', st.recursive[id])
+    elseif ok then
+        ty = typetab.intern(st.tt, { tag = 'struct', name = name, class = id, fields = fields })
+    end
     st.class_types[id] = ty or false
     return ty
 end
 
---- Returns the type that a type expression stands for. One that marked code can't use yet is reported
---- and gives nil, and so do `Int` and `Nat` in an exec function's signature and a class's fields.
+--- Returns the type that a type expression stands for. One that Clavius can't verify is opaque, and
+--- `Int` and `Nat` in an exec function's signature and a class's fields are reported and give nil.
+--- `number` is a `float64`, and `C<…>` is the class `C`'s type.
 --- @param st TypesState
 --- @param id NodeId
 --- @param kind FunctionKind the kind of the function whose signature it is in
@@ -253,9 +303,15 @@ end
 function declared(st, id, kind)
     local n = st.src.nodes[id]
     local scalar = n.tag == 'ClvTypeName' and typetab.scalar(st.tt, n.name) or nil
-    -- `integer` is LuaLS's spelling of `int53`
+    local base = n.tag == 'ClvTypeApply' and st.src.nodes[n.base] or nil
+    -- `integer` and `number` are LuaLS's spellings of `int53` and `float64`
     if n.tag == 'ClvTypeName' and n.name == 'integer' then
         return typetab.INT53
+    elseif n.tag == 'ClvTypeName' and n.name == 'number' then
+        return typetab.opaque(st.tt, 'float64', id)
+    elseif base ~= nil and base.tag == 'ClvTypeName' and st.classes[base.name] ~= nil then
+        -- the arguments are dropped: a class that takes them is opaque, so they would tell nothing
+        return class_type(st, base.name, id)
     elseif scalar ~= nil and typetab.GHOST[scalar] and kind == 'exec' then
         report(st, 'E-type-mismatch', id, { 'int53', n.name })
         return nil
@@ -267,13 +323,11 @@ function declared(st, id, kind)
     local elem_node = nil
     if n.tag == 'ClvTypeArray' then
         elem_node = n.elem
-    elseif n.tag == 'ClvTypeApply' and #n.args == 1 and st.src.nodes[n.base].tag == 'ClvTypeName' then
-        local base = st.src.nodes[n.base] --[[@as SrcClvTypeName]]
+    elseif base ~= nil and #n.args == 1 and base.tag == 'ClvTypeName' then
         elem_node = base.name == 'Seq' and n.args[1] or nil
     end
     if elem_node == nil then
-        report(st, 'E-unsupported-type', id, { type_text(st, id) })
-        return nil
+        return typetab.opaque(st.tt, type_text(st, id), id)
     end
     local elem = declared(st, elem_node, kind)
     return elem and typetab.seq(st.tt, elem, id)
@@ -755,7 +809,10 @@ local function seq_function(st, id)
     local n = st.src.nodes[id] --[[@as SrcCall]]
     local name = st.res.prelude[id]
     local s = expression(st, n.args[1])
-    if s ~= nil and not typetab.is_seq(st.tt, s) then
+    if s ~= nil and typetab.is_opaque(st.tt, s) then
+        opaque_use(st, n.args[1], s)
+        s = nil
+    elseif s ~= nil and not typetab.is_seq(st.tt, s) then
         report(st, 'E-type-mismatch', n.args[1], { 'an array', typetab.text(st.tt, s) })
         s = nil
     end
@@ -809,7 +866,10 @@ local function table_call(st, id)
     local n = st.src.nodes[id] --[[@as SrcCall]]
     local name = st.res.table_calls[id]
     local s = expression(st, n.args[1])
-    if s ~= nil and not typetab.is_seq(st.tt, s) then
+    if s ~= nil and typetab.is_opaque(st.tt, s) then
+        opaque_use(st, n.args[1], s)
+        s = nil
+    elseif s ~= nil and not typetab.is_seq(st.tt, s) then
         report(st, 'E-type-mismatch', n.args[1], { 'an array', typetab.text(st.tt, s) })
         s = nil
     end
@@ -863,10 +923,13 @@ function expression(st, id, want)
         elseif n.kind == 'true' or n.kind == 'false' then
             lit = 'boolean'
         end
-        if support.TYPES[lit] then
+        if n.kind == 'nil' then
+            report(st, 'E-unsupported-feature', id, { 'nil' })
+        elseif support.TYPES[lit] then
             ty = typetab.scalar(st.tt, lit)
         else
-            report(st, 'E-unsupported-type', id, { lit })
+            -- any other literal, such as a number that isn't an `int53`
+            ty = typetab.opaque(st.tt, lit, id)
         end
     elseif n.tag == 'Id' then
         local decl = st.res.decl[id]
@@ -918,7 +981,9 @@ function expression(st, id, want)
     elseif n.tag == 'Index' then
         local obj = expression(st, n.obj)
         local name = field_name(st, n.key)
-        if obj ~= nil and typetab.is_seq(st.tt, obj) and name ~= nil then
+        if obj ~= nil and typetab.is_opaque(st.tt, obj) then
+            opaque_use(st, id, obj)
+        elseif obj ~= nil and typetab.is_seq(st.tt, obj) and name ~= nil then
             report(st, 'E-type-mismatch', n.key, { 'an index', ('`%s`'):format(name) })
         elseif obj ~= nil and typetab.is_seq(st.tt, obj) then
             if want_int(st, n.key, expression(st, n.key)) then
@@ -938,6 +1003,8 @@ function expression(st, id, want)
             end
             ty = field and field.type
         end
+    elseif n.tag == 'Table' and want ~= nil and typetab.is_opaque(st.tt, want) then
+        opaque_use(st, id, want)
     elseif n.tag == 'Table' and want ~= nil and typetab.is_struct(st.tt, want) then
         ty = constructor(st, id, want)
     elseif n.tag == 'Table' and want ~= nil and typetab.is_seq(st.tt, want) then
@@ -948,7 +1015,9 @@ function expression(st, id, want)
         report(st, 'E-unsupported-feature', id, { 'untyped-table' })
     elseif n.tag == 'UnOp' and n.op == 'len' then
         local a = expression(st, n.arg)
-        if a ~= nil and typetab.is_seq(st.tt, a) then
+        if a ~= nil and typetab.is_opaque(st.tt, a) then
+            opaque_use(st, id, a)
+        elseif a ~= nil and typetab.is_seq(st.tt, a) then
             ty = st.ghost and typetab.INT or typetab.INT53
             st.out.ops[id] = { op = 'seq.len', callee = nil, trusted = false }
         elseif a ~= nil then
@@ -985,7 +1054,11 @@ function expression(st, id, want)
                 st.out.ops[id] = { op = 'int.mod', callee = nil, trusted = false }
             end
         elseif n.op == 'eq' or n.op == 'ne' then
-            if l ~= nil and r ~= nil and not fits(l, r) then
+            if l ~= nil and typetab.is_opaque(st.tt, l) then
+                opaque_use(st, id, l)
+            elseif l ~= nil and r ~= nil and typetab.is_opaque(st.tt, r) then
+                opaque_use(st, id, r)
+            elseif l ~= nil and r ~= nil and not fits(l, r) then
                 mismatch(st, n.rhs, l, r)
             elseif l ~= nil and r ~= nil then
                 ty = typetab.BOOLEAN
@@ -1179,7 +1252,9 @@ function statement(st, id)
         -- `for i, v in ipairs(t)`: an index of `t`, and its element
         local source = st.res.ipairs[id]
         local s = expression(st, source)
-        if s ~= nil and not typetab.is_seq(st.tt, s) then
+        if s ~= nil and typetab.is_opaque(st.tt, s) then
+            opaque_use(st, source, s)
+        elseif s ~= nil and not typetab.is_seq(st.tt, s) then
             report(st, 'E-type-mismatch', source, { 'an array', typetab.text(st.tt, s) })
         end
         st.out.types[n.names[1]] = st.ghost and typetab.INT or typetab.INT53
@@ -1302,6 +1377,7 @@ local function new_state(src, res, tt)
         classes = {},
         class_types = {},
         resolving = {},
+        recursive = {},
     }
 end
 

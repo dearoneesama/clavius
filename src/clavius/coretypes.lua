@@ -41,11 +41,39 @@
 --
 -- The sort is named by its elements' sort, which `int53[]`, `Int[]` and `Nat[]` share, and the
 -- predicates by their type.
+--
+-- An opaque type is a SortDecl, so nothing is known of its values. A literal of one is a constant of
+-- its sort, the same for each literal of the same spelling:
+--
+--   local half = 1.5
+--
+-- becomes
+--
+--   (SortDecl float64$opaque)
+--   (FunDecl float64$opaque$1.5 [] float64$opaque)
 
 local arena = require 'clavius.ir.arena'
 local typetab = require 'clavius.ir.typetab'
 
 local M = {}
+
+--- Returns `text` as part of a name, as in `fun(x: a.b)` to `fun_28x_3a_20a.b_29`. When it starts a
+--- name, a digit there is also spelled, as in `1` to `_31`.
+--- @param text string
+--- @param first boolean
+--- @return string
+local function spell(text, first)
+    --- @param ch string
+    --- @return string
+    local function code(ch)
+        return ('_%02x'):format(ch:byte())
+    end
+    local spelled = text:gsub('[^%w.]', code)
+    if first then
+        spelled = spelled:gsub('^%d', code)
+    end
+    return spelled
+end
 
 --- Returns the core sort of a type.
 --- @param tt TypeTab
@@ -56,11 +84,23 @@ function M.sort(tt, ty)
         return 'bool'
     elseif typetab.is_struct(tt, ty) then
         return typetab.text(tt, ty) .. '$'
+    elseif typetab.is_opaque(tt, ty) then
+        -- a class's sort is its name and `$`, so `---@class float64` has a sort of its own
+        return spell(typetab.text(tt, ty), true) .. '$opaque'
     elseif typetab.is_seq(tt, ty) then
         return 'Seq$' .. M.sort(tt, typetab.elem(tt, ty))
     end
     assert(typetab.INTEGERS[ty], 'coretypes: a type with no sort')
     return 'int'
+end
+
+--- Returns the name of the constant that a literal of the opaque type `ty` spelled `text` is.
+--- @param tt TypeTab
+--- @param ty TypeId
+--- @param text string
+--- @return string
+function M.literal(tt, ty, text)
+    return ('%s$%s'):format(M.sort(tt, ty), spell(text, false))
 end
 
 --- Returns the name of a function of a Seq type's sort, such as `Seq$int.len`.
@@ -537,9 +577,10 @@ local function in_use(src, file, typeinfo, tt)
     return used
 end
 
---- Declares the class and Seq types in use in the run's core arena, each where its class or first
---- type expression is: a RecordDecl for each class and the declarations of each Seq sort, then the
---- predicates. Returns the declaration nodes.
+--- Declares the class, Seq and opaque types in use in the run's core arena, each where its class or first
+--- type expression is: a RecordDecl for each class, the declarations of each Seq sort and a SortDecl for
+--- each opaque type, then the predicates and the constants of the opaque literals. Returns the
+--- declaration nodes.
 --- @param src SrcArena
 --- @param file FileId the Lua file
 --- @param typeinfo TypeInfo
@@ -579,6 +620,8 @@ function M.run(src, file, typeinfo, tt, core)
                 sorts[sort] = true
                 declare_seq({ core = core, span = spans[ty] }, decls, tt, ty)
             end
+        elseif desc.tag == 'opaque' then
+            decls[#decls + 1] = arena.add_core(core, { tag = 'SortDecl', name = M.sort(tt, ty) }, src.spans[desc.node])
         end
     end
     for _, ty in ipairs(tables) do
@@ -588,6 +631,18 @@ function M.run(src, file, typeinfo, tt, core)
         end
         if typetab.holds_seq(tt, ty) and M.has_fact(tt, ty, false) then
             predicate(c, decls, tt, ty, false)
+        end
+    end
+    --- @type table<string, boolean>
+    local literals = {}
+    for id, n in ipairs(src.nodes) do
+        local ty = typeinfo.types[id]
+        if n.tag == 'Literal' and ty ~= nil and typetab.is_opaque(tt, ty) then
+            local name = M.literal(tt, ty, n.text)
+            if not literals[name] then
+                literals[name] = true
+                fun({ core = core, span = src.spans[id] }, decls, name, {}, M.sort(tt, ty))
+            end
         end
     end
     return decls
