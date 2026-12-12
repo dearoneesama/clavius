@@ -114,25 +114,6 @@ function M.has_fact(tt, ty, exec)
     return false
 end
 
---- Returns whether a type is a Seq's or holds one in a field, so that its exec and ghost facts differ.
---- @param tt TypeTab
---- @param ty TypeId
---- @return boolean
-local function holds_seq(tt, ty)
-    if typetab.is_seq(tt, ty) then
-        return true
-    elseif not typetab.is_struct(tt, ty) then
-        return false
-    end
-    local desc = tt.types[ty] --[[@as TypeStruct]]
-    for _, f in ipairs(desc.fields) do
-        if holds_seq(tt, f.type) then
-            return true
-        end
-    end
-    return false
-end
-
 --- Returns the term `-2^53 <= t and t <= 2^53`.
 --- @param core CoreArena
 --- @param t NodeId
@@ -178,7 +159,7 @@ end
 --- @param exec boolean
 --- @return string
 local function predicate_name(tt, ty, exec)
-    if exec or not holds_seq(tt, ty) then
+    if exec or not typetab.holds_seq(tt, ty) then
         return type_name(tt, ty) .. '$wf'
     end
     return type_name(tt, ty) .. '$gwf'
@@ -605,7 +586,7 @@ function M.run(src, file, typeinfo, tt, core)
         if M.has_fact(tt, ty, true) then
             predicate(c, decls, tt, ty, true)
         end
-        if holds_seq(tt, ty) and M.has_fact(tt, ty, false) then
+        if typetab.holds_seq(tt, ty) and M.has_fact(tt, ty, false) then
             predicate(c, decls, tt, ty, false)
         end
     end

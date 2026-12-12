@@ -825,7 +825,7 @@ local function store(b, out, id, t, v, value)
             -- keeps every exec Seq within `$wf`'s bound, which types `#t` as `int53` and lets `#t + 1` pass
             -- its range check. LuaJIT raises an error before a table grows that long, so a run that gets
             -- past the push has a shorter Seq. a ghost push never runs, so it gets no bound
-            builder.assume(b, out, 'type_fact', coretypes.within_bound(b.core, b.tt, ty, pushed, b.src.spans[t]), t)
+            builder.assume_bound(b, out, ty, pushed, t)
         end
         builder.assign(b, out, container, pushed, id)
         return

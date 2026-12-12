@@ -28,6 +28,12 @@
 --       or write when they are trusted, hold their classes' fields and no other keys, have no metatable,
 --       and share no table with another place. A trusted function writes only the tables it takes as
 --       `---@mut` or `---@move`, and keeps only those it takes as `---@move`
+--
+--     arrays
+--       a `T[]` among those tables holds a `T` at each index in `1..#t` and nothing else
+--
+--     length bound
+--       an array that exec code holds has at most 2^53 - 1 elements
 -- means:
 --
 -- - `bump`, defined on line 8, is `---@unsafe`. Its body isn't verified, yet verified code that calls it
@@ -45,9 +51,11 @@
 -- - `math.min`'s shipped spec is trusted, as written by the Clavius version named.
 -- - Verified code that calls a library function, `math.floor(a / b)` included, relies on nothing outside
 --   verification replacing it, as `math.min = f` would.
+-- - The arrays among those tables have no gaps, and those that exec code holds fit the length bound.
 
 local arena = require 'clavius.ir.arena'
 local clavius = require 'clavius'
+local hints = require 'clavius.report.hints'
 local support = require 'clavius.ir.support'
 
 local M = {}
@@ -107,15 +115,19 @@ end
 --- @param prog CoreProgram
 --- @param src SrcArena
 --- @param index NodeIndex
+--- @param typeinfo TypeInfo
+--- @param tt TypeTab
 --- @param files table<FileId, SourceFile> every file of the run
 --- @param main FileId the Lua file that was verified
 --- @return string[]
-function M.report(prog, src, index, files, main)
+function M.report(prog, src, index, typeinfo, tt, files, main)
     local seen, fns, assumes = {}, {}, {}
     -- a library function that Clavius builds in relies on the library's, as a stdlib spec does
     local builtin = false
     -- the functions whose tables cross the boundary
     local tables = {}
+    -- whether arrays cross it, and whether exec code grows one
+    local crossing, grown = false, false
     for _, a in ipairs(prog.assumptions) do
         if a.kind == 'trusted' and a.decl ~= nil and not seen[a.decl] then
             seen[a.decl] = true
@@ -123,6 +135,7 @@ function M.report(prog, src, index, files, main)
         elseif a.kind == 'boundary' then
             local decl = assert(a.decl)
             tables[decl] = true
+            crossing = crossing or hints.holds_arrays(src, typeinfo, tt, decl)
             if not seen[decl] then
                 seen[decl] = true
                 fns[#fns + 1] = decl
@@ -132,9 +145,11 @@ function M.report(prog, src, index, files, main)
             assumes[#assumes + 1] = a.node
         elseif a.kind == 'stdlib' then
             builtin = true
+        elseif a.kind == 'length_bound' then
+            grown = true
         end
     end
-    if #fns == 0 and #assumes == 0 and not builtin then
+    if #fns == 0 and #assumes == 0 and not builtin and not grown then
         return {}
     end
 
@@ -215,6 +230,16 @@ function M.report(prog, src, index, files, main)
         out[#out + 1] = "    or write when they are trusted, hold their classes' fields and no other keys, have no metatable,"
         out[#out + 1] = '    and share no table with another place. A trusted function writes only the tables it takes as'
         out[#out + 1] = '    `---@mut` or `---@move`, and keeps only those it takes as `---@move`'
+    end
+    if crossing then
+        out[#out + 1] = ''
+        out[#out + 1] = '  arrays'
+        out[#out + 1] = '    a `T[]` among those tables holds a `T` at each index in `1..#t` and nothing else'
+    end
+    if crossing or grown then
+        out[#out + 1] = ''
+        out[#out + 1] = '  length bound'
+        out[#out + 1] = '    an array that exec code holds has at most 2^53 - 1 elements'
     end
     return out
 end

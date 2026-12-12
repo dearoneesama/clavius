@@ -644,5 +644,5 @@
 (assumption 8 :kind type_fact :node 55)
 (assumption 9 :kind invariant :node 55)
 (assumption 10 :kind invariant :node 55)
-(assumption 11 :kind type_fact :node 39)
+(assumption 11 :kind length_bound :node 39)
 (assumption 12 :kind back_edge :node 55)

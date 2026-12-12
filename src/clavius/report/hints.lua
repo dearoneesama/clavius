@@ -1,7 +1,9 @@
--- Finds what a failure message can suggest beyond the failure itself.
+-- Finds facts about the program that the reports use.
 
+local arena = require 'clavius.ir.arena'
 local core_nodes = require 'clavius.ir.core_nodes'
 local support = require 'clavius.ir.support'
+local typetab = require 'clavius.ir.typetab'
 
 local M = {}
 
@@ -60,6 +62,24 @@ function M.stores(src)
         end
     end
     return out
+end
+
+--- Returns whether a Function takes or returns a Seq, or a class that holds one.
+--- @param src SrcArena
+--- @param typeinfo TypeInfo
+--- @param tt TypeTab
+--- @param id NodeId
+--- @return boolean
+function M.holds_arrays(src, typeinfo, tt, id)
+    local fn = src.nodes[id] --[[@as SrcFunction]]
+    local places = { unpack(fn.params) }
+    places[#places + 1] = arena.directives(src, fn, 'ClvReturn')[1]
+    for _, p in ipairs(places) do
+        if typetab.holds_seq(tt, typeinfo.types[p]) then
+            return true
+        end
+    end
+    return false
 end
 
 return M

@@ -545,7 +545,7 @@ function M.table_call(b, id, out)
         new = seq('concat', { before, rest(arith('+', pos, int '1')) })
     end
     if name == 'table.insert' then
-        builder.assume(b, out, 'type_fact', coretypes.within_bound(b.core, b.tt, ty, new, b.src.spans[id]), id)
+        builder.assume_bound(b, out, ty, new, id)
     end
     -- the value reads the Seq before the call changes it
     local result = nil

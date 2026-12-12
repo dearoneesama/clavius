@@ -1,0 +1,16 @@
+Trust report: returned.lua
+
+  @unsafe functions
+    load  returned.lua:6  tables
+
+  tables
+    the tables that the functions marked `tables` take from callers outside verification, or return
+    or write when they are trusted, hold their classes' fields and no other keys, have no metatable,
+    and share no table with another place. A trusted function writes only the tables it takes as
+    `---@mut` or `---@move`, and keeps only those it takes as `---@move`
+
+  arrays
+    a `T[]` among those tables holds a `T` at each index in `1..#t` and nothing else
+
+  length bound
+    an array that exec code holds has at most 2^53 - 1 elements

@@ -42,7 +42,7 @@ describe('trust report', function()
             local metas = meta_text and { { name = (meta_path:match '[^/]+$'), text = meta_text } } or nil
             local c = driver.run_until('validate', text, 1, metas, (input:match '[^/]+$'), markers.with_stdlib(text))
             assert.are.same({}, messages.diags(c.diags, c.spans, text))
-            local lines = trust.report(assert(c.prog), c.src, assert(c.index), c.files, c.file)
+            local lines = trust.report(assert(c.prog), c.src, assert(c.index), assert(c.typeinfo), c.typetab, c.files, c.file)
             snapshot.check((input:gsub('%.lua$', '.trust.txt')), table.concat(lines, '\n') .. '\n')
         end)
     end

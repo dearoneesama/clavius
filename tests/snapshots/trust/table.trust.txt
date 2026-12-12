@@ -2,3 +2,6 @@ Trust report: table.lua
 
   stdlib unchanged
     nothing outside verification replaces a library function
+
+  length bound
+    an array that exec code holds has at most 2^53 - 1 elements

@@ -124,6 +124,25 @@ function M.is_seq(tt, id)
     return tt.types[id].tag == 'seq'
 end
 
+--- Returns whether a type is a Seq's or holds one in a field.
+--- @param tt TypeTab
+--- @param id TypeId
+--- @return boolean
+function M.holds_seq(tt, id)
+    if M.is_seq(tt, id) then
+        return true
+    elseif not M.is_struct(tt, id) then
+        return false
+    end
+    local desc = tt.types[id] --[[@as TypeStruct]]
+    for _, f in ipairs(desc.fields) do
+        if M.holds_seq(tt, f.type) then
+            return true
+        end
+    end
+    return false
+end
+
 --- Returns whether a type's values are tables: a class's or a Seq's.
 --- @param tt TypeTab
 --- @param id TypeId

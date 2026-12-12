@@ -573,7 +573,7 @@
 (assumption 1 :kind boundary :node 21 :decl 49)
 (assumption 2 :kind trusted :node 22 :decl 49)
 (assumption 3 :kind trusted :node 19 :decl 49)
-(assumption 4 :kind type_fact :node 37)
+(assumption 4 :kind length_bound :node 37)
 (assumption 5 :kind boundary :node 56 :decl 76)
 (assumption 6 :kind boundary :node 150 :decl 154)
 (assumption 7 :kind boundary :node 151 :decl 154)

@@ -309,6 +309,18 @@ function M.type_fact(b, ty, t, origin, exec)
     return coretypes.fact(b.core, b.tt, ty, t, b.src.spans[origin], exec)
 end
 
+--- Assumes the platform's bound on the length of the exec Seq `t` of type `ty`, which has grown.
+--- @param b Builder
+--- @param out NodeId[]
+--- @param ty TypeId
+--- @param t NodeId
+--- @param origin NodeId
+--- @mut b
+--- @mut out
+function M.assume_bound(b, out, ty, t, origin)
+    M.assume(b, out, 'length_bound', coretypes.within_bound(b.core, b.tt, ty, t, b.src.spans[origin]), origin)
+end
+
 --- Returns the type that a step goes to from a value of type `ty`: a field's, or a Seq's element type.
 --- @param b Builder
 --- @param ty TypeId
