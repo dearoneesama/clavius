@@ -28,6 +28,58 @@ local function writes(text)
     return out
 end
 
+--- The classes of the frame tests.
+local CLASSES = [=[
+    ---@class Q
+    ---@field on boolean
+    ---@field n integer
+
+    ---@class P
+    ---@field x integer
+    ---@field q Q
+    ---@field r Q
+
+    ---@param p P
+    ---@mut p
+    ---@return integer
+    local function bump(p)
+        return 0
+    end
+]=]
+
+--- Runs the stages up to `effects` on `text` after the frame tests' classes, and returns, for each loop in
+--- id order, its kind and what it keeps of each Seq that it writes: the Seq's unique name, then `length`,
+--- `prefix` for its elements on entry, and the kept field paths of its elements.
+--- @param text string
+--- @return string[]
+local function frames(text)
+    local c = driver.run_until('effects', '---@clavius begin\n' .. CLASSES .. text .. '\n---@clavius end\n', 1)
+    assert.are.same({}, c.diags)
+    local res = assert(c.res)
+    local effects = assert(c.effects)
+    local out = {}
+    for id, n in ipairs(c.src.nodes) do
+        if support.LOOPS[n.tag] then
+            local parts = { n.tag }
+            for _, f in ipairs(effects.frames[id] or {}) do
+                local kept = {}
+                if f.length then
+                    kept[#kept + 1] = 'length'
+                end
+                if f.prefix then
+                    kept[#kept + 1] = 'prefix'
+                end
+                for _, fields in ipairs(f.fields) do
+                    kept[#kept + 1] = table.concat(fields, '.')
+                end
+                parts[#parts + 1] = ('%s(%s)'):format(res.names[f.path.root], table.concat(kept, ', '))
+            end
+            out[#out + 1] = table.concat(parts, ' ')
+        end
+    end
+    return out
+end
+
 describe('effects', function()
     it('gives each loop the locals declared outside it that its body assigns', function()
         local text = [=[
@@ -113,5 +165,133 @@ describe('effects', function()
             ---@clavius end
         ]=]
         assert.are.same({ 'Forin s$2' }, writes(text))
+    end)
+
+    it("keeps a Seq's length, and the fields of its elements that no write reaches, whole or in part", function()
+        local text = [=[
+            ---@param ps P[]
+            ---@mut ps
+            local function f(ps)
+                for i = 1, 2 do
+                    ps[i].q.on = true
+                    ps[i].r = { on = false, n = 0 }
+                end
+            end
+        ]=]
+        assert.are.same({ 'Fornum ps$5(length, x, q.n)' }, frames(text))
+    end)
+
+    it('keeps the elements on entry of a Seq that the body only pushes on', function()
+        local text = [=[
+            ---@param t integer[]
+            ---@mut t
+            local function f(t)
+                for i = 1, 2 do
+                    t[#t + 1] = i
+                end
+                for i = 1, 2 do
+                    t[#t + 1] = 0
+                    t[i] = 0
+                end
+            end
+        ]=]
+        assert.are.same({ 'Fornum t$5(prefix)', 'Fornum' }, frames(text))
+    end)
+
+    it('keeps the fields but not the length of a Seq that the body pops', function()
+        local text = [=[
+            ---@param ps P[]
+            ---@mut ps
+            local function f(ps)
+                for i = 1, 2 do
+                    ps[#ps] = nil
+                end
+            end
+        ]=]
+        assert.are.same({ 'Fornum ps$5(x, q, r)' }, frames(text))
+    end)
+
+    it('keeps nothing of a Seq that a `table` function writes, as for any `---@mut` argument', function()
+        local text = [=[
+            ---@param ps P[]
+            ---@param t integer[]
+            ---@mut ps
+            ---@mut t
+            local function f(ps, t)
+                for i = 1, 2 do
+                    table.insert(t, i)
+                end
+                for i = 1, 2 do
+                    table.remove(ps)
+                end
+                for i = 1, 2 do
+                    table.remove(ps, 1)
+                end
+            end
+        ]=]
+        assert.are.same({ 'Fornum', 'Fornum', 'Fornum' }, frames(text))
+    end)
+
+    it('keeps only the length of a Seq whose element a call may replace', function()
+        local text = [=[
+            ---@param ps P[]
+            ---@mut ps
+            local function f(ps)
+                for i = 1, 2 do
+                    bump(ps[1])
+                end
+            end
+        ]=]
+        assert.are.same({ 'Fornum ps$5(length)' }, frames(text))
+    end)
+
+    it('keeps nothing of a Seq that the body or the condition may replace', function()
+        local text = [=[
+            ---@param ps P[]
+            ---@mut ps
+            ---@return boolean
+            local function step(ps)
+                return false
+            end
+
+            ---@param ps P[]
+            ---@mut ps
+            local function f(ps)
+                ---@type integer[]
+                local u = {}
+                for i = 1, 2 do
+                    u = { i }
+                end
+                ---@decrease 0
+                while step(ps) do
+                end
+            end
+        ]=]
+        assert.are.same({ 'Fornum', 'While' }, frames(text))
+    end)
+
+    it("leaves out the length of an `ipairs` loop's own Seq, which it keeps already", function()
+        local text = [=[
+            ---@param ps P[]
+            ---@mut ps
+            local function f(ps)
+                for _, e in ipairs(ps) do
+                    e.x = 0
+                end
+            end
+        ]=]
+        assert.are.same({ 'Forin ps$5(q, r)' }, frames(text))
+    end)
+
+    it('keeps nothing of a written place that is no Seq', function()
+        local text = [=[
+            ---@param p P
+            ---@mut p
+            local function f(p)
+                for i = 1, bump(p) do
+                end
+            end
+        ]=]
+        assert.are.same({ 'Fornum' }, frames(text))
     end)
 end)

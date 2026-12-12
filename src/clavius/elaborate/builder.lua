@@ -61,6 +61,7 @@ local typetab = require 'clavius.ir.typetab'
 --- @field writes table<NodeId, boolean> the source nodes with a call in them that writes a `---@mut` argument
 --- @field inline table<NodeId, NodeId>|nil while a trigger is being lowered, the value that stands for each `local` of a quantifier's body
 --- @field key_terms table<NodeId, NodeId> source key node of a Seq index lowered so far -> its core term, or its snapshot for an alias's key
+--- @field entries table<NodeId, string[]> loop -> the variable that holds the Seq of each of its frames on entry
 --- @field snapped table<NodeId, boolean> the index keys of aliases' paths that hold their snapshots, and the counters of `ipairs` loops
 
 local M = {}
@@ -129,6 +130,7 @@ function M.new(src, index, res, consts, typeinfo, tt, own, effects, termination,
         writes = writes,
         inline = nil,
         snapped = {},
+        entries = {},
     }
 end
 
@@ -178,6 +180,20 @@ end
 function M.check_pending(b, out, cond, p)
     b.obligations[#b.obligations + 1] = { kind = p.kind, node = p.node, pending = p.id, places = p.places }
     M.emit(b, out, { tag = 'Check', obligation = #b.obligations, cond = cond }, p.node)
+end
+
+--- Adds a check of a loop's generated invariant about a Seq that it writes, with an obligation of `kind`
+--- on the loop.
+--- @param b Builder
+--- @param out NodeId[]
+--- @param kind 'invariant_entry' | 'invariant_preserved'
+--- @param cond NodeId
+--- @param loop NodeId
+--- @mut b
+--- @mut out
+function M.check_frame(b, out, kind, cond, loop)
+    b.obligations[#b.obligations + 1] = { kind = kind, node = loop, frame = true }
+    M.emit(b, out, { tag = 'Check', obligation = #b.obligations, cond = cond }, loop)
 end
 
 --- Adds an assumption of `cond` to `out`, justified by `kind`, from the source node `origin`. A trusted

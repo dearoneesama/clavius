@@ -5,6 +5,7 @@ local arena = require 'clavius.ir.arena'
 local builder = require 'clavius.elaborate.builder'
 local coretypes = require 'clavius.coretypes'
 local expr = require 'clavius.elaborate.expr'
+local frames = require 'clavius.elaborate.frames'
 local support = require 'clavius.ir.support'
 local typetab = require 'clavius.ir.typetab'
 
@@ -52,7 +53,8 @@ local function lower_if(b, n, i, out)
     builder.emit(b, out, { tag = 'Branch', cond = cond, then_body = then_body, else_body = else_body }, arm_id)
 end
 
---- Checks each `---@invariant` of a loop, with obligations of `kind` on the loop.
+--- Checks each `---@invariant` of a loop, with obligations of `kind` on the loop, and the generated
+--- invariants about the Seqs it writes. On entry, it first keeps those Seqs' values.
 --- @param b Builder
 --- @param out NodeId[]
 --- @param kind 'invariant_entry' | 'invariant_preserved'
@@ -60,6 +62,11 @@ end
 --- @mut b
 --- @mut out
 local function check_invariants(b, out, kind, id)
+    if kind == 'invariant_entry' then
+        frames.enter(b, out, id)
+    else
+        frames.check(b, out, id)
+    end
     local loop = b.src.nodes[id] --[[@as SrcWhile|SrcRepeat|SrcFornum|SrcForin]]
     for _, inv in ipairs(arena.directives(b.src, loop, 'ClvInvariant')) do
         local cond = (b.src.nodes[inv] --[[@as SrcClvInvariant]]).cond
@@ -97,6 +104,7 @@ local function loop_head(b, out, id)
             builder.assume(b, out, 'type_fact', fact, id)
         end
     end
+    frames.assume(b, out, id)
     for _, inv in ipairs(arena.directives(b.src, loop, 'ClvInvariant')) do
         local cond = (b.src.nodes[inv] --[[@as SrcClvInvariant]]).cond
         builder.assume(b, out, 'invariant', expr.clause(b, cond, {}), inv)

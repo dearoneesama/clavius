@@ -913,7 +913,8 @@
    (VarDecl $t2 int)
    (VarDecl $t3 int)
    (VarDecl $t4 int)
-   (VarDecl _$12 int)]
+   (VarDecl _$12 int)
+   (VarDecl $t5 Seq$Seq$elaborate.ipairs.P$)]
   [(Assume 7 (App Seq$Seq$elaborate.ipairs.P$wf [(Var qs$10)]))
    (Assume 8
      (BinOp and
@@ -950,10 +951,11 @@
              (App Seq$elaborate.ipairs.P$.len
                [(App Seq$Seq$elaborate.ipairs.P$.at [(Var qs$10) (Var $t3)])])
              (Var $t4)))
+         (Assign $t5 (Var qs$10))
          (Check 15
            (BinOp ==
              (App Seq$Seq$elaborate.ipairs.P$.len [(Var qs$10)])
-             (App Seq$Seq$elaborate.ipairs.P$.len [(Var $t1)])))
+             (App Seq$Seq$elaborate.ipairs.P$.len [(Var $t5)])))
          (Block loop$1
            [(Havoc _$12)
             (Assume 10
@@ -970,7 +972,7 @@
             (Assume 13
               (BinOp ==
                 (App Seq$Seq$elaborate.ipairs.P$.len [(Var qs$10)])
-                (App Seq$Seq$elaborate.ipairs.P$.len [(Var $t1)])))
+                (App Seq$Seq$elaborate.ipairs.P$.len [(Var $t5)])))
             (Assume 14
               (BinOp ==
                 (App Seq$elaborate.ipairs.P$.len
@@ -1004,7 +1006,7 @@
                (Check 18
                  (BinOp ==
                    (App Seq$Seq$elaborate.ipairs.P$.len [(Var qs$10)])
-                   (App Seq$Seq$elaborate.ipairs.P$.len [(Var $t1)])))
+                   (App Seq$Seq$elaborate.ipairs.P$.len [(Var $t5)])))
                (Assume 15 (Bool false))]
               [])])]
         [])])])
@@ -1105,24 +1107,24 @@
 (obligation 8 :kind invariant_preserved :node 34)
 (obligation 9 :kind invariant_preserved :node 44 :clause 32)
 (obligation 10 :kind missing_return :node 48)
-(obligation 11 :kind index :node 80)
-(obligation 12 :kind for_bound :node 93)
-(obligation 13 :kind invariant_entry :node 93)
-(obligation 14 :kind invariant_entry :node 80)
-(obligation 15 :kind invariant_entry :node 93 :clause 76)
-(obligation 16 :kind invariant_preserved :node 93)
-(obligation 17 :kind invariant_preserved :node 80)
-(obligation 18 :kind invariant_preserved :node 93 :clause 76)
-(obligation 19 :kind for_bound :node 113)
-(obligation 20 :kind invariant_entry :node 113)
-(obligation 21 :kind invariant_entry :node 105)
-(obligation 22 :kind invariant_preserved :node 113)
-(obligation 23 :kind invariant_preserved :node 105)
-(obligation 24 :kind missing_return :node 117)
-(obligation 25 :kind invariant_entry :node 129)
-(obligation 26 :kind invariant_entry :node 125)
-(obligation 27 :kind invariant_preserved :node 129)
-(obligation 28 :kind invariant_preserved :node 125)
+(obligation 11 :kind index :node 72)
+(obligation 12 :kind for_bound :node 85)
+(obligation 13 :kind invariant_entry :node 85)
+(obligation 14 :kind invariant_entry :node 72)
+(obligation 15 :kind invariant_entry :node 85)
+(obligation 16 :kind invariant_preserved :node 85)
+(obligation 17 :kind invariant_preserved :node 72)
+(obligation 18 :kind invariant_preserved :node 85)
+(obligation 19 :kind for_bound :node 105)
+(obligation 20 :kind invariant_entry :node 105)
+(obligation 21 :kind invariant_entry :node 97)
+(obligation 22 :kind invariant_preserved :node 105)
+(obligation 23 :kind invariant_preserved :node 97)
+(obligation 24 :kind missing_return :node 109)
+(obligation 25 :kind invariant_entry :node 121)
+(obligation 26 :kind invariant_entry :node 117)
+(obligation 27 :kind invariant_preserved :node 121)
+(obligation 28 :kind invariant_preserved :node 117)
 
 (assumption 1 :kind boundary :node 23 :decl 48)
 (assumption 2 :kind invariant :node 44)
@@ -1130,21 +1132,21 @@
 (assumption 4 :kind invariant :node 32)
 (assumption 5 :kind invariant :node 34)
 (assumption 6 :kind back_edge :node 44)
-(assumption 7 :kind boundary :node 67 :decl 95)
-(assumption 8 :kind trusted :node 68 :decl 95)
-(assumption 9 :kind trusted :node 65 :decl 95)
-(assumption 10 :kind invariant :node 93)
-(assumption 11 :kind type_fact :node 93)
-(assumption 12 :kind type_fact :node 93)
-(assumption 13 :kind invariant :node 76)
-(assumption 14 :kind invariant :node 80)
-(assumption 15 :kind back_edge :node 93)
-(assumption 16 :kind type_fact :node 105)
-(assumption 17 :kind invariant :node 113)
-(assumption 18 :kind type_fact :node 113)
-(assumption 19 :kind invariant :node 105)
-(assumption 20 :kind back_edge :node 113)
-(assumption 21 :kind boundary :node 123 :decl 132)
-(assumption 22 :kind invariant :node 129)
-(assumption 23 :kind invariant :node 125)
-(assumption 24 :kind back_edge :node 129)
+(assumption 7 :kind boundary :node 67 :decl 87)
+(assumption 8 :kind trusted :node 68 :decl 87)
+(assumption 9 :kind trusted :node 65 :decl 87)
+(assumption 10 :kind invariant :node 85)
+(assumption 11 :kind type_fact :node 85)
+(assumption 12 :kind type_fact :node 85)
+(assumption 13 :kind invariant :node 85)
+(assumption 14 :kind invariant :node 72)
+(assumption 15 :kind back_edge :node 85)
+(assumption 16 :kind type_fact :node 97)
+(assumption 17 :kind invariant :node 105)
+(assumption 18 :kind type_fact :node 105)
+(assumption 19 :kind invariant :node 97)
+(assumption 20 :kind back_edge :node 105)
+(assumption 21 :kind boundary :node 115 :decl 124)
+(assumption 22 :kind invariant :node 121)
+(assumption 23 :kind invariant :node 117)
+(assumption 24 :kind back_edge :node 121)

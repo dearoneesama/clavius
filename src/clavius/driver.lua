@@ -178,7 +178,7 @@ end
 --- @param c CompilerContext
 --- @return Diag[]
 local function run_effects(c)
-    c.effects = effects.run(c.src, assert(c.ownership), assert(c.index))
+    c.effects = effects.run(c.src, assert(c.ownership), assert(c.index), assert(c.typeinfo), c.typetab)
     return {}
 end
 

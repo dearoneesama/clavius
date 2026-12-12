@@ -49,6 +49,7 @@
 --- @field clause NodeId|nil the ClvPre, ClvPost, ClvInvariant or ClvDecrease it is for
 --- @field pending integer|nil the number of the pending obligation of a checking pass at `node` that it checks
 --- @field places NodeId[]|nil for a `disjoint` one, the two nodes whose places may be one; it is reported at the last
+--- @field frame boolean|nil whether it checks a loop's generated invariant about a Seq that the loop writes
 
 --- @class Assumption
 --- @field kind Justification

@@ -20,12 +20,38 @@
 -- a fresh one. Both write p, which holds p.x, and the outer loop lists both.
 --
 -- A write to an element of a Seq, `t[i] = v` or `s.ps[i].hp = 0`, writes the whole Seq, `t` or `s.ps`,
--- since the index may differ in each iteration.
+-- since the index may differ in each iteration. So for each Seq that a loop writes, the pass also finds
+-- the frame that its body can't change: the length, the elements on entry, or field paths of the
+-- elements. Elaboration turns it into generated invariants:
+--
+--   for i = 1, #ps do     -- keeps #ps, and each ps[k].name
+--       ps[i].hp = 0
+--   end
 
+local source_nodes = require 'clavius.ir.source_nodes'
 local support = require 'clavius.ir.support'
+local typetab = require 'clavius.ir.typetab'
+
+--- How a loop's body writes a place: an assignment to it or a `---@mut` argument, which may replace it,
+--- or a push `t[#t + 1] = v` or a pop `t[#t] = nil` of the Seq there.
+--- @alias FrameWriteKind 'set' | 'push' | 'pop'
+
+--- A write in a loop's body.
+--- @class FrameWrite
+--- @field path FieldPath
+--- @field kind FrameWriteKind
+
+--- What a loop keeps of a Seq that it writes.
+--- @class SeqFrame
+--- @field path FieldPath the Seq's place, which only has fields
+--- @field ty TypeId the Seq's type
+--- @field length boolean whether its length is kept
+--- @field prefix boolean whether its elements on entry are kept
+--- @field fields string[][] the field paths of its elements that are kept
 
 --- @class Effects
 --- @field writes table<NodeId, FieldPath[]> what each loop in marked code writes of the locals declared outside it: what assignments write, then calls
+--- @field frames table<NodeId, SeqFrame[]> loop -> what it keeps of each Seq that it writes, unless nothing
 
 local M = {}
 
@@ -81,15 +107,180 @@ local function record(src, idx, id, w, out, seen)
     end
 end
 
+--- What finding the frames of loops reads.
+--- @class FrameState
+--- @field src SrcArena
+--- @field own Ownership
+--- @field typeinfo TypeInfo
+--- @field tt TypeTab
+
+--- Adds the writes under the node `id` to `out`.
+--- @param st FrameState
+--- @param id NodeId
+--- @param out FrameWrite[]
+--- @mut out
+--- @decrease id
+local function body_writes(st, id, out)
+    local n = st.src.nodes[id]
+    if n.tag == 'Set' then
+        for i, t in ipairs(n.targets) do
+            local path = st.own.paths[t]
+            local idiom = #n.targets == 1 and support.seq_idiom(st.src, t, n.values[i]) or nil
+            if path ~= nil and idiom ~= nil then
+                out[#out + 1] = { path = { root = path.root, steps = { unpack(path.steps, 1, #path.steps - 1) } }, kind = idiom }
+            elseif path ~= nil then
+                out[#out + 1] = { path = path, kind = 'set' }
+            end
+        end
+    elseif n.tag == 'Call' then
+        -- a `---@mut` argument, which the callee may replace any part of
+        for _, a in ipairs(n.args) do
+            if st.own.paths[a] ~= nil then
+                out[#out + 1] = { path = st.own.paths[a], kind = 'set' }
+            end
+        end
+    end
+    for _, kid in ipairs(source_nodes.children(n)) do
+        body_writes(st, kid, out)
+    end
+end
+
+--- Works out which field paths of an element's class no write in the loop reaches.
+--- @param st FrameState
+--- @param ty TypeId element's class, or a field's class when walked into
+--- @param reached string[][] field paths that writes reach, relative to `ty`
+--- @param prefix string[] path from the element down to `ty`
+--- @param out string[][]
+--- @mut out
+local function kept(st, ty, reached, prefix, out)
+    local desc = st.tt.types[ty] --[[@as TypeStruct]]
+    for _, f in ipairs(desc.fields) do
+        local whole = false
+        local below = {}
+        for _, r in ipairs(reached) do
+            if r[1] == f.name and #r == 1 then
+                whole = true
+            elseif r[1] == f.name then
+                below[#below + 1] = { unpack(r, 2) }
+            end
+        end
+        local path = { unpack(prefix) }
+        path[#path + 1] = f.name
+        if #below == 0 and not whole then
+            out[#out + 1] = path
+        elseif not whole and typetab.is_struct(st.tt, f.type) then
+            kept(st, f.type, below, path, out)
+        end
+    end
+end
+
+--- Works out what the loop `id` keeps of the Seq at `w` from the writes of its body. Each write under `w`
+--- is one of:
+--- - a `set` at `w` or a table above it: the Seq may be replaced, so nothing is kept (nil)
+--- - a push or pop at `w`: the length changes
+--- - a write below an element: reaches the field path after the element's index, up to the next index
+---   (`ps[i].q.on` -> {q, on}, `ps[i].xs[j]` -> {xs}, `ps[i]` -> {} for the whole element)
+---
+--- Then it keeps the length when nothing resized the Seq (unless it is the `ipairs` loop's own Seq), the
+--- elements on entry when every write under `w` was a push, and the fields that `kept` finds untouched.
+--- Nil when none of these is kept.
+--- @param st FrameState
+--- @param id NodeId the loop
+--- @param w FieldPath the Seq's place, fields only (`ps`, `s.ps`)
+--- @param ty TypeId the Seq's type
+--- @param body FrameWrite[] writes of the loop's body, and of its condition for `while` and `repeat`
+--- @return SeqFrame|nil
+local function frame(st, id, w, ty, body)
+    local m = #w.steps
+    local resized, only_push = false, true
+    --- @type string[][]
+    local reached = {}
+    local all_reached = false
+    for _, write in ipairs(body) do
+        local p = write.path
+        local within = p.root == w.root
+        for i = 1, math.min(m, #p.steps) do
+            within = within and p.steps[i] == w.steps[i]
+        end
+        if within and #p.steps <= m and write.kind == 'set' then
+            -- the Seq, or a table holding it, may be replaced
+            return nil
+        elseif within and #p.steps == m then
+            resized = true
+            only_push = only_push and write.kind == 'push'
+        elseif within then
+            -- an element, or a field path below one, up to the next index
+            local rest = {}
+            for i = m + 2, #p.steps do
+                if type(p.steps[i]) ~= 'string' then
+                    break
+                end
+                rest[#rest + 1] = p.steps[i] --[[@as string]]
+            end
+            all_reached = all_reached or #rest == 0
+            reached[#reached + 1] = rest
+            only_push = false
+        end
+    end
+    local elem = typetab.elem(st.tt, ty)
+    --- @type string[][]
+    local fields = {}
+    if not all_reached and typetab.is_struct(st.tt, elem) then
+        kept(st, elem, reached, {}, fields)
+    end
+    -- an `ipairs` loop's own Seq has its length as a generated invariant already
+    local iterated = st.own.iterated[id]
+    local own = iterated ~= nil and iterated.root == w.root and #iterated.steps == m
+    for i = 1, m do
+        own = own and iterated.steps[i] == w.steps[i]
+    end
+    local length = not resized and not own
+    local prefix = resized and only_push
+    if not length and not prefix and #fields == 0 then
+        return nil
+    end
+    return { path = w, ty = ty, length = length, prefix = prefix, fields = fields }
+end
+
+--- Returns the frames of the Seqs among the places `ws` that the loop `id` writes.
+--- @param st FrameState
+--- @param id NodeId
+--- @param ws FieldPath[]
+--- @return SeqFrame[]
+local function frames_of(st, id, ws)
+    local loop = st.src.nodes[id] --[[@as SrcWhile|SrcRepeat|SrcFornum|SrcForin]]
+    local body = {}
+    body_writes(st, loop.body, body)
+    -- a condition runs in every iteration
+    if loop.tag == 'Repeat' or loop.tag == 'While' then
+        body_writes(st, loop.cond, body)
+    end
+    local out = {}
+    for _, w in ipairs(ws) do
+        -- a written place has only fields
+        local ty = st.typeinfo.types[w.root]
+        for _, f in ipairs(w.steps) do
+            ty = assert(typetab.field(st.tt, ty, f --[[@as string]])).type
+        end
+        local f = typetab.is_seq(st.tt, ty) and frame(st, id, w, ty, body) or nil
+        if f ~= nil then
+            out[#out + 1] = f
+        end
+    end
+    return out
+end
+
 --- Finds the places that the loops in marked code write: the targets of assignments, and the arguments
---- of `---@mut` parameters.
+--- of `---@mut` parameters. Then finds what each loop keeps of the Seqs among them.
 --- @param src SrcArena
 --- @param own Ownership
 --- @param idx NodeIndex
+--- @param typeinfo TypeInfo
+--- @param tt TypeTab
 --- @return Effects
-function M.run(src, own, idx)
+function M.run(src, own, idx, typeinfo, tt)
     --- @type Effects
-    local out = { writes = {} }
+    local out = { writes = {}, frames = {} }
     --- @type table<NodeId, table<string, boolean>>
     local seen = {}
     for _, id in ipairs(idx.by_tag.Set or {}) do
@@ -107,6 +298,15 @@ function M.run(src, own, idx)
             if own.paths[a] ~= nil then
                 record(src, idx, id, own.paths[a], out, seen)
             end
+        end
+    end
+
+    --- @type FrameState
+    local st = { src = src, own = own, typeinfo = typeinfo, tt = tt }
+    for id = 1, #src.nodes do
+        if out.writes[id] ~= nil then
+            local frames = frames_of(st, id, out.writes[id])
+            out.frames[id] = #frames > 0 and frames or nil
         end
     end
     return out

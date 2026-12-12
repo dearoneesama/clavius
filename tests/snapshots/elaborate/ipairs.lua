@@ -26,14 +26,12 @@ local function count(t)
     return s
 end
 
--- p reads qs[k][i], with k as it was when the loop started; the loop writes qs, so its length is
--- restated
+-- p reads qs[k][i], with k as it was when the loop started
 ---@param qs elaborate.ipairs.P[][]
 ---@param k integer
 ---@mut qs
 ---@pre 1 <= k and k <= #qs
 local function reset(qs, k)
-    ---@invariant #qs == #old(qs)
     for _, p in ipairs(qs[k]) do
         p.x = 0
         k = 1

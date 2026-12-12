@@ -125,6 +125,70 @@ describe('report.messages', function()
         }, messages.failures(kinds, prog, c.src, c.files))
     end)
 
+    it('words a failing index of a Seq by what the element is for: a read, a write or a pop', function()
+        local text = stringx.dedent [=[
+            ---@clavius begin
+            ---@param t integer[]
+            ---@param i integer
+            ---@param j integer
+            ---@mut t
+            local function f(t, i, j)
+                t[i] = t[j]
+                t[#t] = nil
+            end
+            ---@clavius end
+        ]=]
+        local c = driver.run_until('validate', text, 1)
+        assert.are.same({}, c.diags)
+        local prog = assert(c.prog)
+        assert.are.same({
+            '7:5: index: `t[i]` may write outside its array; to append, write `t[#t + 1] = v` [O2]',
+            '7:12: index: `t[j]` may index outside its array [O1]',
+            '8:5: index: `t[#t] = nil` may pop an empty array [O3]',
+        }, messages.failures({ 1, 2, 3 }, prog, c.src, c.files))
+    end)
+
+    it("words what a loop keeps of a Seq it writes at the loop, and an `ipairs` loop's length at its Seq", function()
+        local text = stringx.dedent [=[
+            ---@clavius begin
+            ---@class C
+            ---@field v integer
+
+            ---@param t integer[]
+            ---@param cs C[]
+            ---@mut cs
+            local function f(t, cs)
+                for k = 1, 2 do
+                    cs[k].v = 0
+                end
+                for _, y in ipairs(t) do
+                end
+            end
+
+            ---@clavius end
+        ]=]
+        local c = driver.run_until('validate', text, 1)
+        assert.are.same({}, c.diags)
+        local prog = assert(c.prog)
+        local ids = {}
+        for id, o in ipairs(prog.obligations) do
+            if o.kind == 'invariant_entry' or o.kind == 'invariant_preserved' then
+                ids[#ids + 1] = id
+            end
+        end
+        -- formatted as if they failed, though a frame and an `ipairs` loop's length can't.
+        assert.are.same({
+            "9:5: invariant_entry: the loop counter's range may not hold when the loop starts [O2]",
+            '9:5: invariant_entry: what the loop keeps of an array it writes may not hold when the loop starts [O3]',
+            "9:5: invariant_preserved: the loop counter's range may not hold again after an iteration [O5]",
+            '9:5: invariant_preserved: what the loop keeps of an array it writes may change in an iteration [O6]',
+            "12:5: invariant_entry: the loop counter's range may not hold when the loop starts [O8]",
+            "12:5: invariant_preserved: the loop counter's range may not hold again after an iteration [O10]",
+            '12:24: invariant_entry: the length of `t` may not be what the loop starts with [O9]',
+            '12:24: invariant_preserved: the length of `t` may change in an iteration [O11]',
+        }, messages.failures(ids, prog, c.src, c.files))
+    end)
+
     it("quotes the callee's measure at a call in a cycle of recursive calls", function()
         local text = stringx.dedent [=[
             local g

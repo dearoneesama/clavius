@@ -292,15 +292,24 @@ local INDEX_FAILURES = {
     call = '`%s` may take a position outside its array, or remove from an empty one',
 }
 
---- What a failing obligation that the counter of a numeric `for` needs means. It has no clause.
+--- What a failing generated invariant that the counter of a numeric `for` or an `ipairs` loop stays in
+--- its range means. It has no clause. It can't fail normally.
 --- @type table<string, string>
 local COUNTER_FAILURES = {
     invariant_entry = "the loop counter's range may not hold when the loop starts",
     invariant_preserved = "the loop counter's range may not hold again after an iteration",
 }
 
+--- What a failing generated invariant of a loop about a Seq that it writes means: its length, its
+--- elements' unwritten fields, or its elements on entry. It can't fail normally.
+--- @type table<string, string>
+local FRAME_FAILURES = {
+    invariant_entry = 'what the loop keeps of an array it writes may not hold when the loop starts',
+    invariant_preserved = 'what the loop keeps of an array it writes may change in an iteration',
+}
+
 --- What a failing generated invariant that an `ipairs` loop's Seq keeps its length means. It has no
---- clause, and sits at the Seq.
+--- clause, and sits at the Seq. It can't fail normally.
 --- @type table<string, string>
 local ITERATED_FAILURES = {
     invariant_entry = 'the length of `%s` may not be what the loop starts with',
@@ -370,7 +379,9 @@ end
 function M.failure(id, o, src, files, opaque, stores)
     local span = src.spans[M.location(o)]
     local template = FAILURES[o.kind]
-    if o.kind == 'index' and (src.nodes[o.node].tag == 'Index' or stores[o.node] == 'call') then
+    if o.frame then
+        template = FRAME_FAILURES[o.kind]
+    elseif o.kind == 'index' and (src.nodes[o.node].tag == 'Index' or stores[o.node] == 'call') then
         template = INDEX_FAILURES[stores[o.node] or 'read']
     elseif src.nodes[o.node].tag == 'Call' and CALL_FAILURES[o.kind] then
         template = CALL_FAILURES[o.kind]
