@@ -61,6 +61,7 @@ Clavius is being developed, so this table may change over time and may not refle
 |Function types|-|
 |LuaLS Unions, enums and casts|-|
 |LuaLS Generics|-|
+|Unsupported types checked as opaque values|Yes|
 |Loops with invariants (`---@invariant`) and termination measures (`---@decrease`)|Yes|
 |Custom iterators|-|
 |Recursion with termination measures|Yes|
@@ -70,7 +71,7 @@ Clavius is being developed, so this table may change over time and may not refle
 |Host functions (`---@meta`, `---@extern`)|Yes|
 |Multiple files and modules|-|
 |OOP and classes|-|
-|Ownership modes|Partial|
+|Ownership modes (`---@mut`, `---@frozen` and `---@move`)|Yes|
 |Quantifiers (`forall`, `exists`, `implies`, `choose` and `generalize`) with automatic and marked (`trigger`) triggers|Yes|
 |Ghost code (`---@ghost`, `---@proof`, `---@assert` and `---@assume`) |Yes|
 |Ghost functions (`--[[@spec` and `--[[@lemma`)|Yes|
