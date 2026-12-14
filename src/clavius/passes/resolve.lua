@@ -28,10 +28,13 @@ local support = require 'clavius.ir.support'
 --- @field outer_reads PendingUse[] the reads in marked code of a local from outside its unit, which only a constant may be
 
 --- A spec function that Clavius provides.
---- @alias PreludeName 'forall' | 'exists' | 'implies' | 'trigger' | 'choose' | 'generalize' | 'old' | SeqFunctionName
+--- @alias PreludeName 'forall' | 'exists' | 'implies' | 'trigger' | 'choose' | 'generalize' | 'old' | SeqFunctionName | StringFunctionName
 
 --- A function of the prelude's `Seq` namespace.
 --- @alias SeqFunctionName 'Seq.push' | 'Seq.update' | 'Seq.sub' | 'Seq.concat' | 'Seq.count' | 'Seq.perm' | 'Seq.drop_last' | 'Seq.last'
+
+--- A function of the prelude's `Str` namespace.
+--- @alias StringFunctionName 'Str.len' | 'Str.byte' | 'Str.sub' | 'Str.bytes'
 
 --- What a function is: a spec function, a lemma, or an exec function.
 --- @alias FunctionKind 'spec' | 'lemma' | 'exec'
@@ -593,6 +596,9 @@ local function visit_prelude(st, id, name, scope, unit, is_statement)
         elseif support.SEQ_FUNCTIONS[name] and #n.args ~= support.SEQ_FUNCTIONS[name] then
             -- the phrase of `Seq.push` is `seq-args-push`
             wrong = { 'E-prelude-form', 'seq-args-' .. name:sub(#'Seq.' + 1) }
+        elseif support.STRING_FUNCTIONS[name] and #n.args ~= support.STRING_FUNCTIONS[name] then
+            -- the phrase of `Str.sub` is `string-args-sub`
+            wrong = { 'E-prelude-form', 'string-args-' .. name:sub(#'Str.' + 1) }
         end
         if wrong ~= nil then
             report(st, wrong[1], id, { wrong[2] })

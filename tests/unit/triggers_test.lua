@@ -246,6 +246,17 @@ describe('triggers', function()
         assert.are.same({ 'Seq.count(t, x)', 'Seq.perm(Seq.push(t, i), Seq.push(t, j))' }, found)
     end)
 
+    it('takes a call of a `Str` function as a term', function()
+        local found = chosen [[
+            ---@param s string
+            ---@pre forall(function(i) return Str.byte(s, i) >= 0 end)
+            ---@pre forall(function(i, j) return #Str.sub(s, i, j) >= 0 end)
+            ---@pre forall(function(k) return Str.bytes(s)[k] >= 0 end)
+            local function h0(s) end
+        ]]
+        assert.are.same({ 'Str.byte(s, i)', 'Str.sub(s, i, j)', 'Str.bytes(s)[k]' }, found)
+    end)
+
     it('takes the terms that `trigger(e)` marks, together, in place of its own choice', function()
         local found = chosen [[
             ---@assert forall(function(i) return implies(p(i), trigger(q(i))) end)

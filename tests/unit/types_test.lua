@@ -1496,4 +1496,135 @@ describe('types', function()
         end
         assert.are.same({ 'x Int', 'p boolean', 'y boolean', 'q boolean' }, found)
     end)
+
+    it('types string literals and `string` annotations, and `uint8` only in spec and proof code', function()
+        local c = markers.expect_diags(
+            'types',
+            [=[
+            ---@clavius begin
+
+            ---@class Named
+            ---@field name string
+
+            ---@param s string
+            ---@param n Named
+            ---@param t string[]
+            local function f(s, n, t)
+                local a = 'hi'
+                local b = n.name
+                local c = t[1]
+                ---@type uint8 --! E-type-mismatch
+                local d = 1
+                ---@ghost local e = Str.byte(s, 1)
+            end
+
+            --[[@lemma
+            ---@param x uint8
+            local function g(x) end
+            ]]
+
+            ---@clavius end
+            ]=]
+        )
+        local found = {}
+        for id, n in ipairs(c.src.nodes) do
+            if n.tag == 'Binder' and n.name:match '^[abcsx]$' then
+                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+            end
+        end
+        assert.are.same({ 's string', 'a string', 'b string', 'c string', 'x uint8' }, found)
+    end)
+
+    it('reads the length of a string and joins two strings, but not a string and a boolean', function()
+        local text = [=[
+            ---@clavius begin
+            ---@param s string
+            ---@param n integer
+            ---@param on boolean
+            local function f(s, n, on)
+                local a = #s
+                local b = s .. 'x'
+                local d = on .. s --! E-type-mismatch
+                local k = s .. on --! E-type-mismatch
+                local e = s == 'x'
+                local g = s == n --! E-type-mismatch
+                local h = s < 'x' --! E-type-mismatch E-type-mismatch
+            end
+            ---@clavius end
+        ]=]
+        local c = markers.expect_diags('types', text)
+        local found = {}
+        for id, n in ipairs(c.src.nodes) do
+            if n.tag == 'Binder' and n.name:match '^[abe]$' then
+                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+            end
+        end
+        assert.are.same({ 'a int53', 'b string', 'e boolean' }, found)
+        local ops = {}
+        for id, op in pairs(assert(c.typeinfo).ops) do
+            local span = c.src.spans[id]
+            ops[#ops + 1] = ('%s %s'):format(c.files[1].text:sub(span.start, span.finish), op.op)
+        end
+        table.sort(ops)
+        assert.are.same({ '#s seq.len', "s .. 'x' str.concat" }, ops)
+    end)
+
+    it('types the `Str` functions over a string and integer indices', function()
+        local c = markers.expect_diags(
+            'types',
+            [=[
+            ---@clavius begin
+            ---@param s string
+            ---@param n integer
+            ---@param t integer[]
+            ---@param x thread
+            local function f(s, n, t, x)
+                ---@ghost local a = Str.len(s)
+                ---@ghost local b = Str.byte(s, n)
+                ---@ghost local c = Str.sub(s, 1, n)
+                ---@ghost local d = Str.bytes(s)
+                ---@ghost local e = Str.len(t)
+                --! E-type-mismatch
+                ---@ghost local g = Str.byte(s, true)
+                --! E-type-mismatch
+                ---@ghost local h = Str.sub(s, 1, s)
+                --! E-type-mismatch
+                ---@ghost local k = Str.len(x)
+                --! E-unsupported-type
+            end
+            ---@clavius end
+            ]=]
+        )
+        local found = {}
+        for id, n in ipairs(c.src.nodes) do
+            if n.tag == 'Binder' and n.name:match '^[abcd]$' then
+                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+            end
+        end
+        -- a ghost local holds a byte as an `Int`
+        assert.are.same({ 'a Int', 'b Int', 'c string', 'd uint8[]' }, found)
+    end)
+
+    it('infers a bound variable from the `Str` function it is passed to, but never from `..`', function()
+        local c = markers.expect_diags(
+            'types',
+            [=[
+            ---@clavius begin
+            ---@param s string
+            ---@pre forall(function(i, j) return Str.sub(s, i, j) == s end)
+            ---@pre forall(function(k, x) return x == Str.byte(s, k) end)
+            ---@pre forall(function(n) return n == Str.len(s) end)
+            ---@pre forall(function(y) return #(y .. s) > 0 end) --! E-unsupported-type
+            local function f(s) end
+            ---@clavius end
+            ]=]
+        )
+        local found = {}
+        for id, n in ipairs(c.src.nodes) do
+            if n.tag == 'Binder' and n.name:match '^[ijkxn]$' then
+                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+            end
+        end
+        assert.are.same({ 'i Int', 'j Int', 'k Int', 'x Int', 'n Int' }, found)
+    end)
 end)

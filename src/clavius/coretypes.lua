@@ -42,6 +42,19 @@
 -- The sort is named by its elements' sort, which `int53[]`, `Int[]` and `Nat[]` share, and the
 -- predicates by their type.
 --
+-- A string is a Seq of its bytes, so it has the sort of `uint8[]` and that sort's functions and
+-- axioms. Its predicates say that each byte is in `0..255`, and for exec strings that the length is
+-- within the bound. A string literal is a constant with its length and bytes as an axiom:
+--
+--   local s = 'hi'
+--
+-- becomes
+--
+--   (FunDecl string$lit$hi [] Seq$int)
+--   (Axiom (BinOp and (BinOp == (App Seq$int.len [(App string$lit$hi [])]) (Int 2))
+--     (BinOp and (BinOp == (App Seq$int.at [(App string$lit$hi []) (Int 1)]) (Int 104))
+--       (BinOp == (App Seq$int.at [(App string$lit$hi []) (Int 2)]) (Int 105)))))
+--
 -- An opaque type is a SortDecl, so nothing is known of its values. A literal of one is a constant of
 -- its sort, the same for each literal of the same spelling:
 --
@@ -87,25 +100,30 @@ function M.sort(tt, ty)
     elseif typetab.is_opaque(tt, ty) then
         -- a class's sort is its name and `$`, so `---@class float64` has a sort of its own
         return spell(typetab.text(tt, ty), true) .. '$opaque'
-    elseif typetab.is_seq(tt, ty) then
+    elseif typetab.has_elems(tt, ty) then
         return 'Seq$' .. M.sort(tt, typetab.elem(tt, ty))
     end
     assert(typetab.INTEGERS[ty], 'coretypes: a type with no sort')
     return 'int'
 end
 
---- Returns the name of the constant that a literal of the opaque type `ty` spelled `text` is.
+--- Returns the name of the constant that a literal of the opaque type or string type `ty` spelled
+--- `text` is.
 --- @param tt TypeTab
 --- @param ty TypeId
 --- @param text string
 --- @return string
 function M.literal(tt, ty, text)
+    if ty == typetab.STRING then
+        -- apart from the string predicates, `string$wf` and `string$gwf`
+        return 'string$lit$' .. spell(text, false)
+    end
     return ('%s$%s'):format(M.sort(tt, ty), spell(text, false))
 end
 
 --- Returns the name of a function of a Seq type's sort, such as `Seq$int.len`.
 --- @param tt TypeTab
---- @param ty TypeId the Seq type
+--- @param ty TypeId the Seq type, or the string type
 --- @param name string
 --- @return string
 function M.seq_fn(tt, ty, name)
@@ -130,13 +148,14 @@ function M.field(tt, ty, name)
 end
 
 --- Returns whether a value of type `ty` satisfies a fact that not every value of its sort does, which
---- `fact` gives. An exec Seq always does, since its length is bounded.
+--- `fact` gives. An `int53`, `Nat`, `uint8`, string or exec Seq always does: its value, its bytes or
+--- its length is bounded.
 --- @param tt TypeTab
 --- @param ty TypeId|nil
 --- @param exec boolean whether the value is exec code's
 --- @return boolean
 function M.has_fact(tt, ty, exec)
-    if ty == typetab.INT53 or ty == typetab.NAT then
+    if ty == typetab.INT53 or ty == typetab.NAT or ty == typetab.UINT8 or ty == typetab.STRING then
         return true
     elseif ty == nil then
         return false
@@ -168,7 +187,8 @@ function M.is_int53(core, t, span)
     return arena.add_core(core, { tag = 'BinOp', op = 'and', lhs = above, rhs = below }, span)
 end
 
---- Returns the term `len(t) <= 2^53 - 1`, the platform's bound on the length of the Seq `t` of type `ty`.
+--- Returns the term `len(t) <= 2^53 - 1`, the platform's bound on the length of the Seq or string `t` of
+--- type `ty`.
 --- @param core CoreArena
 --- @param tt TypeTab
 --- @param ty TypeId
@@ -199,15 +219,16 @@ end
 --- @param exec boolean
 --- @return string
 local function predicate_name(tt, ty, exec)
-    if exec or not typetab.holds(tt, ty, 'seq') then
+    if exec or not typetab.holds_length(tt, ty) then
         return type_name(tt, ty) .. '$wf'
     end
     return type_name(tt, ty) .. '$gwf'
 end
 
 --- Returns the fact that the value `t` of type `ty` satisfies, or nil when every value of its sort does:
---- an `int53` is within ±2^53, a `Nat` is non-negative, and a class's or Seq's value satisfies its
---- predicate. `exec` says whether the value is exec code's, which bounds the length of each Seq in it.
+--- an `int53` is within ±2^53, a `Nat` is non-negative, a `uint8` is in `0..255`, and a class's, Seq's
+--- or string's value satisfies its predicate. `exec` says whether the value is exec code's, which
+--- bounds the length of each Seq and string in it.
 --- @param core CoreArena
 --- @param tt TypeTab
 --- @param ty TypeId|nil
@@ -223,9 +244,15 @@ function M.fact(core, tt, ty, t, span, exec)
     --- @cast ty TypeId
     if ty == typetab.INT53 then
         return M.is_int53(core, t, span)
-    elseif ty == typetab.NAT then
+    elseif ty == typetab.NAT or ty == typetab.UINT8 then
         local zero = arena.add_core(core, { tag = 'Int', text = '0' }, span)
-        return arena.add_core(core, { tag = 'BinOp', op = '<=', lhs = zero, rhs = t }, span)
+        local above = arena.add_core(core, { tag = 'BinOp', op = '<=', lhs = zero, rhs = t }, span)
+        if ty == typetab.NAT then
+            return above
+        end
+        local max = arena.add_core(core, { tag = 'Int', text = typetab.UINT8_MAX }, span)
+        local below = arena.add_core(core, { tag = 'BinOp', op = '<=', lhs = t, rhs = max }, span)
+        return arena.add_core(core, { tag = 'BinOp', op = 'and', lhs = above, rhs = below }, span)
     end
     return arena.add_core(core, { tag = 'App', fn = predicate_name(tt, ty, exec), args = { t } }, span)
 end
@@ -322,8 +349,9 @@ local function fun(c, decls, name, params, sort, names)
     decls[#decls + 1] = arena.add_core(c.core, { tag = 'FunDecl', name = name, params = ids, sort = sort }, c.span)
 end
 
---- Declares the sort of a Seq type and its functions `len`, `at`, `empty`, `push`, `update`, `sub`,
---- `concat`, `count`, `perm` and `equal`, with the axioms that say what each gives.
+--- Declares the sort of a Seq type, or of the string type, and its functions `len`, `at`, `empty`,
+--- `push`, `update`, `sub`, `concat`, `count`, `perm` and `equal`, with the axioms that say what each
+--- gives.
 --- @param c CoreTermBuilder
 --- @param decls NodeId[]
 --- @param tt TypeTab
@@ -492,8 +520,8 @@ local function declare_seq(c, decls, tt, ty)
 end
 
 --- Adds the predicate of a type whose values promise something: a FunDecl, and the axiom that it holds
---- exactly when the fact of each field's type holds of the field, or of a Seq when its length is within
---- the bound, for exec values, and the fact of its element type holds of each element.
+--- exactly when the fact of each field's type holds of the field, or of a Seq or string when its length
+--- is within the bound, for exec values, and the fact of its element type holds of each element.
 --- @param c CoreTermBuilder
 --- @param decls NodeId[]
 --- @param tt TypeTab
@@ -514,7 +542,7 @@ local function predicate(c, decls, tt, ty, exec)
             body = fact
         end
     end
-    if typetab.is_seq(tt, ty) then
+    if typetab.has_elems(tt, ty) then
         local elem = typetab.elem(tt, ty)
         if exec then
             add(M.within_bound(c.core, tt, ty, v, c.span))
@@ -538,49 +566,78 @@ local function predicate(c, decls, tt, ty, exec)
     axiom(c, decls, { { 'v', sort } }, { p }, bin(c, '==', p, assert(body)))
 end
 
---- Adds a type to `used`, with the types of its fields or elements.
+--- Adds a type to `used`, with the types of its fields or elements, each at the span of the first node
+--- that holds it.
 --- @param tt TypeTab
 --- @param ty TypeId
---- @param used table<TypeId, boolean>
+--- @param used table<TypeId, Span>
+--- @param span Span
 --- @mut used
-local function mark(tt, ty, used)
+local function mark(tt, ty, used, span)
     if used[ty] then
         return
     end
-    used[ty] = true
+    used[ty] = span
     local desc = tt.types[ty]
     if desc.tag == 'struct' then
         for _, f in ipairs(desc.fields) do
-            mark(tt, f.type, used)
+            mark(tt, f.type, used, span)
         end
     elseif desc.tag == 'seq' then
-        mark(tt, desc.elem, used)
+        mark(tt, desc.elem, used, span)
     end
 end
 
---- Returns the types in use: those of the Lua file's nodes, with the types of their fields and
---- elements.
+--- Returns the types in use, each at the span of the first node that holds it: those of the Lua file's
+--- nodes, with the types of their fields and elements.
 --- @param src SrcArena
 --- @param file FileId the Lua file
 --- @param typeinfo TypeInfo
 --- @param tt TypeTab
---- @return table<TypeId, boolean>
+--- @return table<TypeId, Span>
 local function in_use(src, file, typeinfo, tt)
-    --- @type table<TypeId, boolean>
+    --- @type table<TypeId, Span>
     local used = {}
     for id = 1, #src.nodes do
         local ty = typeinfo.types[id]
         if ty and src.spans[id].file == file then
-            mark(tt, ty, used)
+            mark(tt, ty, used, src.spans[id])
         end
     end
     return used
 end
 
---- Declares the class, Seq and opaque types in use in the run's core arena, each where its class or first
---- type expression is: a RecordDecl for each class, the declarations of each Seq sort and a SortDecl for
---- each opaque type, then the predicates and the constants of the opaque literals. Returns the
---- declaration nodes.
+--- Adds the constant of a string literal, and the axiom that gives its length and each of its bytes.
+--- @param c CoreTermBuilder
+--- @param decls NodeId[]
+--- @param tt TypeTab
+--- @param text string the literal's value
+--- @mut decls
+local function string_literal(c, decls, tt, text)
+    local name = M.literal(tt, typetab.STRING, text)
+    fun(c, decls, name, {}, M.sort(tt, typetab.STRING))
+    --- @return NodeId
+    local function lit()
+        return app(c, name, {})
+    end
+    local body = bin(c, '==', app(c, M.seq_fn(tt, typetab.STRING, 'len'), { lit() }), int(c, tostring(#text)))
+    -- the last byte is innermost, so the conjunction reads in order
+    local bytes = nil
+    for k = #text, 1, -1 do
+        local at = app(c, M.seq_fn(tt, typetab.STRING, 'at'), { lit(), int(c, tostring(k)) })
+        local byte = bin(c, '==', at, int(c, tostring(text:byte(k))))
+        bytes = bytes and bin(c, 'and', byte, bytes) or byte
+    end
+    if bytes ~= nil then
+        body = bin(c, 'and', body, bytes)
+    end
+    axiom(c, decls, {}, {}, body)
+end
+
+--- Declares the class, Seq, string and opaque types in use in the run's core arena, each where its class
+--- or first type expression is: a RecordDecl for each class, the declarations of each Seq sort and the
+--- string sort, and a SortDecl for each opaque type, then the predicates and the constants of the
+--- opaque and string literals. Returns the declaration nodes.
 --- @param src SrcArena
 --- @param file FileId the Lua file
 --- @param typeinfo TypeInfo
@@ -611,10 +668,10 @@ function M.run(src, file, typeinfo, tt, core)
             end
             local record = { tag = 'RecordDecl', name = M.sort(tt, ty), ctor = M.ctor(tt, ty), fields = fields }
             decls[#decls + 1] = arena.add_core(core, record, span)
-        elseif desc.tag == 'seq' then
+        elseif typetab.has_elems(tt, ty) then
             tables[#tables + 1] = ty
-            spans[ty] = src.spans[desc.node]
-            -- Seqs of `int53`, `Int` and `Nat` share a sort
+            spans[ty] = desc.tag == 'seq' and src.spans[desc.node] or used[ty]
+            -- Seqs of `int53`, `Int`, `Nat` and `uint8` and strings share a sort
             local sort = M.sort(tt, ty)
             if not sorts[sort] then
                 sorts[sort] = true
@@ -629,7 +686,7 @@ function M.run(src, file, typeinfo, tt, core)
         if M.has_fact(tt, ty, true) then
             predicate(c, decls, tt, ty, true)
         end
-        if typetab.holds(tt, ty, 'seq') and M.has_fact(tt, ty, false) then
+        if typetab.holds_length(tt, ty) and M.has_fact(tt, ty, false) then
             predicate(c, decls, tt, ty, false)
         end
     end
@@ -637,11 +694,16 @@ function M.run(src, file, typeinfo, tt, core)
     local literals = {}
     for id, n in ipairs(src.nodes) do
         local ty = typeinfo.types[id]
-        if n.tag == 'Literal' and ty ~= nil and typetab.is_opaque(tt, ty) then
-            local name = M.literal(tt, ty, n.text)
-            if not literals[name] then
-                literals[name] = true
-                fun({ core = core, span = src.spans[id] }, decls, name, {}, M.sort(tt, ty))
+        local opaque = n.tag == 'Literal' and ty ~= nil and typetab.is_opaque(tt, ty)
+        local str = n.tag == 'Literal' and ty == typetab.STRING
+        local name = (opaque or str) and M.literal(tt, assert(ty), n.text) or nil
+        if name ~= nil and not literals[name] then
+            literals[name] = true
+            local c = { core = core, span = src.spans[id] }
+            if str then
+                string_literal(c, decls, tt, n.text)
+            else
+                fun(c, decls, name, {}, M.sort(tt, assert(ty)))
             end
         end
     end

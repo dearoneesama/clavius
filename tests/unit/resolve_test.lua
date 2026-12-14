@@ -56,7 +56,6 @@ describe('resolve', function()
             local t = 1
             local a = 1 / 2 --! E-unsupported-feature
             local c = 2 ^ 2 --! E-unsupported-feature
-            local d = 1 .. 2 --! E-unsupported-feature
             local g = function() end --! E-unsupported-feature
             for k in t do end --! E-unsupported-feature
             local k = ... --! E-unsupported-feature
@@ -1082,6 +1081,26 @@ describe('resolve', function()
             end
         end
         assert.are.same({ 'implies$1 nil' }, found)
+    end)
+
+    it('resolves the `Str` functions as prelude functions, which spec code calls with their arguments', function()
+        markers.expect_diags(
+            'resolve',
+            [=[
+            ---@clavius begin
+            ---@param s string
+            ---@post Str.len(s) == #Str.sub(s, 1, Str.byte(s, 1)) and Str.bytes(s) == {}
+            ---@post Str.len(s, 1) == 1 --! E-prelude-form
+            ---@post Str.byte(s) == 1 --! E-prelude-form
+            ---@post Str.sub(s, 1) == s --! E-prelude-form
+            ---@post Str.bytes(s, 1) == {} --! E-prelude-form
+            local function f(s)
+                local n = Str.len(s) --! E-mode
+                local t = s .. s
+            end
+            ---@clavius end
+            ]=]
+        )
     end)
 
     it('resolves the `Seq` functions as prelude functions, which spec code calls with their arguments', function()

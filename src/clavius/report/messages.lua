@@ -138,7 +138,6 @@ local PHRASES = {
     -- operators
     div = 'the `/` operator, other than in `math.floor(a / b)`,',
     pow = 'the `^` operator',
-    concat = 'the `..` operator',
     len = 'the `#` operator',
     -- forms
     ['local-values'] = 'a `local` whose names and values differ in number',
@@ -213,9 +212,10 @@ local PHRASES = {
     ['choose-place'] = '`choose` should be the value of a `local` of one name, or of an assignment to one, in proof code: '
         .. '`local w = choose(function(i) return p(i) end)`',
     ['quantifier-recursion'] = "a call in a quantifier's body that stays in its caller's cycle of recursive calls",
-    ['prelude-value'] = '`forall`, `exists`, `implies`, `trigger`, `choose`, `generalize`, `old` and the `Seq` functions should only be '
-        .. 'called, as in `forall(function(i) return p(i) end)`',
-    ['prelude-statement'] = 'an `exists`, `implies`, `trigger`, `choose` or `Seq` call should be used as a value: as a statement it does nothing',
+    ['prelude-value'] = '`forall`, `exists`, `implies`, `trigger`, `choose`, `generalize`, `old`, and the `Seq` and `Str` '
+        .. 'functions should only be called, as in `forall(function(i) return p(i) end)`',
+    ['prelude-statement'] = 'an `exists`, `implies`, `trigger`, `choose`, `Seq` or `Str` call should be used as a value: '
+        .. 'as a statement it does nothing',
     ['old-place'] = '`old(p)` should be in a `---@post` or a loop invariant',
     -- ownership
     ['borrowed-write'] = 'a write through a parameter without `---@mut`, which the caller lends read-only',
@@ -265,6 +265,10 @@ local PHRASES = {
     ['seq-args-perm'] = '`Seq.perm` should take two Seqs: `Seq.perm(a, b)`',
     ['seq-args-drop_last'] = '`Seq.drop_last` should take one Seq: `Seq.drop_last(s)`',
     ['seq-args-last'] = '`Seq.last` should take one Seq: `Seq.last(s)`',
+    ['string-args-len'] = '`Str.len` should take one string: `Str.len(s)`',
+    ['string-args-byte'] = '`Str.byte` should take a string and an index: `Str.byte(s, i)`',
+    ['string-args-sub'] = '`Str.sub` should take a string and two indices: `Str.sub(s, i, j)`',
+    ['string-args-bytes'] = '`Str.bytes` should take one string: `Str.bytes(s)`',
     ['generalize-args'] = '`generalize` should take one function literal, whose body proves its claim for arbitrary values '
         .. 'of its parameters, or by name a lemma with `---@post` and no `---@return`',
     ['choose-args'] = '`choose` should take a function literal or a spec function by name, of one parameter: `choose(function(i) return p(i) end)`',
@@ -294,6 +298,7 @@ local FAILURES = {
     div_zero = 'the divisor of `%s` may be 0',
     mod_range = '`%s` may be computed inexactly, since the dividend minus the remainder may leave ±2^53',
     nat = '%s may be negative where a `Nat` is expected',
+    byte = '%s may be outside 0..255 where a byte is expected',
     disjoint = '`%s` and `%s` may be one place, since their indices may be equal',
 }
 

@@ -772,6 +772,34 @@ local function seq_function(b, id, out)
     return builder.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, ty, SEQ_FNS[name]), args = args }, id)
 end
 
+-- the core function of each of the prelude's `Str` functions but `Str.bytes`
+local STRING_FNS = {
+    ['Str.len'] = 'len',
+    ['Str.byte'] = 'at',
+    ['Str.sub'] = 'sub',
+}
+
+--- Lowers a call of a `Str` function of the prelude to the Seq function of the string sort. A string's
+--- elements are its bytes, so `Str.bytes(s)` is `s` itself.
+--- @param b Builder
+--- @param id NodeId
+--- @param out NodeId[]
+--- @mut b, out
+--- @decrease id
+--- @return NodeId term
+local function string_function(b, id, out)
+    local n = b.src.nodes[id] --[[@as SrcCall]]
+    local name = b.res.prelude[id]
+    local args = {}
+    for i, a in ipairs(n.args) do
+        args[i] = M.settle(b, n.args, i, M.lower(b, a, out), out)
+    end
+    if name == 'Str.bytes' then
+        return args[1]
+    end
+    return builder.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, typetab.STRING, STRING_FNS[name]), args = args }, id)
+end
+
 --- Lowers an expression to a term and adds the statements it needs to `out`.
 --- @param b Builder
 --- @param id NodeId
@@ -783,7 +811,7 @@ function M.lower(b, id, out)
     local n = b.src.nodes[id]
     local op = b.typeinfo.ops[id]
     local ty = b.typeinfo.types[id]
-    if n.tag == 'Literal' and ty ~= nil and typetab.is_opaque(b.tt, ty) then
+    if n.tag == 'Literal' and ty ~= nil and (ty == typetab.STRING or typetab.is_opaque(b.tt, ty)) then
         return builder.add(b, { tag = 'App', fn = coretypes.literal(b.tt, ty, n.text), args = {} }, id)
     elseif n.tag == 'Literal' and n.kind == 'number' then
         return builder.add(b, { tag = 'Int', text = M.int_text(n.text) }, id)
@@ -816,6 +844,8 @@ function M.lower(b, id, out)
         return short_circuit(b, id, '=>', n.args[1], n.args[2], out)
     elseif n.tag == 'Call' and support.SEQ_FUNCTIONS[b.res.prelude[id]] then
         return seq_function(b, id, out)
+    elseif n.tag == 'Call' and support.STRING_FUNCTIONS[b.res.prelude[id]] then
+        return string_function(b, id, out)
     elseif n.tag == 'Call' and b.res.prelude[id] ~= nil then
         return M.quantifier(b, id)
     elseif n.tag == 'Call' and b.res.table_calls[id] ~= nil then
@@ -877,8 +907,18 @@ function M.lower(b, id, out)
         --- @cast same NodeId[][]
         local t = all_equal(b, same, id)
         return n.op == 'eq' and t or builder.add(b, { tag = 'Not', arg = t }, id)
-    elseif n.tag == 'BinOp' and (n.op == 'eq' or n.op == 'ne') and typetab.is_seq(b.tt, b.typeinfo.types[n.lhs]) then
-        -- spec and ghost code compare Seqs by their elements
+    elseif n.tag == 'BinOp' and op ~= nil and op.op == 'str.concat' then
+        local l = M.settle(b, { n.lhs, n.rhs }, 1, M.lower(b, n.lhs, out), out)
+        local r = M.lower(b, n.rhs, out)
+        local t = builder.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, typetab.STRING, 'concat'), args = { l, r } }, id)
+        if not b.spec and not b.ghost then
+            -- an exec string is within the platform's bound, which a longer one would leave by raising
+            builder.assume_bound(b, out, typetab.STRING, t, id)
+        end
+        return t
+    elseif n.tag == 'BinOp' and (n.op == 'eq' or n.op == 'ne') and typetab.has_elems(b.tt, b.typeinfo.types[n.lhs]) then
+        -- spec and ghost code compare Seqs by their elements, and all code compares strings by their
+        -- bytes
         local seq = b.typeinfo.types[n.lhs]
         local l = M.settle(b, { n.lhs, n.rhs }, 1, M.lower(b, n.lhs, out), out)
         local r = M.lower(b, n.rhs, out)

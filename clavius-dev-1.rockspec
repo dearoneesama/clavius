@@ -36,6 +36,7 @@ build = {
             ['clavius.luals.clavius.config'] = 'luals/clavius/config.json',
             ['clavius.luals.clavius.library.clavius'] = 'luals/clavius/library/clavius.lua',
             ['clavius.luals.clavius.library.seq'] = 'luals/clavius/library/seq.lua',
+            ['clavius.luals.clavius.library.str'] = 'luals/clavius/library/str.lua',
         },
     },
 }

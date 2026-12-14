@@ -55,6 +55,7 @@ M.BINOPS = {
     sub = true,
     mul = true,
     mod = true,
+    concat = true,
     eq = true,
     ne = true,
     lt = true,
@@ -85,9 +86,9 @@ M.GHOST_CODE = { ClvSpec = true, ClvLemma = true, ClvProof = true, ClvGhost = tr
 --- @type table<string, boolean>
 M.SPEC_STATEMENTS = { If = true, Local = true, Return = true, Block = true }
 
---- Types that marked code may use.
+--- Primitive types that marked code may use.
 --- @type table<string, boolean>
-M.TYPES = { int53 = true, boolean = true }
+M.TYPES = { int53 = true, boolean = true, string = true }
 
 --- Library functions that marked code may call and that Clavius encodes itself rather than by a spec, and
 --- `assume`, which only proof code may call.
@@ -144,6 +145,10 @@ M.PRELUDE = {
     ['Seq.perm'] = true,
     ['Seq.drop_last'] = true,
     ['Seq.last'] = true,
+    ['Str.len'] = true,
+    ['Str.byte'] = true,
+    ['Str.sub'] = true,
+    ['Str.bytes'] = true,
 }
 
 --- The prelude's functions on Seqs, by the number of arguments each takes.
@@ -157,6 +162,15 @@ M.SEQ_FUNCTIONS = {
     ['Seq.perm'] = 2,
     ['Seq.drop_last'] = 1,
     ['Seq.last'] = 1,
+}
+
+--- The prelude's functions on strings, by the number of arguments each takes.
+--- @type table<string, integer>
+M.STRING_FUNCTIONS = {
+    ['Str.len'] = 1,
+    ['Str.byte'] = 2,
+    ['Str.sub'] = 3,
+    ['Str.bytes'] = 1,
 }
 
 --- The prelude functions that bind their function's parameters as bound variables, so each call has a

@@ -125,6 +125,23 @@ describe('report.messages', function()
         }, messages.failures(kinds, prog, c.src, c.files))
     end)
 
+    it('says that a value ghost code stores as a byte may be out of range', function()
+        local text = stringx.dedent [=[
+            ---@clavius begin
+            ---@param s string
+            local function f(s)
+                ---@ghost local b = Seq.push(Str.bytes(s), 300)
+            end
+            ---@clavius end
+        ]=]
+        local c = driver.run_until('validate', text, 1)
+        assert.are.same({}, c.diags)
+        assert.are.same(
+            { '4:48: byte: 300 may be outside 0..255 where a byte is expected [O1]' },
+            messages.failures({ 1 }, assert(c.prog), c.src, c.files)
+        )
+    end)
+
     it('words a failing index of a Seq by what the element is for: a read, a write or a pop', function()
         local text = stringx.dedent [=[
             ---@clavius begin

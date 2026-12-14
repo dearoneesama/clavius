@@ -10,11 +10,11 @@
 --- An index into a type table.
 --- @alias TypeId integer
 
---- A number or boolean type. `Int` and `Nat` are mathematical integers, which only spec and proof code
---- hold.
+--- A number, boolean or string type. `Int` and `Nat` are mathematical integers, and `uint8` a byte,
+--- which only spec and proof code hold.
 --- @class TypeScalar
 --- @field tag 'scalar'
---- @field name 'int53' | 'Int' | 'Nat' | 'boolean'
+--- @field name 'int53' | 'Int' | 'Nat' | 'boolean' | 'string' | 'uint8'
 
 --- A class's type: a record of named fields. Every value of a frozen class is frozen, and so is
 --- every value in a frozen field.
@@ -61,21 +61,26 @@ M.INT53 = 1
 M.INT = 2
 M.NAT = 3
 M.BOOLEAN = 4
+M.STRING = 5
+M.UINT8 = 6
 
 --- The largest `int53`. The type's range is ±2^53 with both bounds included.
 M.INT53_MAX = '9007199254740992'
 M.INT53_MAX_HEX = '20000000000000'
 
---- The largest length of a Seq that exec code holds
+--- The largest length of a Seq or string that exec code holds
 M.SEQ_LEN_MAX = '9007199254740991'
+
+--- The largest `uint8`.
+M.UINT8_MAX = '255'
 
 --- The integer types.
 --- @type table<TypeId, boolean>
-M.INTEGERS = { [M.INT53] = true, [M.INT] = true, [M.NAT] = true }
+M.INTEGERS = { [M.INT53] = true, [M.INT] = true, [M.NAT] = true, [M.UINT8] = true }
 
 --- The types that only spec and proof code may hold.
 --- @type table<TypeId, boolean>
-M.GHOST = { [M.INT] = true, [M.NAT] = true }
+M.GHOST = { [M.INT] = true, [M.NAT] = true, [M.UINT8] = true }
 
 --- Returns the key that tells a type apart from every other.
 --- @param desc TypeDesc
@@ -114,7 +119,7 @@ end
 function M.new()
     --- @type TypeTab
     local tt = { types = {}, ids = {} }
-    for _, name in ipairs { 'int53', 'Int', 'Nat', 'boolean' } do
+    for _, name in ipairs { 'int53', 'Int', 'Nat', 'boolean', 'string', 'uint8' } do
         M.intern(tt, { tag = 'scalar', name = name })
     end
     return tt
@@ -144,14 +149,32 @@ function M.is_seq(tt, id)
     return tt.types[id].tag == 'seq'
 end
 
+--- Returns whether a type's values are sequences of elements. A Seq's are, and a string's elements
+--- are its bytes.
+--- @param tt TypeTab
+--- @param id TypeId
+--- @return boolean
+function M.has_elems(tt, id)
+    return id == M.STRING or tt.types[id].tag == 'seq'
+end
+
+--- Returns whether a type is a Seq's or a string's, or holds one in a field or element: whether the
+--- platform's length bound is part of what its exec values promise.
+--- @param tt TypeTab
+--- @param id TypeId
+--- @return boolean
+function M.holds_length(tt, id)
+    return M.holds(tt, id, 'seq') or M.holds(tt, id, 'string')
+end
+
 --- Returns whether a type is of the kind `tag`, such as `seq`, or holds one in a field or element.
 --- @param tt TypeTab
 --- @param id TypeId
---- @param tag 'seq' | 'opaque'
+--- @param tag 'seq' | 'opaque' | 'string'
 --- @return boolean
 function M.holds(tt, id, tag)
     local desc = tt.types[id]
-    if desc.tag == tag then
+    if desc.tag == tag or (tag == 'string' and id == M.STRING) then
         return true
     elseif desc.tag == 'seq' then
         return M.holds(tt, desc.elem, tag)
@@ -269,11 +292,14 @@ function M.is_frozen(tt, id)
     return (desc.tag == 'struct' or desc.tag == 'opaque') and desc.frozen == true
 end
 
---- Returns the element type of a Seq's type.
+--- Returns the element type of a Seq's type, or `uint8` for a string.
 --- @param tt TypeTab
 --- @param id TypeId
 --- @return TypeId
 function M.elem(tt, id)
+    if id == M.STRING then
+        return M.UINT8
+    end
     local desc = tt.types[id] --[[@as TypeSeq]]
     return assert(desc.elem, 'typetab: no Seq type')
 end

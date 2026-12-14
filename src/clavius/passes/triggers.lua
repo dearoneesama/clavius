@@ -73,8 +73,8 @@ end
 -- the Seq operations, which are functions of the core as spec functions are
 local SEQ_OPS = { ['seq.len'] = true, ['seq.at'] = true }
 
---- Returns whether the node `id` is a call of a spec function, or a Seq operation: `t[i]`, `#t` or a
---- `Seq` function of the prelude.
+--- Returns whether the node `id` is a call of a spec function, or a Seq or string operation: `t[i]`,
+--- `#t`, or a `Seq` or `Str` function of the prelude.
 --- @param src SrcArena
 --- @param res Resolution
 --- @param typeinfo TypeInfo
@@ -84,7 +84,7 @@ local function spec_call(src, res, typeinfo, id)
     local op = typeinfo.ops[id]
     if op ~= nil and SEQ_OPS[op.op] then
         return true
-    elseif support.SEQ_FUNCTIONS[res.prelude[id]] then
+    elseif support.SEQ_FUNCTIONS[res.prelude[id]] or support.STRING_FUNCTIONS[res.prelude[id]] then
         return true
     end
     return src.nodes[id].tag == 'Call' and op ~= nil and res.kinds[op.callee] == 'spec'

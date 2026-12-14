@@ -3,10 +3,11 @@
 -- parameter's and a function's value from its `---@param` and `---@return`. A table constructor's
 -- type, a class or a Seq, comes from where its value goes: a `---@type`, a parameter, a field, a
 -- return, the other side of `==` or a `Seq` function's argument. `T[]` and `Seq<T>` are one type,
--- which messages write `T[]`. In spec and proof code, which never runs, arithmetic is exact and
--- gives an `Int`, and so does a ghost local with an integer initializer. Integer types convert into
--- each other, and `elaborate` checks where a value narrows. A type that Clavius can't verify is
--- opaque, such as `thread`: code may hold and pass its values, but not read what they hold.
+-- which messages write `T[]`. A string is a value whose bytes are `uint8`s, and spec code reads it
+-- through the `Str` functions. Arithmetic in spec and proof code, which never runs, is exact and
+-- gives an `Int`. A ghost local with an integer initializer is an `Int` too. Integer types convert
+-- into each other, and `elaborate` checks where a value narrows. A type that Clavius can't
+-- verify is opaque, such as `thread`: code may hold and pass its values, but not read what they hold.
 
 local arena = require 'clavius.ir.arena'
 local diag = require 'clavius.ir.diag'
@@ -18,11 +19,12 @@ local typetab = require 'clavius.ir.typetab'
 --- - `call`: a call of a local, library or host function;
 --- - `int.floordiv`: `math.floor(a / b)` on `int53` operands;
 --- - `int.mod`: `a % b` on `int53` operands, with Lua's floored semantics;
---- - `seq.len`: `#t` on a Seq;
+--- - `seq.len`: `#t` on a Seq, or `#s` on a string;
 --- - `seq.at`: `t[i]`, an element of a Seq;
+--- - `str.concat`: `a .. b` on strings;
 --- - `table.insert`, `table.remove` and `table.maxn`: those functions on a Seq.
 --- @class ResolvedOp
---- @field op 'call' | 'int.floordiv' | 'int.mod' | 'seq.len' | 'seq.at' | 'table.insert' | 'table.remove' | 'table.maxn'
+--- @field op 'call' | 'int.floordiv' | 'int.mod' | 'seq.len' | 'seq.at' | 'str.concat' | 'table.insert' | 'table.remove' | 'table.maxn'
 --- @field callee NodeId|nil for a call, the Function node it calls
 --- @field trusted boolean for a call, whether the callee is `---@unsafe` or in a `---@meta` file
 
@@ -641,6 +643,11 @@ local function infer(st, id, inf)
     elseif n.tag == 'BinOp' and (n.op == 'eq' or n.op == 'ne') then
         same(inf, infer(st, n.lhs, inf), infer(st, n.rhs, inf))
         return 'boolean'
+    elseif n.tag == 'BinOp' and n.op == 'concat' then
+        -- a string, which is neither an integer nor a boolean
+        infer(st, n.lhs, inf)
+        infer(st, n.rhs, inf)
+        return nil
     elseif n.tag == 'BinOp' then
         local want = (support.ARITH[n.op] or ORDER[n.op]) and 'int' or 'boolean'
         need(inf, infer(st, n.lhs, inf), want)
@@ -686,6 +693,14 @@ local function infer(st, id, inf)
             return elem
         end
         return (name == 'Seq.count' and 'int') or (name == 'Seq.perm' and 'boolean') or nil
+    elseif n.tag == 'Call' and support.STRING_FUNCTIONS[st.res.prelude[id]] then
+        -- every argument after the string is an index
+        local name = st.res.prelude[id]
+        infer(st, n.args[1], inf)
+        for i = 2, #n.args do
+            need(inf, infer(st, n.args[i], inf), 'int')
+        end
+        return (name == 'Str.len' or name == 'Str.byte') and 'int' or nil
     elseif n.tag == 'Call' and st.res.prelude[id] ~= nil then
         -- an inner quantifier, whose own bound variables are typed when it is
         for _, a in ipairs(n.args) do
@@ -930,6 +945,43 @@ local function seq_function(st, id)
     return s
 end
 
+--- Types a call of a `Str` function of the prelude, and returns its type:
+--- - `Str.len(s)` -> `Int`
+--- - `Str.byte(s, i)` -> `uint8`
+--- - `Str.sub(s, i, j)` -> `string`
+--- - `Str.bytes(s)` -> `uint8[]`
+---
+--- The first argument is a string, and the others are integers.
+--- @param st TypesState
+--- @param id NodeId
+--- @mut st
+--- @decrease id
+--- @return TypeId|nil
+local function string_function(st, id)
+    local n = st.src.nodes[id] --[[@as SrcCall]]
+    local name = st.res.prelude[id]
+    local s = expression(st, n.args[1])
+    local ok = s == typetab.STRING
+    if s ~= nil and typetab.is_opaque(st.tt, s) then
+        opaque_use(st, n.args[1], s)
+    elseif s ~= nil and not ok then
+        report(st, 'E-type-mismatch', n.args[1], { 'string', typetab.text(st.tt, s) })
+    end
+    for i = 2, #n.args do
+        ok = want_int(st, n.args[i], expression(st, n.args[i])) and ok
+    end
+    if not ok then
+        return nil
+    elseif name == 'Str.len' then
+        return typetab.INT
+    elseif name == 'Str.byte' then
+        return typetab.UINT8
+    elseif name == 'Str.bytes' then
+        return typetab.seq(st.tt, typetab.UINT8, id)
+    end
+    return typetab.STRING
+end
+
 --- Types a call of a built-in `table` function, records its operation, and returns its type:
 ---
 --- - `table.insert(t[, pos], v)` -> nil, as it gives no value
@@ -1043,6 +1095,8 @@ function expression(st, id, want)
         ty = expression(st, n.args[1])
     elseif n.tag == 'Call' and support.SEQ_FUNCTIONS[st.res.prelude[id]] then
         ty = seq_function(st, id)
+    elseif n.tag == 'Call' and support.STRING_FUNCTIONS[st.res.prelude[id]] then
+        ty = string_function(st, id)
     elseif n.tag == 'Call' and st.res.table_calls[id] ~= nil then
         ty = table_call(st, id)
         if st.res.table_calls[id] == 'table.insert' then
@@ -1097,11 +1151,11 @@ function expression(st, id, want)
         local a = expression(st, n.arg)
         if a ~= nil and typetab.is_opaque(st.tt, a) then
             opaque_use(st, id, a)
-        elseif a ~= nil and typetab.is_seq(st.tt, a) then
+        elseif a ~= nil and typetab.has_elems(st.tt, a) then
             ty = st.ghost and typetab.INT or typetab.INT53
             st.out.ops[id] = { op = 'seq.len', callee = nil, trusted = false }
         elseif a ~= nil then
-            report(st, 'E-type-mismatch', n.arg, { 'an array', typetab.text(st.tt, a) })
+            report(st, 'E-type-mismatch', n.arg, { 'an array or a string', typetab.text(st.tt, a) })
         end
     elseif n.tag == 'UnOp' then
         local a = expression(st, n.arg)
@@ -1122,7 +1176,20 @@ function expression(st, id, want)
             l = expression(st, n.lhs)
             r = expression(st, n.rhs, compare and l or nil)
         end
-        if support.ARITH[n.op] or ORDER[n.op] then
+        if n.op == 'concat' then
+            local ok_l = l == nil or l == typetab.STRING
+            local ok_r = r == nil or r == typetab.STRING
+            if not ok_l then
+                mismatch(st, n.lhs, typetab.STRING, l)
+            end
+            if not ok_r then
+                mismatch(st, n.rhs, typetab.STRING, r)
+            end
+            if l ~= nil and r ~= nil and ok_l and ok_r then
+                ty = typetab.STRING
+                st.out.ops[id] = { op = 'str.concat', callee = nil, trusted = false }
+            end
+        elseif support.ARITH[n.op] or ORDER[n.op] then
             local ok_l = want_int(st, n.lhs, l)
             local ok_r = want_int(st, n.rhs, r)
             if ok_l and ok_r and ORDER[n.op] then

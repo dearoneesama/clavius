@@ -45,6 +45,7 @@
 --
 --     length bound
 --       an array that exec code holds has at most 2^53 - 1 elements
+--       a string that exec code joins has at most 2^53 - 1 bytes
 -- means:
 --
 -- - `bump`, defined on line 8, is `---@unsafe`. Its body isn't verified, yet verified code that calls it
@@ -67,6 +68,7 @@
 -- - A value of an unverifiable type among `load`'s tables, which verified code only passes on, comes
 --   with no shape to trust.
 -- - The arrays among `move`'s tables have no gaps, and those that exec code holds fit the length bound.
+-- - A string that exec code joins fits the bound, rather than raising.
 
 local arena = require 'clavius.ir.arena'
 local clavius = require 'clavius'
@@ -146,8 +148,9 @@ function M.report(prog, src, index, res, typeinfo, tt, files, main)
     local tables = {}
     local arrays = {}
     local opaques = {}
-    -- whether exec code grows an array
+    -- whether exec code grows an array, and whether it joins strings
     local grown = false
+    local joined = false
     for _, a in ipairs(prog.assumptions) do
         if a.kind == 'trusted' and a.decl ~= nil and not seen[a.decl] then
             seen[a.decl] = true
@@ -166,11 +169,13 @@ function M.report(prog, src, index, res, typeinfo, tt, files, main)
             assumes[#assumes + 1] = a.node
         elseif a.kind == 'stdlib' then
             builtin = true
+        elseif a.kind == 'length_bound' and typeinfo.types[a.node] == typetab.STRING then
+            joined = true
         elseif a.kind == 'length_bound' then
             grown = true
         end
     end
-    if #fns == 0 and #assumes == 0 and not builtin and not grown then
+    if #fns == 0 and #assumes == 0 and not builtin and not grown and not joined then
         return {}
     end
 
@@ -301,10 +306,15 @@ function M.report(prog, src, index, res, typeinfo, tt, files, main)
         out[#out + 1] = '    a `T[]` among the tables of the functions marked `arrays` holds a `T` at and only at the'
         out[#out + 1] = '    indices in `1..#t`'
     end
-    if crossing or grown then
+    if crossing or grown or joined then
         out[#out + 1] = ''
         out[#out + 1] = '  length bound'
+    end
+    if crossing or grown then
         out[#out + 1] = '    an array that exec code holds has at most 2^53 - 1 elements'
+    end
+    if joined then
+        out[#out + 1] = '    a string that exec code joins has at most 2^53 - 1 bytes'
     end
     return out
 end

@@ -12,6 +12,9 @@
 --- An `Int` that is at least 0.
 ---@alias Nat Int
 
+--- A byte, an integer from 0 to 255.
+---@alias uint8 integer
+
 --- Holds when `p` holds for every value of its parameters, the bound variables. `p` is a function
 --- literal or a spec function by name.
 ---@param p fun(...): boolean

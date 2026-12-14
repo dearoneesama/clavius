@@ -422,7 +422,8 @@ function M.assign(b, out, path, value, origin)
 end
 
 --- Checks, in ghost code, that `t` fits where a value of the narrower type `to` is expected: a `Nat` is
---- non-negative, and an `int53` is within ±2^53. A value of type `from` already does when it is `to`.
+--- non-negative, a `uint8` is in `0..255`, and an `int53` is within ±2^53. A value of type `from`
+--- already does when it is `to`.
 --- @param b Builder
 --- @param out NodeId[]
 --- @param to TypeId|nil
@@ -435,6 +436,8 @@ function M.narrow(b, out, to, from, t, origin)
         return
     elseif to == typetab.NAT then
         M.check(b, out, 'nat', assert(M.type_fact(b, to, t, origin, false)), origin)
+    elseif to == typetab.UINT8 then
+        M.check(b, out, 'byte', assert(M.type_fact(b, to, t, origin, false)), origin)
     elseif to == typetab.INT53 then
         M.check(b, out, 'range', M.is_int53(b, t, origin), origin)
     end
