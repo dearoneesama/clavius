@@ -19,6 +19,8 @@ local support = require 'clavius.ir.support'
 --- @field library table<NodeId, NodeId> the `---@meta` Function that each library or host call calls
 --- @field floordiv table<NodeId, boolean> the calls that are `math.floor(a / b)`, integer division
 --- @field table_calls table<NodeId, string> the `table` function, such as `table.insert`, that each call of one in exec code calls
+--- @field string_calls table<NodeId, string> the built-in function on strings, such as `string.char`, of each call of one
+--- @field prints table<NodeId, boolean> the calls of the built-in `print`
 --- @field ipairs table<NodeId, NodeId> the Seq that each `for i, v in ipairs(t)` loop in marked code iterates, `t`
 --- @field kinds table<NodeId, FunctionKind> the kind of each Function node
 --- @field fuel table<NodeId, NodeId> the spec function's Function that each `---@reveal_with_fuel` names
@@ -226,30 +228,15 @@ local function record_aliases(st, n, scope)
     end
 end
 
---- Checks the arguments of a statement call to `assert`, `assume` or `error`.
+--- Checks that a statement call to `assume` has one argument. `assert` and `error` take any.
 --- @param st ResolveState
 --- @param id NodeId
 --- @param n SrcCall
 --- @param name string
 --- @mut st
 local function check_builtin_args(st, id, n, name)
-    if name == 'assert' then
-        local msg = n.args[2] and st.src.nodes[n.args[2]]
-        if #n.args == 0 or #n.args > 2 or (msg and msg.tag ~= 'Literal') then
-            report(st, 'E-unsupported-feature', id, { 'assert-args' })
-        end
-        return
-    elseif name == 'assume' then
-        if #n.args ~= 1 then
-            report(st, 'E-unsupported-feature', id, { 'assume-args' })
-        end
-        return
-    end
-    for _, a in ipairs(n.args) do
-        if st.src.nodes[a].tag ~= 'Literal' then
-            report(st, 'E-unsupported-feature', id, { 'error-args' })
-            return
-        end
+    if name == 'assume' and #n.args ~= 1 then
+        report(st, 'E-unsupported-feature', id, { 'assume-args' })
     end
 end
 
@@ -675,10 +662,37 @@ local function visit_call(st, id, scope, unit, is_statement)
         if st.mode ~= 'exec' then
             report(st, 'E-mode', id, { 'ghost-exec-call' })
             unit = 0
-        elseif #n.args < builtin.min or #n.args > builtin.max then
+        elseif #n.args < builtin.min or #n.args > assert(builtin.max) then
             report(st, 'E-unsupported-feature', id, { 'call-args' })
         else
             st.out.table_calls[id] = path
+        end
+        for _, a in ipairs(n.args) do
+            visit(st, a, scope, unit)
+        end
+        return
+    end
+    local string_builtin = path ~= nil and st.iface ~= nil and st.iface.builtins[path] and support.STRING_BUILTINS[path]
+    if unit ~= 0 and string_builtin and not st.in_clause and not is_statement then
+        if st.mode ~= 'exec' then
+            report(st, 'E-mode', id, { 'ghost-exec-call' })
+            unit = 0
+        elseif #n.args < string_builtin.min or #n.args > (string_builtin.max or #n.args) then
+            report(st, 'E-unsupported-feature', id, { 'call-args' })
+        else
+            st.out.string_calls[id] = path
+        end
+        for _, a in ipairs(n.args) do
+            visit(st, a, scope, unit)
+        end
+        return
+    end
+    if unit ~= 0 and path == support.PRINT and st.iface ~= nil and st.iface.builtins[path] and not st.in_clause then
+        if st.mode ~= 'exec' then
+            report(st, 'E-mode', id, { 'ghost-exec-call' })
+            unit = 0
+        else
+            st.out.prints[id] = true
         end
         for _, a in ipairs(n.args) do
             visit(st, a, scope, unit)
@@ -1559,6 +1573,8 @@ local function new_resolution()
         library = {},
         floordiv = {},
         table_calls = {},
+        string_calls = {},
+        prints = {},
         ipairs = {},
         prelude = {},
         generalize_claims = {},

@@ -19,6 +19,7 @@
 --- | 'E-type-mismatch' # an operand or value of the wrong type, such as `1 + true`
 --- | 'E-mode' # exec code that uses ghost code, or ghost code that does what proof code can't
 --- | 'E-unassigned' # a read of a local that some path reaches before it assigns the local
+--- | 'E-format' # an invalid `string.format` format, or with fewer arguments than directives
 --- | 'E-ownership' # a table that exec code would hold at two places, or write through a parameter lent read-only
 --- | 'E-trigger' # a quantifier with no trigger, or with a trigger it can't use
 --- | 'E-prelude-form' # a prelude function, such as `forall` or `implies` in a form it doesn't take, such as `implies(p)` or not called

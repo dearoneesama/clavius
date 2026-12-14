@@ -98,7 +98,7 @@ M.CALLS = { assert = true, assume = true, error = true }
 --- The fewest and most arguments that a call of a function may pass.
 --- @class FunctionArityLimit
 --- @field min integer
---- @field max integer
+--- @field max integer|nil nil for any number
 
 --- The `table` functions that exec code may call and that Clavius encodes itself for now, since their specs
 --- take Seqs of any element type. A run has those that the shipped specs declare.
@@ -111,6 +111,19 @@ M.TABLE_FUNCTIONS = {
 
 --- The library table whose functions a string's methods are: `s:sub(i)` is `string.sub(s, i)`.
 M.STRING_METHODS = 'string'
+
+--- The functions on strings that exec code may call and that Clavius encodes itself, since no spec can
+--- type their arguments. A run has those that the shipped specs declare.
+--- @type table<string, FunctionArityLimit>
+M.STRING_BUILTINS = {
+    ['string.char'] = { min = 0, max = nil },
+    ['string.format'] = { min = 1, max = nil },
+    tostring = { min = 1, max = 1 },
+}
+
+--- The function that exec code may call and that Clavius encodes itself, since it takes any number of
+--- values. A run has it when the shipped specs declare it.
+M.PRINT = 'print'
 
 --- The library function whose call `math.floor(a / b)` is integer division rather than a call.
 M.FLOORDIV = 'math.floor'
@@ -393,6 +406,63 @@ function M.declaration(src, declared, count)
         end
     end
     return nil
+end
+
+--- What the argument of a directive of `string.format` must be:
+--- - `int53`: `%d %i %u %c %o %x %X`, and `%a %A %e %E %f %F %g %G`, which print an integer as a float;
+--- - `printable`: `%s %q`, a string, `int53` or boolean.
+--- @alias FormatArg 'int53' | 'printable'
+
+-- the argument of each conversion character
+--- @type table<string, FormatArg>
+local FORMAT_ARGS = {
+    d = 'int53',
+    i = 'int53',
+    u = 'int53',
+    c = 'int53',
+    o = 'int53',
+    x = 'int53',
+    X = 'int53',
+    a = 'int53',
+    A = 'int53',
+    e = 'int53',
+    E = 'int53',
+    f = 'int53',
+    F = 'int53',
+    g = 'int53',
+    G = 'int53',
+    s = 'printable',
+    q = 'printable',
+}
+
+--- Returns the argument that each directive of the format string `text` takes, in order, or nil when a
+--- directive is invalid. A directive is `%`, any flags of `-+ #0`, a width and a precision of at most
+--- two digits each, and a conversion character. `%%` takes none.
+--- @param text string
+--- @return FormatArg[]|nil
+function M.format_args(text)
+    local out = {}
+    local p = 1
+    while p <= #text do
+        if text:sub(p, p) ~= '%' then
+            p = p + 1
+        elseif text:sub(p + 1, p + 1) == '%' then
+            p = p + 2
+        else
+            -- the conversion follows the flags, the width and the precision
+            local conv = assert(text:match('^%%[-+ #0]*%d?%d?()', p))
+            if text:sub(conv, conv) == '.' then
+                conv = assert(text:match('^%.%d?%d?()', conv))
+            end
+            local arg = FORMAT_ARGS[text:sub(conv, conv)]
+            if arg == nil then
+                return nil
+            end
+            out[#out + 1] = arg
+            p = conv + 1
+        end
+    end
+    return out
 end
 
 --- If `call` has the form `f(a / b)`, returns the `/` node, looking through parentheses. Whether `f` is

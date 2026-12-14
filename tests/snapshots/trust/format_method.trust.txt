@@ -1,0 +1,5 @@
+Trust report: format_method.lua
+
+  stdlib unchanged
+    nothing outside verification replaces a library function
+    or the string metatable

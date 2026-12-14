@@ -30,11 +30,19 @@ describe('interfaces', function()
         assert.are.equal(typetab.INT53, iface.typeinfo.types[n.params[1]])
     end)
 
-    it('keeps only the names of the built-in `table` functions that the shipped specs declare, once per form', function()
+    it('keeps only the names of the built-in functions that the shipped specs declare, once per form', function()
         local c = driver.run_until('interfaces', 'local x = 1', 1, nil, nil, true)
         assert.are.same({}, c.diags)
         local iface = assert(c.iface)
-        assert.are.same({ ['table.insert'] = true, ['table.remove'] = true, ['table.maxn'] = true }, iface.builtins)
+        local builtins = { 'table.insert', 'table.remove', 'table.maxn', 'string.char', 'string.format', 'tostring', 'print' }
+        local want = {}
+        for _, name in ipairs(builtins) do
+            want[name] = true
+        end
+        assert.are.same(want, iface.builtins)
+        assert.is_nil(iface.functions['string.format'])
+        assert.is_nil(iface.functions['assert'])
+        assert.is_nil(iface.functions['error'])
         assert.is_nil(iface.functions['table.insert'])
         assert.is_not_nil(iface.functions['table.sort'])
     end)

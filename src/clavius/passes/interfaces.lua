@@ -73,7 +73,9 @@ local function declare(src, m, functions, kinds, builtins, fns, diags)
         elseif name ~= nil and m.kind == 'extern' and support.global_use(assert(base), name) ~= 'global' then
             -- a host function can't stand in for a library function, a banned one or `assert`
             diags[#diags + 1] = diag.at_node('E-misplaced-directive', id, { 'library-name' })
-        elseif name ~= nil and support.TABLE_FUNCTIONS[name] then
+        elseif name ~= nil and support.CALLS[name] then -- luacheck: ignore 542
+            -- every pass has its own rules for `assert` and `error`
+        elseif name ~= nil and (support.TABLE_FUNCTIONS[name] or support.STRING_BUILTINS[name] or name == support.PRINT) then
             builtins[name] = true
         elseif name ~= nil then
             --- @cast fn NodeId

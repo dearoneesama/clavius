@@ -708,14 +708,24 @@ function statement(b, id, out)
         expr.call(b, id, out)
     elseif n.tag == 'Call' and b.res.table_calls[id] ~= nil then
         expr.table_call(b, id, out)
+    elseif n.tag == 'Call' and b.res.prints[id] then
+        expr.print_call(b, id, out)
     elseif n.tag == 'Call' then
         local callee = b.src.nodes[n.func] --[[@as SrcId]]
         if callee.name == 'assert' then
-            builder.check(b, out, 'assert', expr.lower(b, n.args[1], out), id)
+            local cond = expr.settle(b, n.args, 1, expr.lower(b, n.args[1], out), out)
+            -- the message and the arguments after it, for their checks
+            for i = 2, #n.args do
+                expr.lower(b, n.args[i], out)
+            end
+            builder.check(b, out, 'assert', cond, id)
         elseif callee.name == 'assume' then
             builder.assume(b, out, 'assumed', expr.lower(b, n.args[1], out), id)
         else
-            -- `error` must be unreachable
+            -- `error` must be unreachable, after its arguments' checks
+            for _, a in ipairs(n.args) do
+                expr.lower(b, a, out)
+            end
             builder.check(b, out, 'unreachable', builder.add(b, { tag = 'Bool', value = false }, id), id)
         end
     elseif n.tag == 'Return' then

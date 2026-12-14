@@ -87,10 +87,6 @@ describe('resolve', function()
             x, x = 1, 2 --! E-unsupported-feature
             local a = assert --! E-unsupported-feature
             local b = assert(x) --! E-unsupported-feature
-            assert() --! E-unsupported-feature
-            assert(x, 'a', 'b') --! E-unsupported-feature
-            assert(x, y) --! E-unsupported-feature
-            error(x) --! E-unsupported-feature
             local local_assert = 1
             local_assert(x) --! E-unsupported-feature
             ---@clavius end
@@ -1125,6 +1121,40 @@ describe('resolve', function()
         assert.are.same({ 'host.f(1) 1', 'host.f(1, 2) 2' }, found)
     end)
 
+    it('resolves `string.char`, `string.format` and `tostring` as built-ins that exec code calls for a value', function()
+        local text = [=[
+            ---@clavius begin
+            ---@param s string
+            ---@post tostring(1) == s --! E-unsupported-feature
+            local function f(s)
+                local a = string.char(65, 66)
+                local b = string.char()
+                local c = string.format('%d', 1)
+                local d = tostring(1)
+                local e = tostring() --! E-unsupported-feature
+                local x = tostring(1, 2) --! E-unsupported-feature
+                local g = string.format() --! E-unsupported-feature
+                tostring(1) --! E-unsupported-call
+                ---@ghost local k = string.char(65)
+                --! E-mode
+            end
+            ---@clavius end
+        ]=]
+        local c = markers.expect_diags('resolve', text, nil, true)
+        local found = {}
+        for id, name in pairs(assert(c.res).string_calls) do
+            local span = c.src.spans[id]
+            found[#found + 1] = ('%s %s'):format(c.files[1].text:sub(span.start, span.finish), name)
+        end
+        table.sort(found)
+        assert.are.same({
+            'string.char() string.char',
+            'string.char(65, 66) string.char',
+            "string.format('%d', 1) string.format",
+            'tostring(1) tostring',
+        }, found)
+    end)
+
     it('resolves the `Str` functions as prelude functions, which spec code calls with their arguments', function()
         markers.expect_diags(
             'resolve',
@@ -1232,6 +1262,44 @@ describe('resolve', function()
             ]=]
         )
         assert.are.same({}, assert(c.res).table_calls)
+    end)
+
+    it('has the built-in functions on strings only in a run with the shipped specs', function()
+        local c = markers.expect_diags(
+            'resolve',
+            [=[
+            ---@clavius begin
+            local a = string.char(65) --! E-unsupported-call
+            local b = tostring(1) --! E-unsupported-call
+            print(1) --! E-unsupported-call
+            ---@clavius end
+            ]=]
+        )
+        assert.are.same({}, assert(c.res).string_calls)
+        assert.are.same({}, assert(c.res).prints)
+    end)
+
+    it('resolves `print` as a built-in that exec code calls', function()
+        local text = [=[
+            ---@clavius begin
+            ---@param s string
+            ---@post print(s) --! E-unsupported-feature
+            local function f(s)
+                print(1, s, true)
+                print()
+                --[[@proof print(s) ]]
+                --! E-mode
+            end
+            ---@clavius end
+        ]=]
+        local c = markers.expect_diags('resolve', text, nil, true)
+        local found = {}
+        for id in pairs(assert(c.res).prints) do
+            local span = c.src.spans[id]
+            found[#found + 1] = c.files[1].text:sub(span.start, span.finish)
+        end
+        table.sort(found)
+        assert.are.same({ 'print()', 'print(1, s, true)' }, found)
     end)
 
     it('takes a generic `for` loop only as `for i, v in ipairs(t)`, whose names the body may not assign', function()

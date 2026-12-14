@@ -100,6 +100,7 @@ end
 --- @field kind ObligationKind
 --- @field clause NodeId|nil the clause, for a contract kind
 --- @field pending integer|nil the number of the pending obligation, for `disjoint`
+--- @field node NodeId|nil the node that the obligation covers, when not the one that needs it
 
 --- The `Block` labels of one unit.
 --- @class ValidateLabels
@@ -229,6 +230,16 @@ local function needed(source, id)
         end
     elseif n.tag == 'Call' and op ~= nil and op.op == 'table.maxn' then -- luacheck: ignore 542
         -- the length, which checks nothing
+    elseif n.tag == 'Call' and op ~= nil and op.op == 'string.char' then
+        -- each argument is a byte, checked where it is
+        local call = n --[[@as SrcCall]]
+        for i, a in ipairs(call.args) do
+            keys[i] = { kind = 'byte', node = a }
+        end
+    elseif n.tag == 'Call' and op ~= nil and (op.op == 'string.format' or op.op == 'tostring') then -- luacheck: ignore 542
+        -- a fresh string, which checks nothing
+    elseif n.tag == 'Call' and op ~= nil and op.op == 'print' then -- luacheck: ignore 542
+        -- writes, which check nothing
     elseif n.tag == 'Call' and op ~= nil and op.op == 'int.floordiv' then
         if not ghost then
             keys[1] = { kind = 'div_zero' }
@@ -312,9 +323,10 @@ local function check_coverage(source, tables, checked, diags)
         for _, id in ipairs(source.index.by_tag[tag] or {}) do
             if source.index.unit[id] ~= 0 then
                 for _, key in ipairs(needed(source, id)) do
-                    local kinds = have[id] and have[id][key.kind]
+                    local at = key.node or id
+                    local kinds = have[at] and have[at][key.kind]
                     if not (kinds and kinds[key.clause or key.pending or 0]) then
-                        diags[#diags + 1] = diag.at_span('E-internal-coverage', source.src.spans[id], { tag, key.kind })
+                        diags[#diags + 1] = diag.at_span('E-internal-coverage', source.src.spans[at], { tag, key.kind })
                     end
                 end
             end

@@ -46,4 +46,28 @@ describe('support', function()
             't.x none',
         }, found)
     end)
+
+    it('gives each conversion of a format string the argument it takes', function()
+        local int = { 'int53', 'int53', 'int53', 'int53', 'int53', 'int53', 'int53' }
+        assert.are.same(int, support.format_args '%d%i%u%c%o%x%X')
+        assert.are.same({ 'printable', 'printable' }, support.format_args '%s %q')
+        local float = { 'int53', 'int53', 'int53', 'int53', 'int53', 'int53', 'int53', 'int53' }
+        assert.are.same(float, support.format_args '%a%A%e%E%f%F%g%G')
+    end)
+
+    it('reads flags, a width and a precision of up to two digits each, and skips other text and `%%`', function()
+        assert.are.same({ 'int53' }, support.format_args '%-+ #012.5d')
+        assert.are.same({ 'int53' }, support.format_args '%----------d')
+        assert.are.same({ 'printable' }, support.format_args '%5.s')
+        assert.are.same({ 'printable' }, support.format_args '%-5.2q')
+        assert.are.same({}, support.format_args '')
+        assert.are.same({}, support.format_args '100%% sure')
+        assert.are.same({ 'int53', 'printable' }, support.format_args 'hp: %d%%, %s')
+    end)
+
+    it('rejects a directive that is invalid', function()
+        for _, text in ipairs { '%', 'x %', '%d %b', '%100d', '%.100d', '%ld', '%5.', '%5' } do
+            assert.is_nil(support.format_args(text), text)
+        end
+    end)
 end)

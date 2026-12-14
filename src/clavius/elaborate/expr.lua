@@ -801,6 +801,71 @@ local function string_function(b, id, out)
     return builder.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, typetab.STRING, STRING_FNS[name]), args = args }, id)
 end
 
+--- Returns a fresh string: arbitrary but for an exec string's type fact, which the library function
+--- that gives it promises.
+--- @param b Builder
+--- @param out NodeId[]
+--- @param id NodeId
+--- @mut b, out
+--- @return NodeId term
+local function fresh_string(b, out, id)
+    local t = builder.temp(b, coretypes.sort(b.tt, typetab.STRING), id)
+    builder.emit(b, out, { tag = 'Havoc', target = t }, id)
+    local value = builder.add(b, { tag = 'Var', name = t }, id)
+    builder.assume(b, out, 'stdlib', assert(builder.type_fact(b, typetab.STRING, value, id, true)), id)
+    return value
+end
+
+--- Lowers a call of a built-in function on strings:
+--- - `string.char(...)` -> the empty string with each argument pushed onto it, after checking that each is
+---   a byte
+--- - `tostring(s)` on a string -> `s`
+--- - `string.format(f, ...)`, and `tostring(x)` on an integer or boolean -> a fresh string
+--- @param b Builder
+--- @param id NodeId
+--- @param out NodeId[]
+--- @mut b, out
+--- @decrease id
+--- @return NodeId term
+local function string_call(b, id, out)
+    local n = b.src.nodes[id] --[[@as SrcCall]]
+    local name = b.typeinfo.ops[id].op
+    local args = support.call_args(n)
+    local terms = {}
+    for i, a in ipairs(args) do
+        terms[i] = M.settle(b, args, i, M.lower(b, a, out), out)
+    end
+    if name ~= 'string.char' and not (name == 'tostring' and b.typeinfo.types[args[1]] == typetab.STRING) then
+        return fresh_string(b, out, id)
+    end
+    local t = terms[1]
+    if name == 'string.char' then
+        t = builder.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, typetab.STRING, 'empty'), args = {} }, id)
+        for i, a in ipairs(args) do
+            builder.check(b, out, 'byte', assert(builder.type_fact(b, typetab.UINT8, terms[i], a, false)), a)
+            t = builder.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, typetab.STRING, 'push'), args = { t, terms[i] } }, id)
+        end
+    end
+    -- the value is the function's only if nothing replaced it
+    builder.assume(b, out, 'stdlib', builder.add(b, { tag = 'Bool', value = true }, id), id)
+    return t
+end
+
+--- Lowers a call of the built-in `print`: its arguments, and nothing about what it writes, which verified
+--- code never reads.
+--- @param b Builder
+--- @param id NodeId
+--- @param out NodeId[]
+--- @mut b, out
+function M.print_call(b, id, out)
+    local n = b.src.nodes[id] --[[@as SrcCall]]
+    for i, a in ipairs(n.args) do
+        M.settle(b, n.args, i, M.lower(b, a, out), out)
+    end
+    -- it writes the values only if nothing replaced it
+    builder.assume(b, out, 'stdlib', builder.add(b, { tag = 'Bool', value = true }, id), id)
+end
+
 --- Lowers an expression to a term and adds the statements it needs to `out`.
 --- @param b Builder
 --- @param id NodeId
@@ -851,6 +916,8 @@ function M.lower(b, id, out)
         return M.quantifier(b, id)
     elseif n.tag == 'Call' and b.res.table_calls[id] ~= nil then
         return assert(M.table_call(b, id, out))
+    elseif n.tag == 'Call' and support.STRING_BUILTINS[op.op] then
+        return string_call(b, id, out)
     elseif n.tag == 'Call' and op.op == 'int.floordiv' then
         return floordiv(b, id, out)
     elseif n.tag == 'Call' and b.spec_of[op.callee] ~= nil then
@@ -917,6 +984,11 @@ function M.lower(b, id, out)
             builder.assume_bound(b, out, typetab.STRING, t, id)
         end
         return t
+    elseif n.tag == 'BinOp' and op ~= nil and op.op == 'str.fresh' then
+        -- an integer prints as Lua writes it, so the result is only a string
+        M.lower(b, n.lhs, out)
+        M.lower(b, n.rhs, out)
+        return fresh_string(b, out, id)
     elseif n.tag == 'BinOp' and (n.op == 'eq' or n.op == 'ne') and typetab.has_elems(b.tt, b.typeinfo.types[n.lhs]) then
         -- spec and ghost code compare Seqs by their elements, and all code compares strings by their
         -- bytes

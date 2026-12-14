@@ -381,6 +381,25 @@ describe('validate', function()
         }, coverage(TABLES, { [1] = true, [2] = true, [3] = true }, nil))
     end)
 
+    -- the obligations of the built-in functions on strings that elaborate emits, by id
+    local STRINGS = [=[
+        ---@clavius begin
+        ---@param n integer
+        local function f(n)
+            local a = string.char(n, n + 1) -- 1 (range); 2, 3 (byte), after the arguments
+            local b = string.format('%d', n) .. tostring(n) -- none
+        end
+        ---@clavius end
+    ]=]
+
+    it('reports an argument of `string.char` whose byte has no Check', function()
+        assert.are.same({}, coverage(STRINGS, {}, nil))
+        assert.are.same({
+            { 'E-internal-coverage', 'Call', 'byte', 'n' },
+            { 'E-internal-coverage', 'Call', 'byte', 'n + 1' },
+        }, coverage(STRINGS, { [2] = true, [3] = true }, nil))
+    end)
+
     -- the obligations of an `ipairs` loop that elaborate emits, by id
     local IPAIRS = [=[
         ---@clavius

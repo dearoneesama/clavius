@@ -22,9 +22,11 @@ local typetab = require 'clavius.ir.typetab'
 --- - `seq.len`: `#t` on a Seq, or `#s` on a string;
 --- - `seq.at`: `t[i]`, an element of a Seq;
 --- - `str.concat`: `a .. b` on strings;
+--- - `str.fresh`: `a .. b` with an integer operand, which gives a string with no content spec;
+--- - `string.char`, `string.format`, `tostring` and `print`: those functions, built in;
 --- - `table.insert`, `table.remove` and `table.maxn`: those functions on a Seq.
 --- @class ResolvedOp
---- @field op 'call' | 'int.floordiv' | 'int.mod' | 'seq.len' | 'seq.at' | 'str.concat' | 'table.insert' | 'table.remove' | 'table.maxn'
+--- @field op 'call' | 'int.floordiv' | 'int.mod' | 'seq.len' | 'seq.at' | 'str.concat' | 'str.fresh' | 'string.char' | 'string.format' | 'tostring' | 'print' | 'table.insert' | 'table.remove' | 'table.maxn'
 --- @field callee NodeId|nil for a call, the Function node it calls
 --- @field trusted boolean for a call, whether the callee is `---@unsafe` or in a `---@meta` file
 
@@ -462,17 +464,19 @@ local function signature(st, fn, kind)
     end
 end
 
---- Forward declaration.
-local expression
+--- Forward declarations.
+local expression, string_call
 
---- Returns the `---@meta` Function that the method call `id`, `x:f(...)`, calls, or nil after reporting
---- why it has none. `x`, of type `receiver`, should be a string. Its method is exec code: the `string`
---- function of its name that takes the receiver and as many arguments.
+--- Returns what the method call `id`, `x:f(...)`, calls: the `---@meta` Function of the `string` function
+--- of its name that takes the receiver and as many arguments, or the name of a built-in one. Returns
+--- neither after reporting why there is none. `x`, of type `receiver`, should be a string. Its method
+--- is exec code.
 --- @param st TypesState
 --- @param id NodeId
 --- @param receiver TypeId|nil
 --- @mut st
---- @return NodeId|nil
+--- @return NodeId|nil fn_id
+--- @return string|nil builtin
 local function method_callee(st, id, receiver)
     local n = st.src.nodes[id] --[[@as SrcCall]]
     if receiver == nil then
@@ -487,10 +491,15 @@ local function method_callee(st, id, receiver)
     local name = ('%s.%s'):format(support.STRING_METHODS, n.method)
     local declarations = st.iface and st.iface.functions[name]
     local fn_id = declarations and support.declaration(st.src, declarations, #n.args + 1)
-    if not declarations then
+    -- `string.char` takes no string, so it has no method form
+    local builtin = st.iface ~= nil and st.iface.builtins[name] and support.STRING_BUILTINS[name] and name ~= 'string.char'
+    if not declarations and not builtin then
         report(st, 'E-unsupported-feature', id, { 'call' })
     elseif st.ghost then
         report(st, 'E-mode', id, { 'ghost-exec-call' })
+    elseif builtin then
+        st.out.methods[id] = true
+        return nil, name
     elseif fn_id == nil then
         report(st, 'E-unsupported-feature', id, { 'call-args' })
     else
@@ -502,13 +511,15 @@ end
 
 --- Types a call of a local, library or host function, or a method call, against the callee's
 --- parameters, records the callee, and returns the type of its value: nil when the callee has no
---- `---@return` or there is none. A method call passes its receiver first.
+--- `---@return` or there is none. A method call passes its receiver first. A built-in function on
+--- strings, which a method call may call, should give a value that is used.
 --- @param st TypesState
 --- @param id NodeId
+--- @param value boolean whether the call's value is used
 --- @mut st
 --- @decrease id
 --- @return TypeId|nil
-local function call(st, id)
+local function call(st, id, value)
     local n = st.src.nodes[id] --[[@as SrcCall]]
     local args = support.call_args(n)
     --- @type NodeId|nil
@@ -519,7 +530,13 @@ local function call(st, id)
     local receiver = nil
     if n.method ~= nil then
         receiver = expression(st, n.func)
-        library = method_callee(st, id, receiver)
+        local builtin
+        library, builtin = method_callee(st, id, receiver)
+        if builtin ~= nil and value then
+            return string_call(st, id, builtin, true)
+        elseif builtin ~= nil then
+            report(st, 'E-unsupported-call', id, { builtin })
+        end
         fn_id = library
     end
     if fn_id == nil then
@@ -1040,6 +1057,111 @@ local function string_function(st, id)
     return typetab.STRING
 end
 
+--- Returns whether a value of type `ty` prints as a string with `tostring` and `%s`: an integer, a
+--- boolean or a string.
+--- @param ty TypeId
+--- @return boolean
+local function printable(ty)
+    return typetab.INTEGERS[ty] == true or ty == typetab.BOOLEAN or ty == typetab.STRING
+end
+
+--- Types the arguments of `string.format(f, ...)`, as call_args gives them, against the directives of its
+--- format `f`, a string literal. Its directives should be valid, with an argument after it for each. The
+--- arguments past the last directive are ignored. Returns whether they fit.
+--- @param st TypesState
+--- @param id NodeId the call
+--- @param args NodeId[]
+--- @param method boolean whether the call is `f:format(...)`, whose receiver is typed
+--- @mut st
+--- @return boolean
+local function format_args(st, id, args, method)
+    local f = st.src.nodes[args[1]]
+    while f.tag == 'Paren' do
+        f = st.src.nodes[f.expr]
+    end
+    if not method then
+        expression(st, args[1])
+    end
+    local literal = f.tag == 'Literal' and f.kind == 'string'
+    local directives = literal and support.format_args(f.text) or nil
+    local ok = directives ~= nil and #directives <= #args - 1
+    if not literal then
+        report(st, 'E-unsupported-feature', id, { 'format' })
+    elseif not ok then
+        report(st, 'E-format', id, {})
+    end
+    for i = 2, #args do
+        local a = args[i]
+        local want = directives and directives[i - 1]
+        local ty = expression(st, a)
+        if want == 'int53' then
+            ok = want_int(st, a, ty) and ok
+        elseif want == 'printable' and ty ~= nil and not printable(ty) then
+            report(st, 'E-type-mismatch', a, { 'an integer, boolean or string', typetab.text(st.tt, ty) })
+            ok = false
+        else
+            ok = ok and ty ~= nil
+        end
+    end
+    return ok
+end
+
+--- Types a call of a built-in function on strings, records its operation, and returns `string`:
+--- - `string.char(…)` takes integers, the bytes;
+--- - `string.format(f, …)` takes a literal format and an argument for each of its directives;
+--- - `tostring(x)` takes an integer, a boolean or a string.
+--- @param st TypesState
+--- @param id NodeId
+--- @param name string the function
+--- @param method boolean whether the call is a method call, whose receiver is typed
+--- @mut st
+--- @decrease id
+--- @return TypeId|nil
+function string_call(st, id, name, method)
+    local n = st.src.nodes[id] --[[@as SrcCall]]
+    local args = support.call_args(n)
+    local ok = true
+    if name == 'string.char' then
+        for _, a in ipairs(args) do
+            ok = want_int(st, a, expression(st, a)) and ok
+        end
+    elseif name == 'tostring' then
+        local ty = expression(st, args[1])
+        if ty ~= nil and not printable(ty) then
+            report(st, 'E-type-mismatch', args[1], { 'an integer, boolean or string', typetab.text(st.tt, ty) })
+        end
+        ok = ty ~= nil and printable(ty)
+    else
+        ok = format_args(st, id, args, method)
+    end
+    if not ok then
+        return nil
+    end
+    st.out.ops[id] = {
+        op = name --[[@as 'string.char'|'string.format'|'tostring']],
+        callee = nil,
+        trusted = false,
+    }
+    return typetab.STRING
+end
+
+--- Types a call of the built-in `print`, whose arguments should be integers, booleans or strings, and
+--- records its operation.
+--- @param st TypesState
+--- @param id NodeId
+--- @mut st
+--- @decrease id
+local function print_call(st, id)
+    local n = st.src.nodes[id] --[[@as SrcCall]]
+    for _, a in ipairs(n.args) do
+        local ty = expression(st, a)
+        if ty ~= nil and not printable(ty) then
+            report(st, 'E-type-mismatch', a, { 'an integer, boolean or string', typetab.text(st.tt, ty) })
+        end
+    end
+    st.out.ops[id] = { op = 'print', callee = nil, trusted = false }
+end
+
 --- Types a call of a built-in `table` function, records its operation, and returns its type:
 ---
 --- - `table.insert(t[, pos], v)` -> nil, as it gives no value
@@ -1155,6 +1277,11 @@ function expression(st, id, want)
         ty = seq_function(st, id)
     elseif n.tag == 'Call' and support.STRING_FUNCTIONS[st.res.prelude[id]] then
         ty = string_function(st, id)
+    elseif n.tag == 'Call' and st.res.string_calls[id] ~= nil then
+        ty = string_call(st, id, st.res.string_calls[id], false)
+    elseif n.tag == 'Call' and st.res.prints[id] then
+        print_call(st, id)
+        report(st, 'E-type-mismatch', id, { 'a value', 'no value' })
     elseif n.tag == 'Call' and st.res.table_calls[id] ~= nil then
         ty = table_call(st, id)
         if st.res.table_calls[id] == 'table.insert' then
@@ -1163,7 +1290,7 @@ function expression(st, id, want)
     elseif n.tag == 'Call' and st.res.prelude[id] ~= nil then
         ty = quantifier(st, id)
     elseif n.tag == 'Call' then
-        ty = call(st, id)
+        ty = call(st, id, true)
         local op = st.out.ops[id]
         local fn = op and st.src.nodes[op.callee] --[[@as SrcFunction]]
         if fn and not arena.has_directive(st.src, fn, 'ClvReturn') then
@@ -1236,17 +1363,23 @@ function expression(st, id, want)
             r = expression(st, n.rhs, compare and l or nil)
         end
         if n.op == 'concat' then
-            local ok_l = l == nil or l == typetab.STRING
-            local ok_r = r == nil or r == typetab.STRING
-            if not ok_l then
+            -- an integer prints as Lua writes it, which no spec gives, so only exec code joins one
+            local ok_l = l == nil or l == typetab.STRING or (not st.ghost and typetab.INTEGERS[l] == true)
+            local ok_r = r == nil or r == typetab.STRING or (not st.ghost and typetab.INTEGERS[r] == true)
+            if l ~= nil and not ok_l and typetab.INTEGERS[l] then
+                report(st, 'E-mode', n.lhs, { 'fresh-string' })
+            elseif l ~= nil and not ok_l then
                 mismatch(st, n.lhs, typetab.STRING, l)
             end
-            if not ok_r then
+            if r ~= nil and not ok_r and typetab.INTEGERS[r] then
+                report(st, 'E-mode', n.rhs, { 'fresh-string' })
+            elseif r ~= nil and not ok_r then
                 mismatch(st, n.rhs, typetab.STRING, r)
             end
             if l ~= nil and r ~= nil and ok_l and ok_r then
                 ty = typetab.STRING
-                st.out.ops[id] = { op = 'str.concat', callee = nil, trusted = false }
+                local strings = l == typetab.STRING and r == typetab.STRING
+                st.out.ops[id] = { op = strings and 'str.concat' or 'str.fresh', callee = nil, trusted = false }
             end
         elseif support.ARITH[n.op] or ORDER[n.op] then
             local ok_l = want_int(st, n.lhs, l)
@@ -1487,13 +1620,23 @@ function statement(st, id)
         statement(st, fn.body)
     elseif n.tag == 'Call' and st.res.table_calls[id] ~= nil then
         table_call(st, id)
+    elseif n.tag == 'Call' and st.res.prints[id] then
+        print_call(st, id)
     elseif n.tag == 'Call' and (n.method ~= nil or st.res.decl[n.func] ~= nil or st.res.library[id] ~= nil) then
-        call(st, id)
+        call(st, id, false)
     elseif n.tag == 'Call' then
-        -- `assert`, `assume` or `error`; a message is a literal that is never used as a value
+        -- `assert`, `assume` or `error`, whose message may be any value
         local callee = st.src.nodes[n.func] --[[@as SrcId]]
-        if callee.name == 'assert' or callee.name == 'assume' then
-            want_bool(st, n.args[1], expression(st, n.args[1]))
+        if callee.name == 'assert' and #n.args == 0 then
+            report(st, 'E-type-mismatch', id, { 'a boolean', 'no value' })
+        end
+        for i, a in ipairs(n.args) do
+            if i == 1 and (callee.name == 'assert' or callee.name == 'assume') then
+                want_bool(st, a, expression(st, a))
+            elseif st.src.nodes[a].tag ~= 'Literal' then
+                -- a literal has nothing to check, and the value is never used
+                expression(st, a)
+            end
         end
     elseif n.tag == 'Return' then
         local want = st.result and st.out.types[st.result]

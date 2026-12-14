@@ -1686,4 +1686,182 @@ describe('types', function()
         }
         assert.are.same(want, calls)
     end)
+
+    it('types the bytes of `string.char` and the value of `tostring`', function()
+        local c = markers.expect_diags(
+            'types',
+            [=[
+            ---@clavius begin
+            ---@param s string
+            ---@param n integer
+            ---@param t integer[]
+            local function f(s, n, t)
+                local a = string.char(n, 65)
+                local b = tostring(n) .. tostring(true) .. tostring(s)
+                local d = string.char(s) --! E-type-mismatch
+                local e = tostring(t) --! E-type-mismatch
+            end
+            ---@clavius end
+            ]=],
+            nil,
+            true
+        )
+        local found = {}
+        for id, n in ipairs(c.src.nodes) do
+            if n.tag == 'Binder' and n.name:match '^[ab]$' then
+                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+            end
+        end
+        assert.are.same({ 'a string', 'b string' }, found)
+    end)
+
+    it("checks `string.format`'s arguments against the directives of its literal format", function()
+        local c = markers.expect_diags(
+            'types',
+            [=[
+            ---@clavius begin
+            ---@param s string
+            ---@param n integer
+            ---@param on boolean
+            ---@param t integer[]
+            local function f(s, n, on, t)
+                local a = string.format('%d %5.2s %q %q %%', n, on, s, n)
+                local b = ('%s'):format(n)
+                local c = string.format('%5.2f %g', n, n) .. string.format('%d', n, t)
+                local d = string.format(s) --! E-unsupported-feature
+                local e = string.format('%y') --! E-format
+                local g = string.format('%d %d', n) --! E-format
+                local h = string.format('%g', s) --! E-type-mismatch
+                local k = string.format('%d', s) --! E-type-mismatch
+                local l = string.format('%q', t) --! E-type-mismatch
+                local m = string.format('%s', t) --! E-type-mismatch
+            end
+            ---@clavius end
+            ]=],
+            nil,
+            true
+        )
+        local found = {}
+        for id, n in ipairs(c.src.nodes) do
+            if n.tag == 'Binder' and n.name:match '^[abc]$' then
+                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+            end
+        end
+        assert.are.same({ 'a string', 'b string', 'c string' }, found)
+    end)
+
+    it('joins an integer to a string with `..` only in exec code, giving a string with no content spec', function()
+        local text = [=[
+            ---@clavius begin
+            ---@param s string
+            ---@param n integer
+            ---@post #(s .. n) >= 0 --! E-mode
+            local function f(s, n)
+                local a = s .. n
+                local b = 1 .. s
+                ---@ghost local c = n .. s
+                --! E-mode
+            end
+            ---@clavius end
+        ]=]
+        local c = markers.expect_diags('types', text)
+        local ops = {}
+        for id, op in pairs(assert(c.typeinfo).ops) do
+            local span = c.src.spans[id]
+            ops[#ops + 1] = ('%s %s'):format(c.files[1].text:sub(span.start, span.finish), op.op)
+        end
+        table.sort(ops)
+        assert.are.same({ '1 .. s str.fresh', 's .. n str.fresh' }, ops)
+    end)
+
+    it("calls `string.format` as a string's method for a value, and no other built-in", function()
+        local text = [=[
+            ---@clavius begin
+            ---@param s string
+            ---@param n integer
+            local function f(s, n)
+                local a = ('%d'):format(n)
+                local b = s:format(n) --! E-unsupported-feature
+                local d = s:char(65) --! E-unsupported-feature
+                local g = s:sub(true):format(n) --! E-type-mismatch E-unsupported-feature
+                s:format(n) --! E-unsupported-call
+                ---@ghost local e = ('%d'):format(1)
+                --! E-mode
+            end
+            ---@clavius end
+        ]=]
+        local c = markers.expect_diags('types', text, nil, true)
+        local ops = {}
+        for id, op in pairs(assert(c.typeinfo).ops) do
+            local span = c.src.spans[id]
+            if span.file == 1 then
+                ops[#ops + 1] = ('%s %s %s'):format(c.files[1].text:sub(span.start, span.finish), op.op, tostring(c.typeinfo.methods[id]))
+            end
+        end
+        table.sort(ops)
+        assert.are.same({ "('%d'):format(n) string.format true", 's:sub(true) call true' }, ops)
+        -- a run has the built-in only with the shipped specs
+        markers.expect_diags(
+            'types',
+            [=[
+            ---@clavius begin
+            local a = ('%d'):format(1) --! E-unsupported-feature
+            ---@clavius end
+            ]=]
+        )
+    end)
+
+    it('types the arguments of `print`, which gives no value', function()
+        local text = [=[
+            ---@clavius begin
+            ---@param s string
+            ---@param n integer
+            ---@param t integer[]
+            local function f(s, n, t)
+                print(n, s, true)
+                print(t) --! E-type-mismatch
+                local x = print(n) --! E-type-mismatch
+            end
+            ---@clavius end
+        ]=]
+        local c = markers.expect_diags('types', text, nil, true)
+        local ops = {}
+        for id, op in pairs(assert(c.typeinfo).ops) do
+            local span = c.src.spans[id]
+            if span.file == 1 and op.op == 'print' then
+                ops[#ops + 1] = c.files[1].text:sub(span.start, span.finish)
+            end
+        end
+        table.sort(ops)
+        assert.are.same({ 'print(n)', 'print(n, s, true)', 'print(t)' }, ops)
+    end)
+
+    it("types `assert`'s message and `error`'s arguments as any value, but not a literal", function()
+        local text = [=[
+            ---@clavius begin
+            ---@param s string
+            ---@param n integer
+            local function f(s, n)
+                assert(n > 0, s .. n)
+                assert(n > 0, 'n', s .. s)
+                assert() --! E-type-mismatch
+                assert(n > 0, n + true) --! E-type-mismatch
+                if n > 1 then
+                    error(s, 2)
+                    error(n .. true) --! E-type-mismatch
+                end
+            end
+            ---@clavius end
+        ]=]
+        local c = markers.expect_diags('types', text)
+        local found = {}
+        for id, n in ipairs(c.src.nodes) do
+            local span = c.src.spans[id]
+            if n.tag == 'Literal' and span.file == 1 then
+                found[#found + 1] = ('%s %s'):format(c.files[1].text:sub(span.start, span.finish), tostring(type_text(c, id)))
+            end
+        end
+        table.sort(found)
+        assert.are.same({ "'n' nil", '0 int53', '0 int53', '0 int53', '1 int53', '2 nil', 'true boolean', 'true boolean' }, found)
+    end)
 end)

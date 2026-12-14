@@ -18,7 +18,7 @@
 --- | 'div_zero' # the divisor of `%` or of `math.floor(a / b)` isn't 0
 --- | 'mod_range' # `a - a % b` stays within ±2^53, so LuaJIT computes `a % b` exactly
 --- | 'nat' # a value that ghost code passes or returns as a `Nat` is non-negative
---- | 'byte' # a value that ghost code passes or stores as a `uint8` is in `0..255`
+--- | 'byte' # a byte that `string.char` takes, or a value that ghost code passes or stores as a `uint8`, is in `0..255`
 --- | 'index' # the index of an element `t[i]` that exec code reads or writes is in `1..#t`, and a pop's Seq has an element
 --- | 'disjoint' # two paths through Seqs that the ownership rules need apart have different indices
 

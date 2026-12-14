@@ -109,3 +109,26 @@ function string.upper(s) end
 ---@nodiscard
 ---@post #result == #s
 function string.lower(s) end
+
+---
+---Returns a string with length equal to the number of arguments, in which each character has the
+---internal numeric code equal to its corresponding argument.
+---
+---[View documents](https://www.lua.org/manual/5.1/manual.html#pdf-string.char)
+---
+---@param ... integer
+---@return string
+---@nodiscard
+function string.char(...) end
+
+---
+---Returns a formatted version of its variable number of arguments following the description given
+---in its first argument.
+---
+---[View documents](https://www.lua.org/manual/5.1/manual.html#pdf-string.format)
+---
+---@param formatstring string
+---@param ... integer|boolean|string
+---@return string
+---@nodiscard
+function string.format(formatstring, ...) end
