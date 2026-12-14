@@ -21,9 +21,9 @@ describe('interfaces', function()
         local c = driver.run_until('interfaces', 'local x = 1', 1, { { name = 'host.lua', text = meta } }, nil, true)
         assert.are.same({}, c.diags)
         local iface = assert(c.iface)
-        local fn = assert(iface.functions['host.f'])
+        local fn = assert(iface.functions['host.f'])[1]
         assert.are.equal('extern', iface.kinds[fn])
-        assert.are.equal('stdlib', iface.kinds[iface.functions['math.min']])
+        assert.are.equal('stdlib', iface.kinds[iface.functions['math.min'][1]])
         assert.is_nil(iface.functions['host.limit'])
         -- the parameter and the value are typed, so a call can lower the contract
         local n = c.src.nodes[fn] --[[@as SrcFunction]]
@@ -54,7 +54,7 @@ describe('interfaces', function()
         )
     end)
 
-    it('rejects marked code in a `---@meta` file, and a name declared twice', function()
+    it('rejects marked code in a `---@meta` file, and a name declared twice with as many parameters', function()
         markers.expect_diags(
             'interfaces',
             'local x = 1',
@@ -68,8 +68,40 @@ describe('interfaces', function()
             function host.f() end
             ---@extern
             function host.f() end --! E-misplaced-directive
+            ---@extern
+            ---@param x integer
+            function host.f(x) end
             ]=]
         )
+    end)
+
+    it('keeps a declaration of a name for each number of parameters', function()
+        local meta = [=[
+            ---@meta host
+
+            ---@extern
+            ---@param s string
+            ---@param i integer
+            function host.f(s, i) end
+
+            ---@extern
+            ---@param s string
+            function host.f(s) end
+
+            ---@extern
+            ---@param s string
+            ---@param i integer
+            ---@param j integer
+            function host.f(s, i, j) end
+        ]=]
+        local c = driver.run_until('interfaces', 'local x = 1', 1, { { name = 'host.lua', text = meta } })
+        assert.are.same({}, c.diags)
+        local found = {}
+        for _, fn in ipairs(assert(c.iface).functions['host.f']) do
+            found[#found + 1] = #(c.src.nodes[fn] --[[@as SrcFunction]]).params
+        end
+        -- in the order of the file
+        assert.are.same({ 2, 1, 3 }, found)
     end)
 
     it('rejects a host function with the name of a Lua global or a library function', function()

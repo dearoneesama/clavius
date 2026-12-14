@@ -218,8 +218,8 @@ local function record_aliases(st, n, scope)
     for i, b in ipairs(n.names) do
         local v = n.values[i]
         local path = v and select(2, global_name(st, v, scope))
-        local fn = path and st.iface and st.iface.functions[path]
-        local stdlib = fn and st.iface.kinds[fn] == 'stdlib'
+        local fns = path and st.iface and st.iface.functions[path]
+        local stdlib = fns and st.iface.kinds[fns[1]] == 'stdlib'
         if path ~= nil and (path == support.FLOORDIV or stdlib) then
             st.alias_path[b] = path
         end
@@ -635,10 +635,18 @@ end
 --- @decrease id
 local function visit_call(st, id, scope, unit, is_statement)
     local n = st.src.nodes[id] --[[@as SrcCall]]
-    local base, path = nil, nil
-    if n.method == nil then
-        base, path = global_name(st, n.func, scope)
+    if n.method ~= nil then
+        -- the callee depends on the receiver's type, which `types` reads
+        if unit ~= 0 and st.in_clause then
+            report(st, 'E-unsupported-feature', id, { 'call-in-contract' })
+            unit = 0
+        end
+        for _, a in ipairs(support.call_args(n)) do
+            visit(st, a, scope, unit)
+        end
+        return
     end
+    local base, path = global_name(st, n.func, scope)
     if path ~= nil and support.PRELUDE[path] then
         visit_prelude(st, id, path --[[@as PreludeName]], scope, unit, is_statement)
         return
@@ -679,15 +687,15 @@ local function visit_call(st, id, scope, unit, is_statement)
     end
     local declared = path ~= nil and st.iface and st.iface.functions[path]
     if unit ~= 0 and declared and not st.in_clause then
-        local fn = st.src.nodes[declared] --[[@as SrcFunction]]
+        local fn_id = support.declaration(st.src, declared, #n.args)
         if st.mode ~= 'exec' then
             -- a library or host function is exec code
             report(st, 'E-mode', id, { 'ghost-exec-call' })
             unit = 0
-        elseif fn.vararg or #n.args ~= #fn.params then
+        elseif fn_id == nil then
             report(st, 'E-unsupported-feature', id, { 'call-args' })
         else
-            st.out.library[id] = declared
+            st.out.library[id] = fn_id
         end
         for _, a in ipairs(n.args) do
             visit(st, a, scope, unit)

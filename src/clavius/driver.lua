@@ -65,7 +65,7 @@ local write = require 'clavius.sexpr.write'
 local M = {}
 
 --- The modules whose files hold the shipped specs, read in this order.
-local STDLIB = { 'clavius.meta.math', 'clavius.meta.table' }
+local STDLIB = { 'clavius.meta.math', 'clavius.meta.table', 'clavius.meta.string' }
 
 --- Returns the shipped `---@meta` files of the standard library, found through `package.path`.
 --- @return MetaSource[]

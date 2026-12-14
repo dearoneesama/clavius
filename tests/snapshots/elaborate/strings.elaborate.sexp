@@ -389,7 +389,7 @@
     (BinOp ==
       (App string$wf [(Var v)])
       (BinOp and
-        (BinOp <= (App Seq$int.len [(Var v)]) (Int 9007199254740991))
+        (BinOp <= (App Seq$int.len [(Var v)]) (Int 2147483391))
         (Forall
           [(VarDecl k int)]
           [(Trigger [(App Seq$int.at [(Var v) (Var k)])])]
@@ -512,9 +512,7 @@
    (Assume 2 (App string$wf [(Var b$3)]))
    (Block body
      [(Assume 3
-        (BinOp <=
-          (App Seq$int.len [(App Seq$int.concat [(Var a$2) (Var b$3)])])
-          (Int 9007199254740991)))
+        (BinOp <= (App Seq$int.len [(App Seq$int.concat [(Var a$2) (Var b$3)])]) (Int 2147483391)))
       (Assign result$4 (App Seq$int.concat [(Var a$2) (Var b$3)]))
       (Check 1
         (BinOp and

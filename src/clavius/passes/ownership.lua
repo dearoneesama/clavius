@@ -508,7 +508,7 @@ local function mut_args(st, id, out)
     local op = st.typeinfo.ops[id]
     if n.tag == 'Call' and op ~= nil and op.op == 'call' then
         local fn = st.src.nodes[assert(op.callee)] --[[@as SrcFunction]]
-        for i, a in ipairs(n.args) do
+        for i, a in ipairs(support.call_args(n)) do
             local _, mut = param_mode(st, fn.params[i])
             if mut then
                 out[#out + 1] = a
@@ -984,7 +984,7 @@ local function check_alias_calls(st, id, a)
     --- @type table<NodeId, boolean>
     local args = {}
     local call = st.src.nodes[id] --[[@as SrcCall]]
-    for _, arg in ipairs(call.args) do
+    for _, arg in ipairs(support.call_args(call)) do
         args[arg] = true
     end
     local around = st.src.nodes[root]
@@ -1059,7 +1059,8 @@ local function check_call(st, id)
     local muts = {}
     --- @type boolean[]
     local frozen = {}
-    for i, a in ipairs(n.args) do
+    local args = support.call_args(n)
+    for i, a in ipairs(args) do
         local p = fn.params[i]
         local _, mut = param_mode(st, p)
         local v = value_of(st, a)
@@ -1095,7 +1096,7 @@ local function check_call(st, id)
             local a = paths[i]
             local apart = frozen[i] or frozen[j]
             local pairs = ((muts[i] or muts[j]) and a and b and not apart) and overlap_pairs(st, a, b, true) or nil
-            if clash(st, pairs, n.args[j], 'call-overlap', n.args[i], id) then
+            if clash(st, pairs, args[j], 'call-overlap', args[i], id) then
                 break
             end
         end

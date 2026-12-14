@@ -1,0 +1,8 @@
+Trust report: string_methods.lua
+
+  stdlib specs (clavius dev)
+    string.len  clavius/meta/string.lua:14
+
+  stdlib unchanged
+    nothing outside verification replaces a library function
+    or the string metatable

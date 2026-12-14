@@ -143,7 +143,7 @@ local function body_writes(st, id, out)
         end
     elseif n.tag == 'Call' then
         -- a `---@mut` argument, which the callee may replace any part of
-        for _, a in ipairs(n.args) do
+        for _, a in ipairs(support.call_args(n)) do
             if st.own.paths[a] ~= nil then
                 out[#out + 1] = { path = st.own.paths[a], kind = 'set' }
             end
@@ -426,7 +426,7 @@ function M.run(src, own, idx, res, typeinfo, tt)
     end
     for _, id in ipairs(idx.by_tag.Call or {}) do
         local n = src.nodes[id] --[[@as SrcCall]]
-        for _, a in ipairs(n.args) do
+        for _, a in ipairs(support.call_args(n)) do
             if own.paths[a] ~= nil then
                 record(src, idx, id, own.paths[a], out, seen)
             end

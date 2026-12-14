@@ -308,8 +308,9 @@ end
 local function arguments(b, n, fn, out)
     --- @type table<NodeId, NodeId>
     local subst = {}
-    for i, a in ipairs(n.args) do
-        local t = M.settle(b, n.args, i, M.lower(b, a, out), out)
+    local args = support.call_args(n)
+    for i, a in ipairs(args) do
+        local t = M.settle(b, args, i, M.lower(b, a, out), out)
         if b.ghost then
             builder.narrow(b, out, b.typeinfo.types[fn.params[i]], b.typeinfo.types[a], t, a)
         end
@@ -442,7 +443,7 @@ function M.call(b, id, out)
     end
     b.olds = outer
     -- the arguments' terms read the caller's places, so the posts come before the writes to them
-    for i, a in ipairs(n.args) do
+    for i, a in ipairs(support.call_args(n)) do
         local p = fn.params[i]
         if b.res.mut[p] then
             builder.assign(b, out, assert(b.own.paths[a]), subst[p], id)

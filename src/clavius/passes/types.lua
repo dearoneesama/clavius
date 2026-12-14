@@ -31,6 +31,7 @@ local typetab = require 'clavius.ir.typetab'
 --- @class TypeInfo
 --- @field types table<NodeId, TypeId> the type of each expression and Binder in marked code and contracts, of each function's ClvReturn, and of the value of each quantifier's Function
 --- @field ops table<NodeId, ResolvedOp> the operation of each call, `%` and integer division
+--- @field methods table<NodeId, boolean> the method calls `x:f(...)`
 
 --- @class TypesState
 --- @field src SrcArena
@@ -40,6 +41,7 @@ local typetab = require 'clavius.ir.typetab'
 --- @field diags Diag[]
 --- @field result NodeId|nil the ClvReturn of the function whose body is being typed
 --- @field consts Constexprs|nil the constants' values, which a `---@meta` file has none of
+--- @field iface Interface|nil the `---@meta` files' declarations
 --- @field ghost boolean whether spec or proof code is being typed
 --- @field classes table<string, NodeId[]> the ClvClass nodes of each class name
 --- @field class_types table<NodeId, TypeId|false> the type of each class resolved so far, or false for one reported
@@ -463,8 +465,44 @@ end
 --- Forward declaration.
 local expression
 
---- Types a call of a local, library or host function against the callee's parameters, records the
---- callee, and returns the type of its value: nil when the callee has no `---@return`.
+--- Returns the `---@meta` Function that the method call `id`, `x:f(...)`, calls, or nil after reporting
+--- why it has none. `x`, of type `receiver`, should be a string. Its method is exec code: the `string`
+--- function of its name that takes the receiver and as many arguments.
+--- @param st TypesState
+--- @param id NodeId
+--- @param receiver TypeId|nil
+--- @mut st
+--- @return NodeId|nil
+local function method_callee(st, id, receiver)
+    local n = st.src.nodes[id] --[[@as SrcCall]]
+    if receiver == nil then
+        return nil
+    elseif typetab.is_opaque(st.tt, receiver) then
+        opaque_use(st, n.func, receiver)
+        return nil
+    elseif receiver ~= typetab.STRING then
+        report(st, 'E-unsupported-feature', id, { 'method-call' })
+        return nil
+    end
+    local name = ('%s.%s'):format(support.STRING_METHODS, n.method)
+    local declarations = st.iface and st.iface.functions[name]
+    local fn_id = declarations and support.declaration(st.src, declarations, #n.args + 1)
+    if not declarations then
+        report(st, 'E-unsupported-feature', id, { 'call' })
+    elseif st.ghost then
+        report(st, 'E-mode', id, { 'ghost-exec-call' })
+    elseif fn_id == nil then
+        report(st, 'E-unsupported-feature', id, { 'call-args' })
+    else
+        st.out.methods[id] = true
+        return fn_id
+    end
+    return nil
+end
+
+--- Types a call of a local, library or host function, or a method call, against the callee's
+--- parameters, records the callee, and returns the type of its value: nil when the callee has no
+--- `---@return` or there is none. A method call passes its receiver first.
 --- @param st TypesState
 --- @param id NodeId
 --- @mut st
@@ -472,14 +510,34 @@ local expression
 --- @return TypeId|nil
 local function call(st, id)
     local n = st.src.nodes[id] --[[@as SrcCall]]
+    local args = support.call_args(n)
+    --- @type NodeId|nil
     local library = st.res.library[id]
+    --- @type NodeId|nil
     local fn_id = library or st.res.functions[st.res.decl[n.func]]
+    --- @type TypeId|nil
+    local receiver = nil
+    if n.method ~= nil then
+        receiver = expression(st, n.func)
+        library = method_callee(st, id, receiver)
+        fn_id = library
+    end
+    if fn_id == nil then
+        -- a method call with no callee, whose other arguments are typed alone
+        for i = 2, #args do
+            expression(st, args[i])
+        end
+        return nil
+    end
     local fn = st.src.nodes[fn_id] --[[@as SrcFunction]]
     local trusted = library ~= nil or arena.has_directive(st.src, fn, 'ClvUnsafe')
     st.out.ops[id] = { op = 'call', callee = fn_id, trusted = trusted }
-    for i, a in ipairs(n.args) do
+    for i, a in ipairs(args) do
         local want = st.out.types[fn.params[i]]
-        local ty = expression(st, a, want)
+        local ty = receiver
+        if i > 1 or n.method == nil then
+            ty = expression(st, a, want)
+        end
         if ty ~= nil and want ~= nil and not fits(want, ty) then
             mismatch(st, a, want, ty)
         end
@@ -1106,8 +1164,9 @@ function expression(st, id, want)
         ty = quantifier(st, id)
     elseif n.tag == 'Call' then
         ty = call(st, id)
-        local fn = st.src.nodes[st.out.ops[id].callee] --[[@as SrcFunction]]
-        if not arena.has_directive(st.src, fn, 'ClvReturn') then
+        local op = st.out.ops[id]
+        local fn = op and st.src.nodes[op.callee] --[[@as SrcFunction]]
+        if fn and not arena.has_directive(st.src, fn, 'ClvReturn') then
             report(st, 'E-type-mismatch', id, { 'a value', 'no value' })
         end
     elseif n.tag == 'Paren' then
@@ -1428,7 +1487,7 @@ function statement(st, id)
         statement(st, fn.body)
     elseif n.tag == 'Call' and st.res.table_calls[id] ~= nil then
         table_call(st, id)
-    elseif n.tag == 'Call' and (st.res.decl[n.func] ~= nil or st.res.library[id] ~= nil) then
+    elseif n.tag == 'Call' and (n.method ~= nil or st.res.decl[n.func] ~= nil or st.res.library[id] ~= nil) then
         call(st, id)
     elseif n.tag == 'Call' then
         -- `assert`, `assume` or `error`; a message is a literal that is never used as a value
@@ -1524,10 +1583,11 @@ local function new_state(src, res, tt)
         src = src,
         res = res,
         tt = tt,
-        out = { types = {}, ops = {} },
+        out = { types = {}, ops = {}, methods = {} },
         diags = {},
         result = nil,
         consts = nil,
+        iface = nil,
         ghost = false,
         classes = {},
         class_types = {},
@@ -1611,6 +1671,7 @@ end
 function M.run(src, root, res, consts, iface, tt)
     local st = new_state(src, res, tt)
     st.consts = consts
+    st.iface = iface
     if iface ~= nil then
         for id = 1, #src.nodes do
             st.out.types[id] = iface.typeinfo.types[id]

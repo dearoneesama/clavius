@@ -1,4 +1,4 @@
 Trust report: strings.lua
 
   length bound
-    a string that exec code joins has at most 2^53 - 1 bytes
+    a string that exec code joins has at most 2^31 - 257 bytes

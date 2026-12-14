@@ -187,8 +187,8 @@ function M.is_int53(core, t, span)
     return arena.add_core(core, { tag = 'BinOp', op = 'and', lhs = above, rhs = below }, span)
 end
 
---- Returns the term `len(t) <= 2^53 - 1`, the platform's bound on the length of the Seq or string `t` of
---- type `ty`.
+--- Returns the term that the Seq or string `t` of type `ty` is within the platform's bound on its
+--- length.
 --- @param core CoreArena
 --- @param tt TypeTab
 --- @param ty TypeId
@@ -198,7 +198,8 @@ end
 --- @return NodeId
 function M.within_bound(core, tt, ty, t, span)
     local len = arena.add_core(core, { tag = 'App', fn = M.seq_fn(tt, ty, 'len'), args = { t } }, span)
-    local max = arena.add_core(core, { tag = 'Int', text = typetab.SEQ_LEN_MAX }, span)
+    local bound = ty == typetab.STRING and typetab.STRING_LEN_MAX or typetab.SEQ_LEN_MAX
+    local max = arena.add_core(core, { tag = 'Int', text = bound }, span)
     return arena.add_core(core, { tag = 'BinOp', op = '<=', lhs = len, rhs = max }, span)
 end
 

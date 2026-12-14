@@ -19,7 +19,7 @@ local types = require 'clavius.passes.types'
 
 --- What the `---@meta` files of a run declare, for the files that call into them.
 --- @class Interface
---- @field functions table<string, NodeId> the Function node of each declared name, such as `math.min`
+--- @field functions table<string, NodeId[]> the Function nodes of each name, one for each number of parameters
 --- @field kinds table<NodeId, MetaKind> the kind of file that declares each Function
 --- @field builtins table<string, boolean> the built-in functions that a file declares, which Clavius encodes itself
 --- @field res Resolution the resolution of the `---@meta` files: their parameters and contracts
@@ -48,10 +48,11 @@ local function definition(src, id)
 end
 
 --- Adds the functions that a `---@meta` file declares to `functions` and `kinds`, and their Function nodes
---- to `fns`. A built-in function only goes into `builtins`.
+--- to `fns`. A name may be declared once for each number of parameters, which gives a function its
+--- default arguments. A built-in function only goes into `builtins`.
 --- @param src SrcArena
 --- @param m MetaRoot
---- @param functions table<string, NodeId>
+--- @param functions table<string, NodeId[]>
 --- @param kinds table<NodeId, MetaKind>
 --- @param builtins table<string, boolean>
 --- @param fns NodeId[]
@@ -74,13 +75,22 @@ local function declare(src, m, functions, kinds, builtins, fns, diags)
             diags[#diags + 1] = diag.at_node('E-misplaced-directive', id, { 'library-name' })
         elseif name ~= nil and support.TABLE_FUNCTIONS[name] then
             builtins[name] = true
-        elseif name ~= nil and functions[name] ~= nil then
-            diags[#diags + 1] = diag.at_node('E-misplaced-directive', id, { 'repeated-declaration' })
         elseif name ~= nil then
             --- @cast fn NodeId
-            functions[name] = fn
-            kinds[fn] = m.kind
-            fns[#fns + 1] = fn
+            local count = #(src.nodes[fn] --[[@as SrcFunction]]).params
+            local declared = functions[name] or {}
+            local repeated = false
+            for _, other in ipairs(declared) do
+                repeated = repeated or #(src.nodes[other] --[[@as SrcFunction]]).params == count
+            end
+            if repeated then
+                diags[#diags + 1] = diag.at_node('E-misplaced-directive', id, { 'repeated-declaration' })
+            else
+                declared[#declared + 1] = fn
+                functions[name] = declared
+                kinds[fn] = m.kind
+                fns[#fns + 1] = fn
+            end
         end
     end
 end

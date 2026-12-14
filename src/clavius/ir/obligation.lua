@@ -35,7 +35,7 @@
 --- | 'callee_post' # a verified callee's `---@post`, proved where the callee returns or, at a recursive call, by induction on the measure
 --- | 'trusted' # what a trusted callee promises, or what a verified function assumes on entry about outside callers
 --- | 'stdlib' # that a library function that Clavius builds in which nothing replaced
---- | 'length_bound' # that an exec Seq that grows has at most 2^53 - 1 elements
+--- | 'length_bound' # that an exec Seq or string that grows is within the platform's length bound
 --- | 'boundary' # the shape of a table from outside callers or a trusted callee
 --- | 'assumed' # the condition of an `---@assume` line, or of an `assume` call in proof code
 --- | 'invariant' # a loop invariant at the loop's head, checked on entry and after each iteration

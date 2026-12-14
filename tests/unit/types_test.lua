@@ -1627,4 +1627,63 @@ describe('types', function()
         end
         assert.are.same({ 'i Int', 'j Int', 'k Int', 'x Int', 'n Int' }, found)
     end)
+
+    it("calls a string's method as the `string` function of its name with as many parameters, receiver first", function()
+        local c = markers.expect_diags(
+            'types',
+            [=[
+            ---@clavius begin
+            ---@param s string
+            ---@param n integer
+            ---@param x thread
+            local function f(s, n, x)
+                local a = s:byte(n)
+                local b = s:sub(1)
+                local c = s:sub(1, 2)
+                local d = string.sub(s, 1)
+                local e = s:sub(s) --! E-type-mismatch
+                local g = s:sub() --! E-unsupported-feature
+                local h = s:m(s .. true) --! E-unsupported-feature E-type-mismatch
+                local i = (s .. true):len() --! E-type-mismatch
+                n:sub(1) --! E-unsupported-feature
+                s:sub(1):sub() --! E-unsupported-feature
+                local j = x:sub(1) --! E-unsupported-type
+                ---@ghost local k = s:len()
+                --! E-mode
+                ---@ghost local l = s:m()
+                --! E-unsupported-feature
+            end
+            ---@clavius end
+            ]=],
+            nil,
+            true
+        )
+        local typeinfo = assert(c.typeinfo)
+        local found = {}
+        for id, n in ipairs(c.src.nodes) do
+            if n.tag == 'Binder' and n.name:match '^[ab]$' then
+                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+            end
+        end
+        assert.are.same({ 'a int53', 'b string' }, found)
+        local calls = {}
+        for id, op in pairs(typeinfo.ops) do
+            local span = c.src.spans[id]
+            if op.op == 'call' and span.file == 1 then
+                local params = #(c.src.nodes[op.callee] --[[@as SrcFunction]]).params
+                local text = c.files[1].text:sub(span.start, span.finish)
+                calls[#calls + 1] = ('%s %d %s'):format(text, params, tostring(typeinfo.methods[id]))
+            end
+        end
+        table.sort(calls)
+        local want = {
+            's:byte(n) 2 true',
+            's:sub(1) 2 true',
+            's:sub(1) 2 true',
+            's:sub(1, 2) 3 true',
+            's:sub(s) 2 true',
+            'string.sub(s, 1) 2 nil',
+        }
+        assert.are.same(want, calls)
+    end)
 end)

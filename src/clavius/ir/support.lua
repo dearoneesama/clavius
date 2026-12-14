@@ -109,6 +109,9 @@ M.TABLE_FUNCTIONS = {
     ['table.maxn'] = { min = 1, max = 1 },
 }
 
+--- The library table whose functions a string's methods are: `s:sub(i)` is `string.sub(s, i)`.
+M.STRING_METHODS = 'string'
+
 --- The library function whose call `math.floor(a / b)` is integer division rather than a call.
 M.FLOORDIV = 'math.floor'
 
@@ -359,6 +362,37 @@ function M.global_path(src, id)
         end
     end
     return nil, nil
+end
+
+--- Returns the arguments of a call in the order its callee's parameters take them: a method call
+--- `s:f(a)` passes its receiver `s` first.
+--- @param call SrcCall
+--- @return NodeId[]
+function M.call_args(call)
+    if call.method == nil then
+        return call.args
+    end
+    local out = { call.func }
+    for i, a in ipairs(call.args) do
+        out[i + 1] = a
+    end
+    return out
+end
+
+--- Returns the declaration among `declared` that a call with `count` arguments calls: the one with as
+--- many parameters, or nil when none has.
+--- @param src SrcArena
+--- @param declared NodeId[] the Function nodes of a name in the `---@meta` files
+--- @param count integer
+--- @return NodeId|nil
+function M.declaration(src, declared, count)
+    for _, d in ipairs(declared) do
+        local fn = src.nodes[d] --[[@as SrcFunction]]
+        if not fn.vararg and #fn.params == count then
+            return d
+        end
+    end
+    return nil
 end
 
 --- If `call` has the form `f(a / b)`, returns the `/` node, looking through parentheses. Whether `f` is

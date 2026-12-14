@@ -45,7 +45,7 @@
 --
 --     length bound
 --       an array that exec code holds has at most 2^53 - 1 elements
---       a string that exec code joins has at most 2^53 - 1 bytes
+--       a string that exec code joins has at most 2^31 - 257 bytes
 -- means:
 --
 -- - `bump`, defined on line 8, is `---@unsafe`. Its body isn't verified, yet verified code that calls it
@@ -64,7 +64,8 @@
 -- - The `---@assume n > 0` on line 30 is a fact that nothing proves.
 -- - `math.min`'s shipped spec is trusted, as written by the Clavius version named.
 -- - Verified code that calls a library function, `math.floor(a / b)` included, relies on nothing outside
---   verification replacing it, as `math.min = f` would.
+--   verification replacing it, as `math.min = f` would. When it calls a string's method `s:f(...)`, it
+--   also relies on the string metatable that the call goes through.
 -- - A value of an unverifiable type among `load`'s tables, which verified code only passes on, comes
 --   with no shape to trust.
 -- - The arrays among `move`'s tables have no gaps, and those that exec code holds fit the length bound.
@@ -278,6 +279,9 @@ function M.report(prog, src, index, res, typeinfo, tt, files, main)
         out[#out + 1] = ''
         out[#out + 1] = '  stdlib unchanged'
         out[#out + 1] = '    nothing outside verification replaces a library function'
+        if next(typeinfo.methods) ~= nil then
+            out[#out + 1] = '    or the string metatable'
+        end
     end
     if next(tables) ~= nil then
         out[#out + 1] = ''
@@ -314,7 +318,7 @@ function M.report(prog, src, index, res, typeinfo, tt, files, main)
         out[#out + 1] = '    an array that exec code holds has at most 2^53 - 1 elements'
     end
     if joined then
-        out[#out + 1] = '    a string that exec code joins has at most 2^53 - 1 bytes'
+        out[#out + 1] = '    a string that exec code joins has at most 2^31 - 257 bytes'
     end
     return out
 end

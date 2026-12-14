@@ -128,7 +128,7 @@ local PHRASES = {
     ['marked-meta'] = 'a `---@meta` file holds only specs, so nothing in it can be marked',
     ['spec-meta'] = "`--[[@spec` blocks in a `---@meta` file aren't supported",
     ['ghost-meta'] = "ghost code can't be in a `---@meta` file, which is never verified",
-    ['repeated-declaration'] = 'this function is already declared in a `---@meta` file of the run',
+    ['repeated-declaration'] = 'this function is already declared with as many parameters in a `---@meta` file of the run',
     ['library-name'] = "a host function can't have the name of a Lua global or of a library function",
     -- node kinds
     Index = 'indexing',
@@ -145,6 +145,7 @@ local PHRASES = {
     ['repeated-target'] = 'assigning a local, field or element twice in one assignment',
     ['call'] = 'a call of anything but `assert`, `error`, a `local function` by its name, or a function that a `---@meta` file declares',
     ['call-args'] = "a call whose arguments and the callee's parameters differ in number",
+    ['method-call'] = 'a method call `x:f(…)` on anything but a string',
     ['call-in-contract'] = 'a call of anything but a spec function in a contract or a loop annotation',
     ['unmarked-callee'] = 'a call to a function that is neither `---@clavius` nor `---@unsafe`',
     ['reassigned-function'] = 'a call to a function that is assigned somewhere in the file',

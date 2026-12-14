@@ -91,7 +91,6 @@ describe('resolve', function()
             assert(x, 'a', 'b') --! E-unsupported-feature
             assert(x, y) --! E-unsupported-feature
             error(x) --! E-unsupported-feature
-            x:m() --! E-unsupported-feature
             local local_assert = 1
             local_assert(x) --! E-unsupported-feature
             ---@clavius end
@@ -1081,6 +1080,49 @@ describe('resolve', function()
             end
         end
         assert.are.same({ 'implies$1 nil' }, found)
+    end)
+
+    it('resolves a library call to the declaration that takes as many arguments, and a method call to none', function()
+        local text = [=[
+            ---@clavius begin
+            ---@param s string
+            ---@post s:len() == 1 --! E-unsupported-feature
+            local function f(s)
+                local a = host.f(1)
+                local b = host.f(1, 2)
+                local c = host.f() --! E-unsupported-feature
+                host.v() --! E-unsupported-feature
+                local d = s:sub(1)
+                local e = s:sub(print) --! E-unsupported-call
+            end
+            ---@clavius end
+        ]=]
+        local meta = [=[
+            ---@meta host
+
+            ---@extern
+            ---@param n integer
+            ---@return integer
+            function host.f(n) end
+
+            ---@extern
+            ---@param n integer
+            ---@param m integer
+            ---@return integer
+            function host.f(n, m) end
+
+            ---@extern
+            function host.v(...) end
+        ]=]
+        local c = markers.expect_diags('resolve', text, meta)
+        local found = {}
+        for id, fn in pairs(assert(c.res).library) do
+            local span = c.src.spans[id]
+            local params = #(c.src.nodes[fn] --[[@as SrcFunction]]).params
+            found[#found + 1] = ('%s %d'):format(c.files[1].text:sub(span.start, span.finish), params)
+        end
+        table.sort(found)
+        assert.are.same({ 'host.f(1) 1', 'host.f(1, 2) 2' }, found)
     end)
 
     it('resolves the `Str` functions as prelude functions, which spec code calls with their arguments', function()
