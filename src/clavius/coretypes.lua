@@ -32,7 +32,7 @@
 --   (FunDecl Seq$int53$wf [(VarDecl v Seq$int)] bool)
 --   (Axiom (Forall [(VarDecl v Seq$int)] [(Trigger [(App Seq$int53$wf [(Var v)])])]
 --     (BinOp == (App Seq$int53$wf [(Var v)])
---       (BinOp and (BinOp <= (App Seq$int.len [(Var v)]) (Int 9007199254740991))
+--       (BinOp and (BinOp <= (App Seq$int.len [(Var v)]) (Int 201326592))
 --         (forall k in 1..len(v) (int53 (App Seq$int.at [(Var v) (Var k)])))))))
 --   (FunDecl Seq$int53$gwf [(VarDecl v Seq$int)] bool)
 --   (Axiom (Forall [(VarDecl v Seq$int)] [(Trigger [(App Seq$int53$gwf [(Var v)])])]

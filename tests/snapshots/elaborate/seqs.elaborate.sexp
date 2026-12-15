@@ -377,7 +377,7 @@
     (BinOp ==
       (App Seq$int53$wf [(Var v)])
       (BinOp and
-        (BinOp <= (App Seq$int.len [(Var v)]) (Int 9007199254740991))
+        (BinOp <= (App Seq$int.len [(Var v)]) (Int 201326592))
         (Forall
           [(VarDecl k int)]
           [(Trigger [(App Seq$int.at [(Var v) (Var k)])])]
@@ -425,7 +425,7 @@
     (BinOp ==
       (App Seq$Nat$wf [(Var v)])
       (BinOp and
-        (BinOp <= (App Seq$int.len [(Var v)]) (Int 9007199254740991))
+        (BinOp <= (App Seq$int.len [(Var v)]) (Int 201326592))
         (Forall
           [(VarDecl k int)]
           [(Trigger [(App Seq$int.at [(Var v) (Var k)])])]
@@ -452,7 +452,7 @@
     [(Trigger [(App Seq$boolean$wf [(Var v)])])]
     (BinOp ==
       (App Seq$boolean$wf [(Var v)])
-      (BinOp <= (App Seq$bool.len [(Var v)]) (Int 9007199254740991)))))
+      (BinOp <= (App Seq$bool.len [(Var v)]) (Int 201326592)))))
 
 (Unit step$1 linear
   [(VarDecl t$2 Seq$int) (VarDecl i$3 int) (VarDecl $t1 Seq$int)]
@@ -489,7 +489,7 @@
       (Assume 4
         (BinOp <=
           (App Seq$int.len [(App Seq$int.push [(Var t$2) (App Seq$int.at [(Var t$2) (Int 1)])])])
-          (Int 9007199254740991)))
+          (Int 201326592)))
       (Assign t$2 (App Seq$int.push [(Var t$2) (App Seq$int.at [(Var t$2) (Int 1)])]))
       (Check 6
         (BinOp and

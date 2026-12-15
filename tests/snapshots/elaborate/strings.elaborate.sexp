@@ -437,7 +437,7 @@
     (BinOp ==
       (App Seq$string$wf [(Var v)])
       (BinOp and
-        (BinOp <= (App Seq$Seq$int.len [(Var v)]) (Int 9007199254740991))
+        (BinOp <= (App Seq$Seq$int.len [(Var v)]) (Int 201326592))
         (Forall
           [(VarDecl k int)]
           [(Trigger [(App Seq$Seq$int.at [(Var v) (Var k)])])]
@@ -467,7 +467,7 @@
     (BinOp ==
       (App Seq$uint8$wf [(Var v)])
       (BinOp and
-        (BinOp <= (App Seq$int.len [(Var v)]) (Int 9007199254740991))
+        (BinOp <= (App Seq$int.len [(Var v)]) (Int 201326592))
         (Forall
           [(VarDecl k int)]
           [(Trigger [(App Seq$int.at [(Var v) (Var k)])])]

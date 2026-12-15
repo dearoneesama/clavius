@@ -14,4 +14,4 @@ Trust report: returned.lua
     indices in `1..#t`
 
   length bound
-    an array that exec code holds has at most 2^53 - 1 elements
+    an array that exec code holds has at most 2^27 + 2^26 elements

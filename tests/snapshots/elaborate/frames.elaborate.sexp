@@ -301,7 +301,7 @@
     (BinOp ==
       (App Seq$elaborate.frames.P$wf [(Var v)])
       (BinOp and
-        (BinOp <= (App Seq$elaborate.frames.P$.len [(Var v)]) (Int 9007199254740991))
+        (BinOp <= (App Seq$elaborate.frames.P$.len [(Var v)]) (Int 201326592))
         (Forall
           [(VarDecl k int)]
           [(Trigger [(App Seq$elaborate.frames.P$.at [(Var v) (Var k)])])]
@@ -623,7 +623,7 @@
                         [(Var ps$2)
                          (App elaborate.frames.P$mk
                            [(Var i$4) (App elaborate.frames.Q$mk [(Bool false) (Int 0)])])])])
-                   (Int 9007199254740991)))
+                   (Int 201326592)))
                (Assign ps$2
                  (App Seq$elaborate.frames.P$.push
                    [(Var ps$2)

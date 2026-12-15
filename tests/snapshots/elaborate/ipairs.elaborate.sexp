@@ -740,7 +740,7 @@
     (BinOp ==
       (App Seq$int53$wf [(Var v)])
       (BinOp and
-        (BinOp <= (App Seq$int.len [(Var v)]) (Int 9007199254740991))
+        (BinOp <= (App Seq$int.len [(Var v)]) (Int 201326592))
         (Forall
           [(VarDecl k int)]
           [(Trigger [(App Seq$int.at [(Var v) (Var k)])])]
@@ -782,7 +782,7 @@
     (BinOp ==
       (App Seq$elaborate.ipairs.P$wf [(Var v)])
       (BinOp and
-        (BinOp <= (App Seq$elaborate.ipairs.P$.len [(Var v)]) (Int 9007199254740991))
+        (BinOp <= (App Seq$elaborate.ipairs.P$.len [(Var v)]) (Int 201326592))
         (Forall
           [(VarDecl k int)]
           [(Trigger [(App Seq$elaborate.ipairs.P$.at [(Var v) (Var k)])])]
@@ -814,7 +814,7 @@
     (BinOp ==
       (App Seq$Seq$elaborate.ipairs.P$wf [(Var v)])
       (BinOp and
-        (BinOp <= (App Seq$Seq$elaborate.ipairs.P$.len [(Var v)]) (Int 9007199254740991))
+        (BinOp <= (App Seq$Seq$elaborate.ipairs.P$.len [(Var v)]) (Int 201326592))
         (Forall
           [(VarDecl k int)]
           [(Trigger [(App Seq$Seq$elaborate.ipairs.P$.at [(Var v) (Var k)])])]

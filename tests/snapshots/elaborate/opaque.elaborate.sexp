@@ -255,7 +255,7 @@
     [(Trigger [(App Seq$thread$wf [(Var v)])])]
     (BinOp ==
       (App Seq$thread$wf [(Var v)])
-      (BinOp <= (App Seq$thread$opaque.len [(Var v)]) (Int 9007199254740991)))))
+      (BinOp <= (App Seq$thread$opaque.len [(Var v)]) (Int 201326592)))))
 (FunDecl float64$wf [(VarDecl v float64$)] bool)
 (Axiom
   (Forall

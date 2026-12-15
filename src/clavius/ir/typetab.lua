@@ -68,11 +68,11 @@ M.UINT8 = 6
 M.INT53_MAX = '9007199254740992'
 M.INT53_MAX_HEX = '20000000000000'
 
---- The largest length of a Seq that exec code holds
-M.SEQ_LEN_MAX = '9007199254740991'
+--- The largest length of a Seq that exec code holds.
+M.SEQ_LEN_MAX = '201326592' -- 2^27 + 2^26 or LJ_MAX_ASIZE - 1 + 2^LJ_MAX_HBITS
 
 --- The largest length of a string that exec code holds.
-M.STRING_LEN_MAX = '2147483391' -- LJ_MAX_STR - 1
+M.STRING_LEN_MAX = '2147483391' -- 2^31 - 257 or LJ_MAX_STR - 1
 
 --- The largest `uint8`.
 M.UINT8_MAX = '255'

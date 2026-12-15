@@ -12,8 +12,7 @@ end
 ---@param t integer[]
 ---@mut t
 local function write_past_end(t)
-    -- `#t + 2` may also pass 2^53, since the length's bound is 2^53 - 1
-    t[#t + 2] = 0 --! index range
+    t[#t + 2] = 0 --! index
 end
 
 ---@param t integer[]

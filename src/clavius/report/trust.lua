@@ -44,7 +44,7 @@
 --       indices in `1..#t`
 --
 --     length bound
---       an array that exec code holds has at most 2^53 - 1 elements
+--       an array that exec code holds has at most 2^27 + 2^26 elements
 --       a string that exec code joins has at most 2^31 - 257 bytes
 -- means:
 --
@@ -315,7 +315,7 @@ function M.report(prog, src, index, res, typeinfo, tt, files, main)
         out[#out + 1] = '  length bound'
     end
     if crossing or grown then
-        out[#out + 1] = '    an array that exec code holds has at most 2^53 - 1 elements'
+        out[#out + 1] = '    an array that exec code holds has at most 2^27 + 2^26 elements'
     end
     if joined then
         out[#out + 1] = '    a string that exec code joins has at most 2^31 - 257 bytes'
