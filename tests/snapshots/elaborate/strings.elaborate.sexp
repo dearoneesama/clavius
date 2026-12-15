@@ -381,6 +381,33 @@
         (BinOp ==
           (App Seq$Seq$int.count [(Var a) (Var x)])
           (App Seq$Seq$int.count [(Var b) (Var x)]))))))
+(FunDecl Seq$Seq$int.join [(VarDecl x1 Seq$Seq$int) (VarDecl x2 Seq$int)] Seq$int)
+(Axiom
+  (Forall
+    [(VarDecl s Seq$Seq$int) (VarDecl sep Seq$int)]
+    [(Trigger [(App Seq$Seq$int.join [(Var s) (Var sep)])])]
+    (BinOp =>
+      (BinOp == (App Seq$Seq$int.len [(Var s)]) (Int 0))
+      (BinOp == (App Seq$Seq$int.join [(Var s) (Var sep)]) (App Seq$int.empty [])))))
+(Axiom
+  (Forall
+    [(VarDecl s Seq$Seq$int) (VarDecl sep Seq$int)]
+    [(Trigger [(App Seq$Seq$int.join [(Var s) (Var sep)])])]
+    (BinOp =>
+      (BinOp == (App Seq$Seq$int.len [(Var s)]) (Int 1))
+      (BinOp ==
+        (App Seq$Seq$int.join [(Var s) (Var sep)])
+        (App Seq$Seq$int.at [(Var s) (Int 1)])))))
+(Axiom
+  (Forall
+    [(VarDecl s Seq$Seq$int) (VarDecl x Seq$int) (VarDecl sep Seq$int)]
+    [(Trigger [(App Seq$Seq$int.join [(App Seq$Seq$int.push [(Var s) (Var x)]) (Var sep)])])]
+    (BinOp =>
+      (BinOp <= (Int 1) (App Seq$Seq$int.len [(Var s)]))
+      (BinOp ==
+        (App Seq$Seq$int.join [(App Seq$Seq$int.push [(Var s) (Var x)]) (Var sep)])
+        (App Seq$int.concat
+          [(App Seq$int.concat [(App Seq$Seq$int.join [(Var s) (Var sep)]) (Var sep)]) (Var x)])))))
 (FunDecl string$wf [(VarDecl v Seq$int)] bool)
 (Axiom
   (Forall

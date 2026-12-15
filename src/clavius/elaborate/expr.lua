@@ -456,6 +456,85 @@ function M.call(b, id, out)
     return value
 end
 
+--- Returns a fresh string: arbitrary but for an exec string's type fact, which the library function
+--- that gives it promises.
+--- @param b Builder
+--- @param out NodeId[]
+--- @param id NodeId
+--- @mut b, out
+--- @return NodeId term
+local function fresh_string(b, out, id)
+    local t = builder.temp(b, coretypes.sort(b.tt, typetab.STRING), id)
+    builder.emit(b, out, { tag = 'Havoc', target = t }, id)
+    local value = builder.add(b, { tag = 'Var', name = t }, id)
+    builder.assume(b, out, 'stdlib', assert(builder.type_fact(b, typetab.STRING, value, id, true)), id)
+    return value
+end
+
+--- Lowers `table.concat(t, sep, i, j)`, whose arguments' terms are `args`, on the Seq `t` of type `ty`:
+--- - on strings -> `i <= j and Str.join(Seq.sub(t, i, j), sep) or ''`, with `j` being `#t` when left out,
+---   and `Str.join(t, sep)` with no range, `sep` being `''` when left out
+--- - on integers -> a fresh string
+---
+--- A given `i` and `j` are checked to be within ±2^31, and a range that isn't empty to be in `t`.
+--- @param b Builder
+--- @param id NodeId
+--- @param ty TypeId
+--- @param args NodeId[]
+--- @param out NodeId[]
+--- @mut b, out
+--- @return NodeId term
+local function concat(b, id, ty, args, out)
+    --- @param fn string
+    --- @param fn_args NodeId[]
+    --- @return NodeId
+    local function seq_fn(fn, fn_args)
+        return builder.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, ty, fn), args = fn_args }, id)
+    end
+
+    --- @param op '<=' | 'and' | '=>'
+    --- @param lhs NodeId
+    --- @param rhs NodeId
+    --- @return NodeId
+    local function bin(op, lhs, rhs)
+        return builder.add(b, { tag = 'BinOp', op = op, lhs = lhs, rhs = rhs }, id)
+    end
+
+    local empty = builder.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, typetab.STRING, 'empty'), args = {} }, id)
+    local t = args[1]
+    local sep = args[2] or empty
+    local i = args[3] or builder.add(b, { tag = 'Int', text = '1' }, id)
+    local j = args[4] or seq_fn('len', { t })
+    -- an empty range joins nothing, but its bounds are read as 32-bit integers
+    local some = bin('<=', i, j)
+    local inside = bin('and', bin('<=', builder.add(b, { tag = 'Int', text = '1' }, id), i), bin('<=', j, seq_fn('len', { t })))
+    local check = bin('=>', some, inside)
+    for k = 3, 4 do
+        if args[k] ~= nil then
+            local lo = bin('<=', builder.add(b, { tag = 'Int', text = typetab.INT32_MIN }, id), args[k])
+            local hi = bin('<=', args[k], builder.add(b, { tag = 'Int', text = typetab.INT32_MAX }, id))
+            check = bin('and', bin('and', lo, hi), check)
+        end
+    end
+    builder.check(b, out, 'index', check, id)
+
+    if typetab.elem(b.tt, ty) ~= typetab.STRING then
+        -- an integer prints as Lua writes it
+        return fresh_string(b, out, id)
+    end
+
+    builder.assume(b, out, 'stdlib', builder.add(b, { tag = 'Bool', value = true }, id), id)
+    -- the whole Seq, which `join` gives `''` when it is empty, or a range
+    local result = seq_fn('join', { t, sep })
+    if args[3] ~= nil then
+        local joined = seq_fn('join', { seq_fn('sub', { t, i, j }), sep })
+        result = builder.add(b, { tag = 'Ite', cond = some, if_true = joined, if_false = empty }, id)
+    end
+    -- an exec string is within the platform's bound, which a longer one would leave by raising
+    builder.assume_bound(b, out, typetab.STRING, result, id)
+    return result
+end
+
 --- Lowers a call of a built-in `table` function on a Seq `t`, as the specs written out in the shipped
 --- `---@meta` file of `table` say:
 --- - `table.insert(t, v)` -> `t = Seq.push(t, v)`
@@ -463,10 +542,10 @@ end
 --- - `table.remove(t)` -> `t[#t]`, then `t = Seq.sub(t, 1, #t - 1)`
 --- - `table.remove(t, pos)` -> `t[pos]`, then `t = Seq.concat(Seq.sub(t, 1, pos - 1), Seq.sub(t, pos + 1, #t))`
 --- - `table.maxn(t)` -> `#t`
+--- - `table.concat(t, sep, i, j)` -> a string, as `concat` lowers it
 ---
 --- A position is checked to be in `t`, or one past its end for an insert, and `table.remove(t)` checks
---- that `t` has an element. A Seq that grows gets the platform's length bound. Returns the value's term,
---- nil for `table.insert`.
+--- that `t` has an element. A Seq that grows gets the platform's length bound. Returns the value's term, nil for `table.insert`.
 --- @param b Builder
 --- @param id NodeId
 --- @param out NodeId[]
@@ -503,6 +582,8 @@ function M.table_call(b, id, out)
     local len = seq('len', { t })
     if name == 'table.maxn' then
         return len
+    elseif name == 'table.concat' then
+        return concat(b, id, ty, args, out)
     end
     -- `table.insert(t, pos, v)` and `table.remove(t, pos)` take a position second
     local pos = nil
@@ -773,22 +854,24 @@ local function seq_function(b, id, out)
     return builder.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, ty, SEQ_FNS[name]), args = args }, id)
 end
 
--- the core function of each of the prelude's `Str` functions but `Str.bytes`
+-- the core function of each of the prelude's `Str` functions but `Str.bytes` and `Str.join`
 local STRING_FNS = {
     ['Str.len'] = 'len',
     ['Str.byte'] = 'at',
     ['Str.sub'] = 'sub',
 }
 
---- Lowers a call of a `Str` function of the prelude to the Seq function of the string sort. A string's
---- elements are its bytes, so `Str.bytes(s)` is `s` itself.
+--- Lowers a call of a `Str` function of the prelude:
+--- - `Str.len`, `Str.byte` and `Str.sub` -> the string sort's `len`, `at` and `sub`
+--- - `Str.bytes(s)` -> `s` itself, whose elements are its bytes
+--- - `Str.join(t, sep)` -> the `join` of the sort of `t`
 --- @param b Builder
 --- @param id NodeId
 --- @param out NodeId[]
 --- @mut b, out
 --- @decrease id
 --- @return NodeId term
-local function string_function(b, id, out)
+local function str_function(b, id, out)
     local n = b.src.nodes[id] --[[@as SrcCall]]
     local name = b.res.prelude[id]
     local args = {}
@@ -797,23 +880,10 @@ local function string_function(b, id, out)
     end
     if name == 'Str.bytes' then
         return args[1]
+    elseif name == 'Str.join' then
+        return builder.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, b.typeinfo.types[n.args[1]], 'join'), args = args }, id)
     end
     return builder.add(b, { tag = 'App', fn = coretypes.seq_fn(b.tt, typetab.STRING, STRING_FNS[name]), args = args }, id)
-end
-
---- Returns a fresh string: arbitrary but for an exec string's type fact, which the library function
---- that gives it promises.
---- @param b Builder
---- @param out NodeId[]
---- @param id NodeId
---- @mut b, out
---- @return NodeId term
-local function fresh_string(b, out, id)
-    local t = builder.temp(b, coretypes.sort(b.tt, typetab.STRING), id)
-    builder.emit(b, out, { tag = 'Havoc', target = t }, id)
-    local value = builder.add(b, { tag = 'Var', name = t }, id)
-    builder.assume(b, out, 'stdlib', assert(builder.type_fact(b, typetab.STRING, value, id, true)), id)
-    return value
 end
 
 --- Lowers a call of a built-in function on strings:
@@ -911,7 +981,7 @@ function M.lower(b, id, out)
     elseif n.tag == 'Call' and support.SEQ_FUNCTIONS[b.res.prelude[id]] then
         return seq_function(b, id, out)
     elseif n.tag == 'Call' and support.STRING_FUNCTIONS[b.res.prelude[id]] then
-        return string_function(b, id, out)
+        return str_function(b, id, out)
     elseif n.tag == 'Call' and b.res.prelude[id] ~= nil then
         return M.quantifier(b, id)
     elseif n.tag == 'Call' and b.res.table_calls[id] ~= nil then

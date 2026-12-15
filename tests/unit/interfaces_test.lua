@@ -34,7 +34,7 @@ describe('interfaces', function()
         local c = driver.run_until('interfaces', 'local x = 1', 1, nil, nil, true)
         assert.are.same({}, c.diags)
         local iface = assert(c.iface)
-        local builtins = { 'table.insert', 'table.remove', 'table.maxn', 'string.char', 'string.format', 'tostring', 'print' }
+        local builtins = { 'table.insert', 'table.remove', 'table.maxn', 'table.concat', 'string.char', 'string.format', 'tostring', 'print' }
         local want = {}
         for _, name in ipairs(builtins) do
             want[name] = true

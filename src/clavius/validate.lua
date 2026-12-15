@@ -230,6 +230,9 @@ local function needed(source, id)
         end
     elseif n.tag == 'Call' and op ~= nil and op.op == 'table.maxn' then -- luacheck: ignore 542
         -- the length, which checks nothing
+    elseif n.tag == 'Call' and op ~= nil and op.op == 'table.concat' then
+        -- the range, when it isn't empty
+        keys[1] = { kind = 'index' }
     elseif n.tag == 'Call' and op ~= nil and op.op == 'string.char' then
         -- each argument is a byte, checked where it is
         local call = n --[[@as SrcCall]]

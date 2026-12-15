@@ -369,6 +369,7 @@ describe('validate', function()
             local a = table.remove(t) -- 2 (index): an element to remove
             local b = table.remove(t, 1) -- 3 (index): the position
             local n = table.maxn(t) -- none
+            local s = table.concat(t, '', 2) -- 4 (index): the range, when it isn't empty
         end
     ]=]
 
@@ -378,7 +379,8 @@ describe('validate', function()
             { 'E-internal-coverage', 'Call', 'index', 'table.insert(t, 2, 1)' },
             { 'E-internal-coverage', 'Call', 'index', 'table.remove(t)' },
             { 'E-internal-coverage', 'Call', 'index', 'table.remove(t, 1)' },
-        }, coverage(TABLES, { [1] = true, [2] = true, [3] = true }, nil))
+            { 'E-internal-coverage', 'Call', 'index', "table.concat(t, '', 2)" },
+        }, coverage(TABLES, { [1] = true, [2] = true, [3] = true, [4] = true }, nil))
     end)
 
     -- the obligations of the built-in functions on strings that elaborate emits, by id

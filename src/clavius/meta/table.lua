@@ -82,3 +82,62 @@ function table.remove(list, pos) end
 ---@nodiscard
 ---@post result == #list
 function table.maxn(list) end
+
+---
+---Given a list where all elements are strings or integers, returns the string
+---`list[1]..list[2] ··· list[#list]`.
+---
+---[View documents](https://www.lua.org/manual/5.1/manual.html#pdf-table.concat)
+---
+---@param list string[]
+---@return string
+---@nodiscard
+---@post result == Str.join(list, '')
+function table.concat(list) end
+
+---
+---Given a list where all elements are strings or integers, returns the string
+---`list[1]..sep..list[2] ··· sep..list[#list]`.
+---
+---[View documents](https://www.lua.org/manual/5.1/manual.html#pdf-table.concat)
+---
+---@param list string[]
+---@param sep string
+---@return string
+---@nodiscard
+---@post result == Str.join(list, sep)
+function table.concat(list, sep) end
+
+---
+---Given a list where all elements are strings or integers, returns the string
+---`list[i]..sep..list[i+1] ··· sep..list[#list]`.
+---
+---[View documents](https://www.lua.org/manual/5.1/manual.html#pdf-table.concat)
+---
+---@param list string[]
+---@param sep string
+---@param i integer
+---@return string
+---@nodiscard
+---@pre -2147483648 <= i and i <= 2147483647
+---@pre implies(i <= #list, 1 <= i)
+---@post (i <= #list and result == Str.join(Seq.sub(list, i, #list), sep)) or (i > #list and #result == 0)
+function table.concat(list, sep, i) end
+
+---
+---Given a list where all elements are strings or integers, returns the string
+---`list[i]..sep..list[i+1] ··· sep..list[j]`.
+---
+---[View documents](https://www.lua.org/manual/5.1/manual.html#pdf-table.concat)
+---
+---@param list string[]
+---@param sep string
+---@param i integer
+---@param j integer
+---@return string
+---@nodiscard
+---@pre -2147483648 <= i and i <= 2147483647
+---@pre -2147483648 <= j and j <= 2147483647
+---@pre implies(i <= j, 1 <= i and j <= #list)
+---@post (i <= j and result == Str.join(Seq.sub(list, i, j), sep)) or (i > j and #result == 0)
+function table.concat(list, sep, i, j) end

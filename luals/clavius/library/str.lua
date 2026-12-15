@@ -28,4 +28,10 @@ function Str.sub(s, i, j) end
 ---@param s string
 ---@return uint8[]
 function Str.bytes(s) end
+
+--- Returns the strings of `t` with `sep` between each two.
+---@param t string[]
+---@param sep string
+---@return string
+function Str.join(t, sep) end
 ]]

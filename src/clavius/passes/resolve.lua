@@ -36,7 +36,7 @@ local support = require 'clavius.ir.support'
 --- @alias SeqFunctionName 'Seq.push' | 'Seq.update' | 'Seq.sub' | 'Seq.concat' | 'Seq.count' | 'Seq.perm' | 'Seq.drop_last' | 'Seq.last'
 
 --- A function of the prelude's `Str` namespace.
---- @alias StringFunctionName 'Str.len' | 'Str.byte' | 'Str.sub' | 'Str.bytes'
+--- @alias StringFunctionName 'Str.len' | 'Str.byte' | 'Str.sub' | 'Str.bytes' | 'Str.join'
 
 --- What a function is: a spec function, a lemma, or an exec function.
 --- @alias FunctionKind 'spec' | 'lemma' | 'exec'

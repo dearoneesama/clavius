@@ -107,6 +107,7 @@ M.TABLE_FUNCTIONS = {
     ['table.insert'] = { min = 2, max = 3 },
     ['table.remove'] = { min = 1, max = 2 },
     ['table.maxn'] = { min = 1, max = 1 },
+    ['table.concat'] = { min = 1, max = 4 },
 }
 
 --- The library table whose functions a string's methods are: `s:sub(i)` is `string.sub(s, i)`.
@@ -165,6 +166,7 @@ M.PRELUDE = {
     ['Str.byte'] = true,
     ['Str.sub'] = true,
     ['Str.bytes'] = true,
+    ['Str.join'] = true,
 }
 
 --- The prelude's functions on Seqs, by the number of arguments each takes.
@@ -187,6 +189,7 @@ M.STRING_FUNCTIONS = {
     ['Str.byte'] = 2,
     ['Str.sub'] = 3,
     ['Str.bytes'] = 1,
+    ['Str.join'] = 2,
 }
 
 --- The prelude functions that bind their function's parameters as bound variables, so each call has a

@@ -77,6 +77,10 @@ M.STRING_LEN_MAX = '2147483391' -- 2^31 - 257 or LJ_MAX_STR - 1
 --- The largest `uint8`.
 M.UINT8_MAX = '255'
 
+--- The smallest and largest 32-bit integers.
+M.INT32_MIN = '-2147483648'
+M.INT32_MAX = '2147483647'
+
 --- The integer types.
 --- @type table<TypeId, boolean>
 M.INTEGERS = { [M.INT53] = true, [M.INT] = true, [M.NAT] = true, [M.UINT8] = true }

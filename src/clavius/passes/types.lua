@@ -24,9 +24,9 @@ local typetab = require 'clavius.ir.typetab'
 --- - `str.concat`: `a .. b` on strings;
 --- - `str.fresh`: `a .. b` with an integer operand, which gives a string with no content spec;
 --- - `string.char`, `string.format`, `tostring` and `print`: those functions, built in;
---- - `table.insert`, `table.remove` and `table.maxn`: those functions on a Seq.
+--- - `table.insert`, `table.remove`, `table.maxn` and `table.concat`: those functions on a Seq.
 --- @class ResolvedOp
---- @field op 'call' | 'int.floordiv' | 'int.mod' | 'seq.len' | 'seq.at' | 'str.concat' | 'str.fresh' | 'string.char' | 'string.format' | 'tostring' | 'print' | 'table.insert' | 'table.remove' | 'table.maxn'
+--- @field op 'call' | 'int.floordiv' | 'int.mod' | 'seq.len' | 'seq.at' | 'str.concat' | 'str.fresh' | 'string.char' | 'string.format' | 'tostring' | 'print' | 'table.insert' | 'table.remove' | 'table.maxn' | 'table.concat'
 --- @field callee NodeId|nil for a call, the Function node it calls
 --- @field trusted boolean for a call, whether the callee is `---@unsafe` or in a `---@meta` file
 
@@ -769,11 +769,14 @@ local function infer(st, id, inf)
         end
         return (name == 'Seq.count' and 'int') or (name == 'Seq.perm' and 'boolean') or nil
     elseif n.tag == 'Call' and support.STRING_FUNCTIONS[st.res.prelude[id]] then
-        -- every argument after the string is an index
+        -- every argument after the string is an index, but `Str.join`'s separator
         local name = st.res.prelude[id]
         infer(st, n.args[1], inf)
         for i = 2, #n.args do
-            need(inf, infer(st, n.args[i], inf), 'int')
+            local t = infer(st, n.args[i], inf)
+            if name ~= 'Str.join' then
+                need(inf, t, 'int')
+            end
         end
         return (name == 'Str.len' or name == 'Str.byte') and 'int' or nil
     elseif n.tag == 'Call' and st.res.prelude[id] ~= nil then
@@ -1025,8 +1028,10 @@ end
 --- - `Str.byte(s, i)` -> `uint8`
 --- - `Str.sub(s, i, j)` -> `string`
 --- - `Str.bytes(s)` -> `uint8[]`
+--- - `Str.join(t, sep)` -> `string`
 ---
---- The first argument is a string, and the others are integers.
+--- The first argument is a string, and the others are integers, but `Str.join` takes an array of
+--- strings and a string.
 --- @param st TypesState
 --- @param id NodeId
 --- @mut st
@@ -1035,15 +1040,25 @@ end
 local function string_function(st, id)
     local n = st.src.nodes[id] --[[@as SrcCall]]
     local name = st.res.prelude[id]
-    local s = expression(st, n.args[1])
-    local ok = s == typetab.STRING
+    local join = name == 'Str.join'
+    local want = join and typetab.seq(st.tt, typetab.STRING, id) or typetab.STRING
+    local s = expression(st, n.args[1], want)
+    local ok = s == want
     if s ~= nil and typetab.is_opaque(st.tt, s) then
         opaque_use(st, n.args[1], s)
     elseif s ~= nil and not ok then
-        report(st, 'E-type-mismatch', n.args[1], { 'string', typetab.text(st.tt, s) })
+        mismatch(st, n.args[1], want, s)
     end
     for i = 2, #n.args do
-        ok = want_int(st, n.args[i], expression(st, n.args[i])) and ok
+        local ty = expression(st, n.args[i])
+        if not join then
+            ok = want_int(st, n.args[i], ty) and ok
+        elseif ty ~= nil and ty ~= typetab.STRING then
+            mismatch(st, n.args[i], typetab.STRING, ty)
+            ok = false
+        else
+            ok = ok and ty ~= nil
+        end
     end
     if not ok then
         return nil
@@ -1054,6 +1069,7 @@ local function string_function(st, id)
     elseif name == 'Str.bytes' then
         return typetab.seq(st.tt, typetab.UINT8, id)
     end
+    -- `Str.sub` and `Str.join`
     return typetab.STRING
 end
 
@@ -1167,8 +1183,10 @@ end
 --- - `table.insert(t[, pos], v)` -> nil, as it gives no value
 --- - `table.remove(t[, pos])` -> the element type
 --- - `table.maxn(t)` -> `int53`
+--- - `table.concat(t[, sep[, i[, j]]])` -> `string`
 ---
---- `t` should be a Seq, `pos` an integer, and `v` of the element type.
+--- `t` should be a Seq, `pos` an integer, and `v` of the element type. `table.concat` takes an array of
+--- strings or integers, a string `sep`, and integers `i` and `j`.
 --- @param st TypesState
 --- @param id NodeId
 --- @mut st
@@ -1191,9 +1209,27 @@ local function table_call(st, id)
     if positioned then
         ok = want_int(st, n.args[2], expression(st, n.args[2])) and ok
     end
+    local elem = s and typetab.elem(st.tt, s)
+    if name == 'table.concat' and elem ~= nil and elem ~= typetab.STRING and elem ~= typetab.INT53 then
+        report(st, 'E-type-mismatch', n.args[1], { 'an array of strings or integers', typetab.text(st.tt, assert(s)) })
+        ok = false
+    end
+    if name == 'table.concat' then
+        -- the separator, then the range
+        for i = 2, #n.args do
+            local ty = expression(st, n.args[i])
+            if i > 2 then
+                ok = want_int(st, n.args[i], ty) and ok
+            elseif ty ~= nil and ty ~= typetab.STRING then
+                mismatch(st, n.args[i], typetab.STRING, ty)
+                ok = false
+            else
+                ok = ok and ty ~= nil
+            end
+        end
+    end
     if name == 'table.insert' then
         local v = n.args[#n.args]
-        local elem = s and typetab.elem(st.tt, s)
         local ty = expression(st, v, elem)
         if ty ~= nil and elem ~= nil and not fits(elem, ty) then
             mismatch(st, v, elem, ty)
@@ -1204,7 +1240,7 @@ local function table_call(st, id)
         return nil
     end
     st.out.ops[id] = {
-        op = name --[[@as 'table.insert'|'table.remove'|'table.maxn']],
+        op = name --[[@as 'table.insert'|'table.remove'|'table.maxn'|'table.concat']],
         callee = nil,
         trusted = false,
     }
@@ -1212,6 +1248,8 @@ local function table_call(st, id)
         return typetab.elem(st.tt, assert(s))
     elseif name == 'table.maxn' then
         return typetab.INT53
+    elseif name == 'table.concat' then
+        return typetab.STRING
     end
     return nil
 end

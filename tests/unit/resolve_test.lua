@@ -1166,6 +1166,7 @@ describe('resolve', function()
             ---@post Str.byte(s) == 1 --! E-prelude-form
             ---@post Str.sub(s, 1) == s --! E-prelude-form
             ---@post Str.bytes(s, 1) == {} --! E-prelude-form
+            ---@post Str.join({}) == s --! E-prelude-form
             local function f(s)
                 local n = Str.len(s) --! E-mode
                 local t = s .. s

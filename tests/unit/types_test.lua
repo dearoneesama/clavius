@@ -1864,4 +1864,52 @@ describe('types', function()
         table.sort(found)
         assert.are.same({ "'n' nil", '0 int53', '0 int53', '0 int53', '1 int53', '2 nil', 'true boolean', 'true boolean' }, found)
     end)
+
+    it('types `table.concat` over an array of strings or integers, a string separator and an integer range', function()
+        local c = markers.expect_diags(
+            'types',
+            [=[
+            ---@clavius begin
+            ---@param t string[]
+            ---@param u integer[]
+            ---@param v boolean[]
+            ---@param n integer
+            local function f(t, u, v, n)
+                local a = table.concat(t)
+                local b = table.concat(u, ', ', 1, n)
+                local d = table.concat(v) --! E-type-mismatch
+                local e = table.concat(t, n) --! E-type-mismatch
+                local g = table.concat(t, '', true) --! E-type-mismatch
+            end
+            ---@clavius end
+            ]=],
+            nil,
+            true
+        )
+        local found = {}
+        for id, n in ipairs(c.src.nodes) do
+            if n.tag == 'Binder' and n.name:match '^[ab]$' then
+                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+            end
+        end
+        assert.are.same({ 'a string', 'b string' }, found)
+    end)
+
+    it('types `Str.join` over an array of strings and a string, and infers no bound variable from them', function()
+        markers.expect_diags(
+            'types',
+            [=[
+            ---@clavius begin
+            ---@param t string[]
+            ---@param u integer[]
+            ---@param s string
+            ---@pre Str.join(t, s) == s
+            ---@pre Str.join(u, s) == s --! E-type-mismatch
+            ---@pre Str.join(t, 1) == s --! E-type-mismatch
+            ---@pre forall(function(x) return Str.join(t, x) == s end) --! E-unsupported-type
+            local function f(t, u, s) end
+            ---@clavius end
+            ]=]
+        )
+    end)
 end)

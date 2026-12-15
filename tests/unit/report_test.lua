@@ -259,7 +259,7 @@ describe('report.messages', function()
         }, messages.failures({ 4, 5, 6, 11 }, prog, c.src, c.files))
     end)
 
-    it('words the position of `table.insert` and `table.remove`', function()
+    it('words the position of `table.insert` and `table.remove`, and the range of `table.concat`', function()
         local text = stringx.dedent [=[
             ---@clavius begin
             ---@param ps integer[]
@@ -269,6 +269,7 @@ describe('report.messages', function()
             local function f(ps, t, j)
                 table.insert(ps, j, 0)
                 ps[1] = table.remove(t)
+                local s = table.concat(t, '', j)
             end
             ---@clavius end
         ]=]
@@ -278,7 +279,9 @@ describe('report.messages', function()
         assert.are.same({
             '7:5: index: `table.insert(ps, j, 0)` may take a position outside its array, or remove from an empty one [O1]',
             '8:13: index: `table.remove(t)` may take a position outside its array, or remove from an empty one [O2]',
-        }, messages.failures({ 1, 2 }, prog, c.src, c.files))
+            "9:15: index: `table.concat(t, '', j)` may join elements outside its array: `i` and `j` should be within ±2^31, "
+                .. 'and when `i <= j`, both should be in `1..#t` [O4]',
+        }, messages.failures({ 1, 2, 4 }, prog, c.src, c.files))
     end)
 
     it('says when a product of two variables in the failing unit is opaque', function()

@@ -271,6 +271,7 @@ local PHRASES = {
     ['string-args-byte'] = '`Str.byte` should take a string and an index: `Str.byte(s, i)`',
     ['string-args-sub'] = '`Str.sub` should take a string and two indices: `Str.sub(s, i, j)`',
     ['string-args-bytes'] = '`Str.bytes` should take one string: `Str.bytes(s)`',
+    ['string-args-join'] = '`Str.join` should take an array of strings and a separator: `Str.join(t, sep)`',
     ['generalize-args'] = '`generalize` should take one function literal, whose body proves its claim for arbitrary values '
         .. 'of its parameters, or by name a lemma with `---@post` and no `---@return`',
     ['choose-args'] = '`choose` should take a function literal or a spec function by name, of one parameter: `choose(function(i) return p(i) end)`',
@@ -305,13 +306,14 @@ local FAILURES = {
 }
 
 --- What a failing `index` obligation of an element `t[i]` means: a read, a plain write, or a pop
---- `t[#t] = nil`.
+--- `t[#t] = nil`, or of a `table` call: a position, or the range `i..j` of `table.concat`.
 --- @type table<string, string>
 local INDEX_FAILURES = {
     read = '`%s` may index outside its array',
     write = '`%s` may write outside its array; to append, write `t[#t + 1] = v`',
     pop = '`%s = nil` may pop an empty array',
     call = '`%s` may take a position outside its array, or remove from an empty one',
+    range = '`%s` may join elements outside its array: `i` and `j` should be within ±2^31, and when `i <= j`, both should be in `1..#t`',
 }
 
 --- What a failing generated invariant that the counter of a numeric `for` or an `ipairs` loop stays in
@@ -396,14 +398,14 @@ end
 --- @param src SrcArena
 --- @param files table<FileId, SourceFile>
 --- @param opaque boolean|nil
---- @param stores table<NodeId, 'write'|'pop'|'call'>
+--- @param stores table<NodeId, 'write'|'pop'|'call'|'range'>
 --- @return string
 function M.failure(id, o, src, files, opaque, stores)
     local span = src.spans[M.location(o)]
     local template = FAILURES[o.kind]
     if o.frame then
         template = FRAME_FAILURES[o.kind]
-    elseif o.kind == 'index' and (src.nodes[o.node].tag == 'Index' or stores[o.node] == 'call') then
+    elseif o.kind == 'index' and (src.nodes[o.node].tag == 'Index' or stores[o.node] == 'call' or stores[o.node] == 'range') then
         template = INDEX_FAILURES[stores[o.node] or 'read']
     elseif src.nodes[o.node].tag == 'Call' and CALL_FAILURES[o.kind] then
         template = CALL_FAILURES[o.kind]

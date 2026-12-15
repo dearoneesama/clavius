@@ -43,17 +43,19 @@ function M.opaque_products(core, units)
     return out
 end
 
---- Returns how each assignment target stores its value, a pop `t[#t] = nil` or a plain write, and which
---- calls insert into or remove from a Seq.
+--- Returns how each assignment target stores its value, a pop `t[#t] = nil` or a plain write, which
+--- calls insert into or remove from a Seq, and which join a range of one.
 --- @param src SrcArena
---- @return table<NodeId, 'write'|'pop'|'call'>
+--- @return table<NodeId, 'write'|'pop'|'call'|'range'>
 function M.stores(src)
-    --- @type table<NodeId, 'write'|'pop'|'call'>
+    --- @type table<NodeId, 'write'|'pop'|'call'|'range'>
     local out = {}
     for id, n in ipairs(src.nodes) do
         local path = n.tag == 'Call' and select(2, support.global_path(src, n.func)) or nil
         if path == 'table.insert' or path == 'table.remove' then
             out[id] = 'call'
+        elseif path == 'table.concat' then
+            out[id] = 'range'
         elseif n.tag == 'Set' then
             for i, t in ipairs(n.targets) do
                 local pop = #n.targets == 1 and support.seq_idiom(src, t, n.values[i]) == 'pop'

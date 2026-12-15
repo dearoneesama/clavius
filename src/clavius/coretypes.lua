@@ -350,6 +350,39 @@ local function fun(c, decls, name, params, sort, names)
     decls[#decls + 1] = arena.add_core(c.core, { tag = 'FunDecl', name = name, params = ids, sort = sort }, c.span)
 end
 
+--- Declares `join` of a Seq of strings, `Str.join(t, sep)`: the elements of `t` with `sep` between
+--- each two, with axioms for the empty Seq, one element and a push.
+--- @param c CoreTermBuilder
+--- @param decls NodeId[]
+--- @param tt TypeTab
+--- @param ty TypeId the Seq type
+--- @mut decls
+local function declare_join(c, decls, tt, ty)
+    local s = M.sort(tt, ty)
+    local str = M.sort(tt, typetab.STRING)
+    local join = M.seq_fn(tt, ty, 'join')
+    local len = M.seq_fn(tt, ty, 'len')
+    local concat = M.seq_fn(tt, typetab.STRING, 'concat')
+    fun(c, decls, join, { s, str }, str)
+    local vars = { { 's', s }, { 'sep', str } }
+    -- #s == 0 ==> join(s, sep) == ''
+    local joined = app(c, join, { var(c, 's'), var(c, 'sep') })
+    local none = bin(c, '==', app(c, len, { var(c, 's') }), int(c, '0'))
+    local empty = bin(c, '==', joined, app(c, M.seq_fn(tt, typetab.STRING, 'empty'), {}))
+    axiom(c, decls, vars, { joined }, bin(c, '=>', none, empty))
+    -- #s == 1 ==> join(s, sep) == s[1]
+    local joined1 = app(c, join, { var(c, 's'), var(c, 'sep') })
+    local one = bin(c, '==', app(c, len, { var(c, 's') }), int(c, '1'))
+    local first = bin(c, '==', joined1, app(c, M.seq_fn(tt, ty, 'at'), { var(c, 's'), int(c, '1') }))
+    axiom(c, decls, vars, { joined1 }, bin(c, '=>', one, first))
+    -- #s >= 1 ==> join(push(s, x), sep) == join(s, sep) .. sep .. x
+    local pushed = app(c, join, { app(c, M.seq_fn(tt, ty, 'push'), { var(c, 's'), var(c, 'x') }), var(c, 'sep') })
+    local some = bin(c, '<=', int(c, '1'), app(c, len, { var(c, 's') }))
+    local before = app(c, concat, { app(c, join, { var(c, 's'), var(c, 'sep') }), var(c, 'sep') })
+    local appended = bin(c, '==', pushed, app(c, concat, { before, var(c, 'x') }))
+    axiom(c, decls, { { 's', s }, { 'x', str }, { 'sep', str } }, { pushed }, bin(c, '=>', some, appended))
+end
+
 --- Declares the sort of a Seq type, or of the string type, and its functions `len`, `at`, `empty`,
 --- `push`, `update`, `sub`, `concat`, `count`, `perm` and `equal`, with the axioms that say what each
 --- gives.
@@ -654,6 +687,9 @@ function M.run(src, file, typeinfo, tt, core)
     local tables = {}
     --- @type table<string, boolean>
     local sorts = {}
+    -- the sorts of Seqs of strings whose `join` is declared
+    --- @type table<string, boolean>
+    local joins = {}
     --- @type table<TypeId, Span>
     local spans = {}
     for ty, desc in ipairs(tt.types) do
@@ -677,6 +713,10 @@ function M.run(src, file, typeinfo, tt, core)
             if not sorts[sort] then
                 sorts[sort] = true
                 declare_seq({ core = core, span = spans[ty] }, decls, tt, ty)
+            end
+            if desc.tag == 'seq' and desc.elem == typetab.STRING and not joins[sort] then
+                joins[sort] = true
+                declare_join({ core = core, span = spans[ty] }, decls, tt, ty)
             end
         elseif desc.tag == 'opaque' then
             decls[#decls + 1] = arena.add_core(core, { tag = 'SortDecl', name = M.sort(tt, ty) }, src.spans[desc.node])

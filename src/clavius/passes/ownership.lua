@@ -1007,14 +1007,14 @@ end
 
 --- Checks a call of a built-in `table` function as its spec in the shipped `---@meta` file of `table`
 --- would be checked: `table.insert` and `table.remove` take their Seq as a `---@mut` argument, and
---- `table.insert` moves the value it inserts. `table.maxn` only reads its Seq.
+--- `table.insert` moves the value it inserts. `table.maxn` and `table.concat` only read their Seq.
 --- @param st OwnershipState
 --- @param id NodeId
 --- @param name string
 --- @mut st
 local function check_table_call(st, id, name)
     local n = st.src.nodes[id] --[[@as SrcCall]]
-    if name == 'table.maxn' then
+    if name == 'table.maxn' or name == 'table.concat' then
         return
     end
     local a = n.args[1]

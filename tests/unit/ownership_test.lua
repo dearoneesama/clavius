@@ -1184,6 +1184,23 @@ describe('ownership', function()
         ]=], nil, true)
     end)
 
+    it('lets `table.concat` read an array that the caller lends read-only', function()
+        markers.expect_diags(
+            'ownership',
+            [=[
+            ---@clavius begin
+            ---@param t string[]
+            ---@return string
+            local function f(t)
+                return table.concat(t)
+            end
+            ---@clavius end
+            ]=],
+            nil,
+            true
+        )
+    end)
+
     it('takes the Seq of `table.insert` and `table.remove` as a `---@mut` argument, past a live alias of an element', function()
         markers.expect_diags('ownership', CLASSES .. [=[
             ---@clavius begin
