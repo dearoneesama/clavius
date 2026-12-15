@@ -54,7 +54,7 @@ Clavius is being developed, so this table may change over time and may not refle
 |`---@unsafe` functions and trust reports|Yes|
 |Nil, optional types and Lua truthiness|-|
 |Floats|-|
-|Strings|-|
+|Strings|Yes|
 |Arrays|As stratified table|
 |Maps|-|
 |Structures|As stratified table|
