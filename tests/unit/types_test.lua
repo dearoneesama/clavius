@@ -55,7 +55,7 @@ describe('types', function()
         for id, n in ipairs(c.src.nodes) do
             -- the shipped specs follow the file in the run's arena
             if n.tag == 'Binder' then
-                found[#found + 1] = ('%s %s'):format(res.names[id], type_text(c, id))
+                found[#found + 1] = ('%s %s'):format(res.names[id], tostring(type_text(c, id)))
             end
         end
         assert.are.same({ 'x$1 int53', 'p$2 boolean', 'y$3 int53' }, found)
@@ -78,7 +78,7 @@ describe('types', function()
         local reads = {}
         for id, n in ipairs(c.src.nodes) do
             if n.tag == 'Id' then
-                reads[#reads + 1] = ('%s %s'):format(n.name, type_text(c, id))
+                reads[#reads + 1] = ('%s %s'):format(n.name, tostring(type_text(c, id)))
             end
         end
         assert.are.same({ 'N int53', 'B boolean', 'N Int' }, reads)
@@ -115,7 +115,7 @@ describe('types', function()
         local sums = {}
         for id, n in ipairs(c.src.nodes) do
             if n.tag == 'Binder' then
-                binders[#binders + 1] = ('%s %s'):format(n.name, type_text(c, id))
+                binders[#binders + 1] = ('%s %s'):format(n.name, tostring(type_text(c, id)))
             elseif n.tag == 'BinOp' and n.op == 'add' then
                 sums[#sums + 1] = type_text(c, id)
             end
@@ -241,7 +241,7 @@ describe('types', function()
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             if n.tag == 'Binder' and n.name:match '^[xpyn]$' then
-                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+                found[#found + 1] = ('%s %s'):format(n.name, tostring(type_text(c, id)))
             end
         end
         assert.are.same({ 'x int53', 'p boolean', 'y int53', 'n Nat' }, found)
@@ -272,7 +272,7 @@ describe('types', function()
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             if n.tag == 'Binder' and n.name:match '^[xpqn]$' then
-                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+                found[#found + 1] = ('%s %s'):format(n.name, tostring(type_text(c, id)))
             end
         end
         assert.are.same({ 'x int53', 'p boolean', 'q int53', 'n Int' }, found)
@@ -509,7 +509,7 @@ describe('types', function()
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             if n.tag == 'Binder' and n.name:match '^[ab]$' then
-                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+                found[#found + 1] = ('%s %s'):format(n.name, tostring(type_text(c, id)))
             end
         end
         assert.are.same({ 'a int53', 'b boolean' }, found)
@@ -890,7 +890,7 @@ describe('types', function()
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             if n.tag == 'Binder' and (n.name == 'i' or n.name == 'k') then
-                found[#found + 1] = ('%s %s'):format(res.names[id], type_text(c, id))
+                found[#found + 1] = ('%s %s'):format(res.names[id], tostring(type_text(c, id)))
             end
         end
         assert.are.same({ 'i$4 int53', 'i$5 int53', 'k$6 int53' }, found)
@@ -918,7 +918,7 @@ describe('types', function()
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             if n.tag == 'Binder' or (n.tag == 'BinOp' and n.op == 'add') then
-                found[#found + 1] = ('%s %s'):format(res.names[id] or n.tag, type_text(c, id))
+                found[#found + 1] = ('%s %s'):format(res.names[id] or n.tag, tostring(type_text(c, id)))
             end
         end
         assert.are.same({ 'same$1 nil', 'n$2 Nat', 'x$4 int53', 'BinOp Int', 'g$5 Int', 'h$6 Int', 'p$7 boolean' }, found)
@@ -970,7 +970,7 @@ describe('types', function()
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             if n.tag == 'Binder' and res.names[id]:match '^[ibpqjkd]%$' then
-                found[#found + 1] = ('%s %s'):format(res.names[id], type_text(c, id))
+                found[#found + 1] = ('%s %s'):format(res.names[id], tostring(type_text(c, id)))
             end
         end
         assert.are.same(
@@ -1002,7 +1002,7 @@ describe('types', function()
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             if n.tag == 'Binder' then
-                found[#found + 1] = ('%s %s'):format(res.names[id], type_text(c, id))
+                found[#found + 1] = ('%s %s'):format(res.names[id], tostring(type_text(c, id)))
             end
         end
         assert.are.same({ 'x$1 boolean', 'y$2 boolean' }, found)
@@ -1034,7 +1034,7 @@ describe('types', function()
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             if n.tag == 'Binder' and res.names[id]:match '^[xyzw]%$' then
-                found[#found + 1] = ('%s %s'):format(res.names[id]:sub(1, 1), type_text(c, id))
+                found[#found + 1] = ('%s %s'):format(res.names[id]:sub(1, 1), tostring(type_text(c, id)))
             end
         end
         assert.are.same({ 'z boolean', 'x boolean', 'y boolean', 'w boolean' }, found)
@@ -1062,7 +1062,7 @@ describe('types', function()
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             if n.tag == 'Binder' and res.names[id]:match '^[axyuv]%$' then
-                found[#found + 1] = ('%s %s'):format(res.names[id]:sub(1, 1), type_text(c, id))
+                found[#found + 1] = ('%s %s'):format(res.names[id]:sub(1, 1), tostring(type_text(c, id)))
             end
         end
         assert.are.same({ 'a Int', 'x Int', 'y Int', 'u boolean', 'v boolean' }, found)
@@ -1099,7 +1099,7 @@ describe('types', function()
             if res.prelude[id] == 'choose' then
                 calls[#calls + 1] = type_text(c, id)
             elseif n.tag == 'Binder' and res.names[id]:match '^[wbv]%$' then
-                locals[#locals + 1] = ('%s %s'):format(res.names[id]:sub(1, 1), type_text(c, id))
+                locals[#locals + 1] = ('%s %s'):format(res.names[id]:sub(1, 1), tostring(type_text(c, id)))
             end
         end
         assert.are.same({ 'Int', 'boolean', 'Nat' }, calls)
@@ -1246,7 +1246,7 @@ describe('types', function()
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             if n.tag == 'Binder' and n.name:match '^[abcpq]$' then
-                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+                found[#found + 1] = ('%s %s'):format(n.name, tostring(type_text(c, id)))
             end
         end
         assert.are.same({ 'a int53[]', 'b int53[]', 'c boolean[]', 'p P[]', 'q int53[][]' }, found)
@@ -1274,7 +1274,7 @@ describe('types', function()
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             if n.tag == 'Binder' and n.name:match '^[abg]$' then
-                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+                found[#found + 1] = ('%s %s'):format(n.name, tostring(type_text(c, id)))
             end
         end
         assert.are.same({ 'a int53', 'b int53', 'g Int' }, found)
@@ -1299,7 +1299,7 @@ describe('types', function()
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             if n.tag == 'Binder' and n.name:match '^[ab]$' then
-                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+                found[#found + 1] = ('%s %s'):format(n.name, tostring(type_text(c, id)))
             end
         end
         assert.are.same({ 'a int53[]', 'b int53[]' }, found)
@@ -1353,7 +1353,7 @@ describe('types', function()
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             if n.tag == 'Binder' and n.name:match '^[abcklmo]$' then
-                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+                found[#found + 1] = ('%s %s'):format(n.name, tostring(type_text(c, id)))
             end
         end
         assert.are.same({ 'a int53[]', 'b Int', 'c boolean', 'k boolean', 'o boolean', 'l boolean', 'm boolean[]' }, found)
@@ -1376,7 +1376,7 @@ describe('types', function()
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             if n.tag == 'Binder' and n.name:match '^[xiy]$' then
-                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+                found[#found + 1] = ('%s %s'):format(n.name, tostring(type_text(c, id)))
             end
         end
         assert.are.same({ 'x boolean', 'i Int', 'y boolean' }, found)
@@ -1409,7 +1409,7 @@ describe('types', function()
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             if n.tag == 'Binder' and n.name:match '^[abc]$' then
-                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+                found[#found + 1] = ('%s %s'):format(n.name, tostring(type_text(c, id)))
             end
         end
         assert.are.same({ 'a int53', 'b int53', 'c int53' }, found)
@@ -1438,7 +1438,7 @@ describe('types', function()
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             if n.tag == 'Binder' and n.name:match '^[ixky]$' then
-                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+                found[#found + 1] = ('%s %s'):format(n.name, tostring(type_text(c, id)))
             end
         end
         assert.are.same({ 'i int53', 'x boolean', 'k Int', 'y boolean' }, found)
@@ -1491,7 +1491,7 @@ describe('types', function()
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             if n.tag == 'Binder' and res.names[id]:match '^[xpyq]%$' then
-                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+                found[#found + 1] = ('%s %s'):format(n.name, tostring(type_text(c, id)))
             end
         end
         assert.are.same({ 'x Int', 'p boolean', 'y boolean', 'q boolean' }, found)
@@ -1529,7 +1529,7 @@ describe('types', function()
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             if n.tag == 'Binder' and n.name:match '^[abcsx]$' then
-                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+                found[#found + 1] = ('%s %s'):format(n.name, tostring(type_text(c, id)))
             end
         end
         assert.are.same({ 's string', 'a string', 'b string', 'c string', 'x uint8' }, found)
@@ -1556,7 +1556,7 @@ describe('types', function()
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             if n.tag == 'Binder' and n.name:match '^[abe]$' then
-                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+                found[#found + 1] = ('%s %s'):format(n.name, tostring(type_text(c, id)))
             end
         end
         assert.are.same({ 'a int53', 'b string', 'e boolean' }, found)
@@ -1598,7 +1598,7 @@ describe('types', function()
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             if n.tag == 'Binder' and n.name:match '^[abcd]$' then
-                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+                found[#found + 1] = ('%s %s'):format(n.name, tostring(type_text(c, id)))
             end
         end
         -- a ghost local holds a byte as an `Int`
@@ -1622,7 +1622,7 @@ describe('types', function()
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             if n.tag == 'Binder' and n.name:match '^[ijkxn]$' then
-                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+                found[#found + 1] = ('%s %s'):format(n.name, tostring(type_text(c, id)))
             end
         end
         assert.are.same({ 'i Int', 'j Int', 'k Int', 'x Int', 'n Int' }, found)
@@ -1662,7 +1662,7 @@ describe('types', function()
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             if n.tag == 'Binder' and n.name:match '^[ab]$' then
-                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+                found[#found + 1] = ('%s %s'):format(n.name, tostring(type_text(c, id)))
             end
         end
         assert.are.same({ 'a int53', 'b string' }, found)
@@ -1709,7 +1709,7 @@ describe('types', function()
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             if n.tag == 'Binder' and n.name:match '^[ab]$' then
-                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+                found[#found + 1] = ('%s %s'):format(n.name, tostring(type_text(c, id)))
             end
         end
         assert.are.same({ 'a string', 'b string' }, found)
@@ -1744,7 +1744,7 @@ describe('types', function()
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             if n.tag == 'Binder' and n.name:match '^[abc]$' then
-                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+                found[#found + 1] = ('%s %s'):format(n.name, tostring(type_text(c, id)))
             end
         end
         assert.are.same({ 'a string', 'b string', 'c string' }, found)
@@ -1889,7 +1889,7 @@ describe('types', function()
         local found = {}
         for id, n in ipairs(c.src.nodes) do
             if n.tag == 'Binder' and n.name:match '^[ab]$' then
-                found[#found + 1] = ('%s %s'):format(n.name, type_text(c, id))
+                found[#found + 1] = ('%s %s'):format(n.name, tostring(type_text(c, id)))
             end
         end
         assert.are.same({ 'a string', 'b string' }, found)
