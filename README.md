@@ -88,7 +88,7 @@ Clavius is being developed, so this table may change over time and may not refle
 
 ## Getting started
 
-Before cloning the repository, you need the following prerequisites:
+You need the following prerequisites:
 * [LuaJIT](https://luajit.org/) 2.1
 * [LuaRocks](https://luarocks.org/)
 * [Boogie](https://github.com/boogie-org/boogie) as the verification backend
@@ -97,7 +97,16 @@ Before cloning the repository, you need the following prerequisites:
 Clavius runs the executable named by `BOOGIE`/`boogie` from `PATH`. Boogie runs the Z3 named
 by `Z3`/`z3` from `PATH`.
 
-Then install the dependencies and run Clavius:
+Then install Clavius from LuaRocks and run it:
+
+```bash
+luarocks install --dev clavius
+clavius verify <program>.lua
+```
+
+### From a clone
+
+Install the dependencies and run Clavius from the repository:
 
 ```bash
 luarocks --tree lua_modules install --only-deps clavius-dev-1.rockspec
@@ -182,4 +191,3 @@ program.lua
 
 `clavius dump` command prints the program after any stage up to `validate`,
 and `clavius lower` command prints the Boogie program for a core program.
-

@@ -7,8 +7,13 @@ source = {
 }
 
 description = {
-    summary = 'A deductive verifier for a subset of LuaJIT.',
+    summary = 'Deductive program verifier for subset of LuaJIT.',
+    detailed = 'Clavius checks that LuaJIT programs are correct. One states what their code should do as LuaLS-style '
+        .. 'comment annotations, and Clavius checks, without running the code, that it does so on every possible '
+        .. 'execution. It can prove facts that LuaJIT itself never checks, such as that integer arithmetic stays '
+        .. 'within ±2^53, where doubles hold every integer exactly.',
     homepage = 'https://github.com/dearoneesama/clavius',
+    license = 'MIT',
 }
 
 dependencies = {
@@ -37,6 +42,7 @@ build = {
             ['clavius.luals.clavius.library.clavius'] = 'luals/clavius/library/clavius.lua',
             ['clavius.luals.clavius.library.seq'] = 'luals/clavius/library/seq.lua',
             ['clavius.luals.clavius.library.str'] = 'luals/clavius/library/str.lua',
+            ['clavius.meta.LICENSE-luals'] = 'src/clavius/meta/LICENSE-luals.txt',
         },
     },
 }

@@ -1,0 +1,1 @@
+The function descriptions in this folder adapt the wording of lua-language-server (https://github.com/LuaLS/lua-language-server), which is under the MIT License.
